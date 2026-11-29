@@ -1,0 +1,260 @@
+import {
+  Check,
+  Clock,
+  Crown,
+  Flame,
+  Layers,
+  Shield,
+  Star,
+  Target,
+  Zap,
+} from 'lucide-react';
+import { useState } from 'react';
+import { ACHIEVEMENTS } from '../game/config';
+import type { ProgressionStore } from '../game/services/ProgressionStore';
+import type { AchievementDef, PlayerProfile } from '../game/types';
+import { DrawerShell } from './DrawerShell';
+
+interface AchievementsDrawerProps {
+  profile: PlayerProfile;
+  store: ProgressionStore;
+  embedded?: boolean;
+  onClose: () => void;
+  onClaim: (achievementId: string) => void;
+  onClaimAll: () => void;
+}
+
+type FilterTab = 'all' | 'depth' | 'skill' | 'mode' | 'career';
+
+function BadgeEmblem({ icon, className }: { icon: AchievementDef['badgeIcon']; className?: string }) {
+  switch (icon) {
+    case 'crown':
+      return <Crown className={className} />;
+    case 'flame':
+      return <Flame className={className} />;
+    case 'zap':
+      return <Zap className={className} />;
+    case 'shield':
+      return <Shield className={className} />;
+    case 'star':
+      return <Star className={className} />;
+    case 'target':
+      return <Target className={className} />;
+    case 'clock':
+      return <Clock className={className} />;
+    case 'layers':
+    default:
+      return <Layers className={className} />;
+  }
+}
+
+/**
+ * 典藏勋章风格成就殿堂：暗黑雕塑感已达成勋章卡 + 顶部总览进度卡 + 一键全部领取
+ */
+export function AchievementsDrawer({
+  profile,
+  store,
+  embedded = false,
+  onClose,
+  onClaim,
+  onClaimAll,
+}: AchievementsDrawerProps) {
+  const [filter, setFilter] = useState<FilterTab>('all');
+
+  const unlockedTotal = profile.unlockedAchievements.length;
+  const completionPct = Math.round((unlockedTotal / ACHIEVEMENTS.length) * 100);
+  const claimableCount = profile.unlockedAchievements.filter(
+    (id) => !profile.claimedAchievements.includes(id)
+  ).length;
+
+  const filtered = ACHIEVEMENTS.filter((a) =>
+    filter === 'all' ? true : a.category === filter
+  );
+
+  const sorted = [...filtered].sort((a, b) => {
+    const rank = (item: AchievementDef) => {
+      const unlocked = profile.unlockedAchievements.includes(item.id);
+      const claimed = profile.claimedAchievements.includes(item.id);
+      if (unlocked && !claimed) return 0;
+      if (unlocked && claimed) return 1;
+      return 2;
+    };
+    return rank(a) - rank(b);
+  });
+
+  return (
+    <DrawerShell
+      title="成就殿堂"
+      subtitle="解锁黑曜勋章，赢取专属外观与大量碎晶"
+      embedded={embedded}
+      onClose={onClose}
+    >
+      {/* 顶部黑曜总览横幅卡片 */}
+      <div className="mb-5 rounded-2xl bg-[#0A0A0A] p-5 text-white shadow-[0_12px_32px_rgba(10,10,10,0.18)]">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="text-xs font-medium text-neutral-400">勋章收集进度</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono-num text-3xl font-bold">{unlockedTotal}</span>
+              <span className="font-mono-num text-sm text-neutral-400">
+                / {ACHIEVEMENTS.length} 枚
+              </span>
+              <span className="ml-1 font-mono-num text-xs font-semibold text-neutral-300">
+                ({completionPct}%)
+              </span>
+            </div>
+          </div>
+
+          {claimableCount > 0 ? (
+            <button
+              type="button"
+              onClick={onClaimAll}
+              className="h-10 rounded-xl bg-white px-4 text-xs font-extrabold text-[#0A0A0A] transition-transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            >
+              一键领取全部（{claimableCount}）
+            </button>
+          ) : (
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 bg-white/10">
+              <Crown className="h-5 w-5 text-white" />
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-white/15">
+          <div
+            className="progress-bar-fill progress-bar-fill-inv h-full rounded-full bg-white"
+            style={{ width: `${completionPct}%` }}
+          />
+        </div>
+      </div>
+
+      {/* 圆角分类筛选栏（丝滑滑动指示胶囊） */}
+      {(() => {
+        const tabs = [
+          { id: 'all', label: '全部' },
+          { id: 'depth', label: '深度' },
+          { id: 'skill', label: '技巧' },
+          { id: 'mode', label: '模式' },
+          { id: 'career', label: '生涯' },
+        ] as const;
+        const activeIdx = Math.max(
+          0,
+          tabs.findIndex((t) => t.id === filter)
+        );
+        return (
+          <div className="relative mb-4 grid grid-cols-5 rounded-2xl bg-neutral-100 p-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[#0A0A0A] shadow-[0_2px_10px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: 'calc((100% - 8px) / 5)',
+                transform: `translateX(${activeIdx * 100}%)`,
+              }}
+            />
+            {tabs.map((t) => {
+              const active = filter === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setFilter(t.id)}
+                  className={`relative z-10 h-9 rounded-xl text-xs font-bold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
+                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
+
+      {/* 双列雕塑勋章卡片网格 */}
+      <div key={filter} className="animate-subtab-in grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {sorted.map((ach) => {
+          const unlocked = profile.unlockedAchievements.includes(ach.id);
+          const claimed = profile.claimedAchievements.includes(ach.id);
+          const current = Math.min(ach.target, store.getAchievementProgress(ach));
+          const pct = Math.min(100, Math.round((current / ach.target) * 100));
+
+          return (
+            <div
+              key={ach.id}
+              className={`flex flex-col justify-between rounded-2xl border p-4 transition-all ${
+                unlocked
+                  ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white shadow-[0_8px_24px_rgba(10,10,10,0.16)]'
+                  : 'border-black/12 bg-white text-[#0A0A0A]'
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                      unlocked
+                        ? 'border-white/25 bg-white text-[#0A0A0A]'
+                        : 'border-black/10 bg-neutral-100 text-neutral-500'
+                    }`}
+                  >
+                    <BadgeEmblem icon={ach.badgeIcon} className="h-5 w-5" />
+                  </div>
+
+                  <span
+                    className={`font-mono-num text-xs font-bold whitespace-nowrap ${
+                      unlocked ? 'text-neutral-300' : 'text-neutral-500'
+                    }`}
+                  >
+                    +{ach.reward} 碎晶
+                  </span>
+                </div>
+
+                <h3 className="mt-3 text-sm font-extrabold tracking-tight">
+                  {ach.title}
+                </h3>
+                <p
+                  className={`mt-1 text-xs leading-relaxed ${
+                    unlocked ? 'text-neutral-300' : 'text-neutral-500'
+                  }`}
+                >
+                  {ach.desc}
+                </p>
+              </div>
+
+              <div className="mt-4">
+                {unlocked && !claimed ? (
+                  <button
+                    type="button"
+                    onClick={() => onClaim(ach.id)}
+                    className="h-9 w-full rounded-xl bg-white text-xs font-extrabold text-[#0A0A0A] transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
+                  >
+                    领取 +{ach.reward} 碎晶
+                  </button>
+                ) : claimed ? (
+                  <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-neutral-200">
+                    <Check className="h-3.5 w-3.5" />
+                    已收入囊中
+                  </div>
+                ) : (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between font-mono-num text-[11px] text-neutral-500">
+                      <span>
+                        {current} / {ach.target} {ach.unit}
+                      </span>
+                      <span>{pct}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+                      <div
+                        className="progress-bar-fill h-full rounded-full bg-[#0A0A0A]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </DrawerShell>
+  );
+}

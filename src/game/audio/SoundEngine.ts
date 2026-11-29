@@ -1,0 +1,367 @@
+import type { PlatformBridge } from '../types';
+
+/**
+ * 零依赖 Web Audio 合成音效引擎
+ * 支持五声音阶连击音、装甲破甲、脉冲星标、护盾偏折、减速力场、狂热低频与通关和弦
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private muted = false;
+  private droneOsc: OscillatorNode | null = null;
+  private droneGain: GainNode | null = null;
+  private platform: PlatformBridge;
+
+  private readonly pentatonic = [
+    261.63, 293.66, 329.63, 392.0, 440.0,
+    523.25, 587.33, 659.25, 783.99, 880.0,
+    1046.5, 1174.66, 1318.51, 1567.98, 1760.0,
+  ];
+
+  constructor(platform: PlatformBridge) {
+    this.platform = platform;
+    const saved = platform.getStorage('breach_muted');
+    if (saved === '1') this.muted = true;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.muted) {
+      this.stopOverdriveDrone();
+    }
+    this.platform.setStorage('breach_muted', this.muted ? '1' : '0');
+    return this.muted;
+  }
+
+  public ensureContext(): AudioContext | null {
+    if (this.muted) return null;
+    try {
+      if (!this.ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      return this.ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  public playBounce(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(168, now);
+    osc.frequency.exponentialRampToValueAtTime(76, now + 0.045);
+
+    gain.gain.setValueAtTime(0.055, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  public playSmash(combo: number, isOverdrive: boolean, isCrit = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const noteIdx = Math.min(Math.max(combo - 1, 0), this.pentatonic.length - 1);
+    const freq = this.pentatonic[noteIdx] * (isOverdrive ? 1.25 : 1.0);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isOverdrive ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 0.13);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isOverdrive ? 2600 : 1950, now);
+
+    gain.gain.setValueAtTime(isCrit ? 0.22 : isOverdrive ? 0.16 : 0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+
+    const clickOsc = ctx.createOscillator();
+    const clickGain = ctx.createGain();
+    clickOsc.type = 'sine';
+    clickOsc.frequency.setValueAtTime(freq * (isCrit ? 2.6 : 2.1), now);
+    clickOsc.frequency.exponentialRampToValueAtTime(120, now + 0.028);
+    clickGain.gain.setValueAtTime(isCrit ? 0.15 : 0.11, now);
+    clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+
+    clickOsc.connect(clickGain);
+    clickGain.connect(ctx.destination);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.032);
+  }
+
+  public playArmorCrack(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(310, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.075);
+
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
+
+  public playStarHit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [783.99, 1046.5, 1567.98].forEach((freq, i) => {
+      const t = now + i * 0.03;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  public playSlowMo(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(180, now + 0.28);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.31);
+  }
+
+  public playShieldDeflect(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [440, 659.25, 880].forEach((freq, i) => {
+      const t = now + i * 0.035;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t + 0.16);
+      gain.gain.setValueAtTime(0.15, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+  }
+
+  public playOverdriveStart(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(145, now);
+    sub.frequency.exponentialRampToValueAtTime(38, now + 0.36);
+
+    subGain.gain.setValueAtTime(0.3, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.4);
+
+    this.stopOverdriveDrone();
+    const drone = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const dGain = ctx.createGain();
+    drone.type = 'sawtooth';
+    drone.frequency.setValueAtTime(65.41, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(240, now);
+
+    dGain.gain.setValueAtTime(0.001, now);
+    dGain.gain.linearRampToValueAtTime(0.075, now + 0.12);
+
+    drone.connect(filter);
+    filter.connect(dGain);
+    dGain.connect(ctx.destination);
+    drone.start(now);
+
+    this.droneOsc = drone;
+    this.droneGain = dGain;
+  }
+
+  public stopOverdriveDrone(): void {
+    if (!this.droneOsc || !this.ctx) return;
+    try {
+      const now = this.ctx.currentTime;
+      if (this.droneGain) {
+        this.droneGain.gain.cancelScheduledValues(now);
+        this.droneGain.gain.setValueAtTime(this.droneGain.gain.value || 0.05, now);
+        this.droneGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+      }
+      this.droneOsc.stop(now + 0.16);
+    } catch {
+      // Ignore already-stopped oscillator
+    }
+    this.droneOsc = null;
+    this.droneGain = null;
+  }
+
+  public playNearMiss(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [987.77, 1318.51].forEach((freq, idx) => {
+      const t = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    });
+  }
+
+  public playNewBest(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const t = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  public playStageClear(): void {
+    this.stopOverdriveDrone();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.44);
+    });
+  }
+
+  public playPenalty(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(82, now + 0.18);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  public playDeath(): void {
+    this.stopOverdriveDrone();
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const bufferSize = Math.floor(ctx.sampleRate * 0.28);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.22));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(1900, now);
+    hp.Q.setValueAtTime(1.1, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.3, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    noise.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'sawtooth';
+    thud.frequency.setValueAtTime(115, now);
+    thud.frequency.exponentialRampToValueAtTime(28, now + 0.26);
+    tGain.gain.setValueAtTime(0.22, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    thud.connect(tGain);
+    tGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.29);
+  }
+}

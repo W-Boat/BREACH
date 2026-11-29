@@ -1,0 +1,1712 @@
+import { SoundEngine } from '../audio/SoundEngine';
+import {
+  getDifficultyProfile,
+  getStageConfig,
+  PHYSICS,
+  RUN_PERKS,
+  TWO_PI,
+} from '../config';
+import { getTodayInfo, hashString, normalizeAngle } from '../prng';
+import type { ProgressionStore } from '../services/ProgressionStore';
+import type {
+  EngineHudSnapshot,
+  EquippedLoadout,
+  GameMode,
+  GamePhase,
+  PerkId,
+  PlatformBridge,
+  RunPerkDef,
+  RunSummary,
+  SegmentType,
+  Slab,
+  TutorialStep,
+} from '../types';
+import {
+  CanvasRenderer,
+  getSurfaceScreenY,
+  getTowerWidth,
+  type FloatTextEffect,
+  type RippleEffect,
+  type ShardParticle,
+} from './CanvasRenderer';
+import {
+  computeSlabVelocity,
+  getEffectiveSegments,
+  resolveImpactSegment,
+  TowerGenerator,
+} from './TowerGenerator';
+
+export interface GameEngineCallbacks {
+  onHudChange: (snapshot: EngineHudSnapshot) => void;
+  onRunFinished: (summary: RunSummary) => void;
+  onOverdriveChange: (active: boolean) => void;
+  onTutorialComplete: (goalScore: number) => void;
+  onToast?: (msg: string) => void;
+}
+
+/**
+ * 重构后的高操作性核心引擎：
+ * - 彻底封死“无脑长按通关”漏洞（狂热高门槛 + 冷却期 + 结束强制起跳 + 相位断层/剪刀门拦截）
+ * - 高点重砸（弹跳最高点按下触发双层贯穿与一击破甲）
+ * - 转向齿轮（全塔急停反转）、穿针窄门（极窄高分+瞬时顿帧）、刀尖星标（子弹时间）
+ * - 擦边微子弹时间 + 无尽模式局内芯片三选一构筑
+ */
+export class GameEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private renderer = new CanvasRenderer();
+  private sound: SoundEngine;
+  private platform: PlatformBridge;
+  private store: ProgressionStore;
+  private callbacks: GameEngineCallbacks;
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private destroyed = false;
+
+  // Viewport
+  private vw = 375;
+  private vh = 667;
+  private dpr = 1;
+
+  // Mode & state
+  private mode: GameMode = 'endless';
+  private stageNumber = 1;
+  private stageTarget = 0;
+  private stageName = '';
+  private runSeed = 0;
+  private phase: GamePhase = 'PLAYING';
+  private tutorialStep: TutorialStep = 'OFF';
+  private isPausedByModal = false;
+
+  // Input & Rhythm
+  private isHolding = false;
+  private pendingTapStrike = false;
+  private holdStartedAt = 0;
+  private inputLockedUntilRelease = false;
+  private hasStartedAction = false;
+  private peakDropWindow = 0;
+  private globalDir = 1; // 转向齿轮会翻转此值
+  private difficulty = 25;
+  private towerLength = 55;
+  private towerWidth = 50;
+
+  // Roguelike Perks (无尽破层局内三等分板面无缝强化)
+  private activePerks: PerkId[] = [];
+  private pendingPerkChoices: RunPerkDef[] = [];
+  private perkChargeProgress = 0;
+  private perkChargingSlot = -1;
+
+  // Run stats
+  private depth = 0;
+  private score = 0;
+  private combo = 0;
+  private maxCombo = 0;
+  private nearMissCount = 0;
+  private nearMissForShield = 0;
+  private overdriveCount = 0;
+  private starCount = 0;
+  private critCount = 0;
+  private shieldSaves = 0;
+  private gateCount = 0;
+  private gearCount = 0;
+  private lastStandUsed = false;
+  private siphonComboAwarded = false;
+  private smashedThisHold = 0;
+  private nearMissCooldown = 0;
+  private prevBestAtRunStart = 0;
+  private bestDepth = 0;
+  private passedBestLine = false;
+  private reviveUsed = false;
+
+  // Mechanics timers
+  private overdriveCharge = 0;
+  private isOverdrive = false;
+  private overdriveTimer = 0;
+  private overdriveCooldown = 0;
+  private shieldCharges = 0;
+  private slowMoTimer = 0;
+  private microFreezeTimer = 0; // 穿针引线/重砸爽感极短顿帧
+  private nearMissFlash = 0;
+  private invulnTimer = 0;
+  private blitzTimeLeft: number = PHYSICS.BLITZ_DURATION;
+  private waveBanner: string | null = null;
+  private waveBannerTimer = 0;
+
+  // World & physics
+  private elapsed = 0;
+  private activeIndex = 0;
+  private slabs: Slab[] = [];
+  private generator!: TowerGenerator;
+  private camY = 0;
+  private orbY = -54;
+  private orbVy = 0;
+  private orbScaleX = 1;
+  private orbScaleY = 1;
+  private orbAlive = true;
+  private orbTrail: number[] = [];
+
+  // Visual FX
+  private hitstopTimer = 0;
+  private shatterDelayTimer = 0;
+  private shakeTime = 0;
+  private shakeMag = 0;
+  private depthPulse = 0;
+  private impactFlash = 0;
+  private shards: ShardParticle[] = [];
+  private ripples: RippleEffect[] = [];
+  private floatTexts: FloatTextEffect[] = [];
+
+  private loadout: EquippedLoadout;
+  private lastHudEmit = 0;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    sound: SoundEngine,
+    platform: PlatformBridge,
+    store: ProgressionStore,
+    callbacks: GameEngineCallbacks
+  ) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('无法初始化 2D 画布上下文');
+    }
+    this.ctx = context;
+    this.sound = sound;
+    this.platform = platform;
+    this.store = store;
+    this.callbacks = callbacks;
+    const initProfile = store.getProfile();
+    this.loadout = initProfile.equipped;
+    this.difficulty = initProfile.difficulty ?? 25;
+    this.towerLength = initProfile.towerLength ?? 55;
+    this.towerWidth = initProfile.towerWidth ?? 50;
+
+    this.resize();
+  }
+
+  private getSurfaceY(): number {
+    return getSurfaceScreenY(this.vh, this.vw, this.towerLength);
+  }
+
+  private getTowerW(): number {
+    return getTowerWidth(this.vw, this.vh, this.towerWidth);
+  }
+
+  private hasPerk(id: PerkId): boolean {
+    return this.activePerks.includes(id);
+  }
+
+  public startLoop(): void {
+    if (this.rafId !== null) return;
+    this.lastTimestamp = 0;
+    const tick = (ts: number) => {
+      if (this.destroyed) return;
+      if (!this.lastTimestamp) this.lastTimestamp = ts;
+      const dt = Math.min((ts - this.lastTimestamp) / 1000, 0.045);
+      this.lastTimestamp = ts;
+
+      if (!this.isPausedByModal && this.phase !== 'PERK_SELECT') {
+        this.update(dt);
+      }
+      this.render();
+      this.rafId = window.requestAnimationFrame(tick);
+    };
+    this.rafId = window.requestAnimationFrame(tick);
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.sound.stopOverdriveDrone();
+  }
+
+  public setPausedByModal(paused: boolean): void {
+    this.isPausedByModal = paused;
+    if (paused) {
+      this.endHold();
+    }
+  }
+
+  public setLoadout(loadout: EquippedLoadout): void {
+    this.loadout = { ...loadout };
+  }
+
+  public setTowerGeometry(length: number, width: number): void {
+    this.towerLength = Math.max(0, Math.min(100, Math.round(length)));
+    this.towerWidth = Math.max(0, Math.min(100, Math.round(width)));
+  }
+
+  public setDifficulty(level: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    if (this.difficulty === clamped) return;
+    this.difficulty = clamped;
+    // 开局前拖动剪辑难度条，立刻实时重生成预览塔身
+    if (!this.hasStartedAction && this.phase === 'PLAYING' && this.tutorialStep === 'OFF') {
+      this.startRun(this.mode, this.stageNumber, false);
+    } else {
+      this.emitHud(true);
+    }
+  }
+
+  public resize(): void {
+    this.vw = window.innerWidth;
+    this.vh = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.canvas.width = Math.floor(this.vw * this.dpr);
+    this.canvas.height = Math.floor(this.vh * this.dpr);
+    this.canvas.style.width = `${this.vw}px`;
+    this.canvas.style.height = `${this.vh}px`;
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  public startInteractiveTutorial(): void {
+    this.tutorialStep = 'HOLD_SMASH';
+    this.startRun('endless', 1, true);
+  }
+
+  public skipTutorial(): void {
+    this.tutorialStep = 'OFF';
+    this.store.markTutorialDone(0);
+    this.callbacks.onTutorialComplete(0);
+    this.startRun(this.mode, this.stageNumber, false);
+  }
+
+  public startRun(mode: GameMode = this.mode, stageNumber?: number, asTutorial = false): void {
+    this.mode = mode;
+    if (mode === 'stage') {
+      const profile = this.store.getProfile();
+      this.stageNumber = stageNumber ?? Math.max(1, profile.stats.highestStageCleared + 1);
+      const cfg = getStageConfig(this.stageNumber);
+      this.stageTarget = cfg.targetDepth;
+      this.stageName = `第 ${cfg.stage} 关 · ${cfg.name}`;
+    } else {
+      this.stageNumber = stageNumber ?? this.stageNumber;
+      this.stageTarget = 0;
+      this.stageName = '';
+    }
+
+    if (!asTutorial) {
+      this.tutorialStep = 'OFF';
+    }
+
+    const today = getTodayInfo();
+    this.bestDepth = this.store.getBestForMode(mode);
+    this.prevBestAtRunStart = mode === 'stage' ? 0 : this.bestDepth;
+    this.passedBestLine = false;
+
+    // 真高熵随机种子（无尽/极速每局截然不同；今日同图同日一致）
+    if (asTutorial) {
+      this.runSeed = 20260888;
+    } else if (mode === 'daily') {
+      this.runSeed = hashString(`BREACH-DAILY-V2-${today.iso}`);
+    } else if (mode === 'stage') {
+      this.runSeed = hashString(`BREACH-STAGE-V2-${this.stageNumber}`);
+    } else {
+      const entropy =
+        typeof crypto !== 'undefined' && crypto.getRandomValues
+          ? crypto.getRandomValues(new Uint32Array(1))[0]
+          : Math.floor(Math.random() * 0xffffffff);
+      this.runSeed = (Date.now() ^ entropy ^ Math.floor(performance.now() * 1000)) >>> 0;
+    }
+
+    this.generator = new TowerGenerator(
+      this.runSeed,
+      mode,
+      this.stageNumber,
+      asTutorial,
+      this.difficulty
+    );
+    this.slabs = [];
+    for (let i = 0; i < 58; i++) {
+      this.slabs.push(this.generator.nextSlab());
+    }
+
+    this.phase = 'PLAYING';
+    this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.holdStartedAt = 0;
+    this.inputLockedUntilRelease = false;
+    this.hasStartedAction = false;
+    this.peakDropWindow = 0;
+    this.globalDir = 1;
+
+    this.activePerks = [];
+    this.pendingPerkChoices = [];
+    this.perkChargeProgress = 0;
+    this.perkChargingSlot = -1;
+
+    this.depth = 0;
+    this.score = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.nearMissCount = 0;
+    this.nearMissForShield = 0;
+    this.overdriveCount = 0;
+    this.starCount = 0;
+    this.critCount = 0;
+    this.shieldSaves = 0;
+    this.gateCount = 0;
+    this.gearCount = 0;
+    this.lastStandUsed = false;
+    this.siphonComboAwarded = false;
+    this.smashedThisHold = 0;
+    this.nearMissCooldown = 0;
+    this.reviveUsed = false;
+
+    this.overdriveCharge = 0;
+    this.isOverdrive = false;
+    this.overdriveTimer = 0;
+    this.overdriveCooldown = 0;
+    this.shieldCharges = 0;
+    this.slowMoTimer = 0;
+    this.microFreezeTimer = 0;
+    this.nearMissFlash = 0;
+    this.invulnTimer = 0;
+    this.blitzTimeLeft = PHYSICS.BLITZ_DURATION;
+    this.waveBanner = mode === 'stage' ? this.stageName : null;
+    this.waveBannerTimer = mode === 'stage' ? 2.2 : 0;
+
+    this.callbacks.onOverdriveChange(false);
+    this.sound.stopOverdriveDrone();
+
+    this.elapsed = 0;
+    this.activeIndex = 0;
+    this.camY = 0;
+    this.orbY = -54;
+    this.orbVy = 0;
+    this.orbScaleX = 1;
+    this.orbScaleY = 1;
+    this.orbAlive = true;
+    this.orbTrail = [];
+
+    this.hitstopTimer = 0;
+    this.shatterDelayTimer = 0;
+    this.shakeTime = 0;
+    this.shakeMag = 0;
+    this.depthPulse = 0;
+    this.impactFlash = 0;
+    this.shards = [];
+    this.ripples = [];
+    this.floatTexts = [];
+
+    this.emitHud(true);
+  }
+
+  /**
+   * 玩家在无尽模式选择局内强化芯片后立即恢复弹跳续战
+   */
+  public selectPerk(perkId: PerkId): void {
+    if (this.phase !== 'PERK_SELECT') return;
+    if (!this.activePerks.includes(perkId)) {
+      this.activePerks.push(perkId);
+    }
+    if (perkId === 'aegis_loop') {
+      this.shieldCharges = Math.min(2, this.shieldCharges + 1);
+    }
+
+    const picked = RUN_PERKS.find((p) => p.id === perkId);
+    this.pendingPerkChoices = [];
+    this.phase = 'PLAYING';
+    this.isHolding = false;
+    this.inputLockedUntilRelease = false;
+    // 选完芯片给一个清脆安全起跳 + 0.9s 短暂保护，避免恢复瞬间误触
+    this.invulnTimer = 0.9;
+    const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
+    this.orbY = surfaceY - PHYSICS.ORB_RADIUS - 42;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.7;
+    this.sound.playStarHit();
+    this.platform.vibrate('light');
+    if (picked) {
+      this.spawnFloatText(`强化 · ${picked.name}`, this.vw * 0.5, this.getSurfaceY() - 62, true);
+    }
+    this.emitHud(true);
+  }
+
+  public reviveWithCrystals(): boolean {
+    if (this.phase !== 'GAMEOVER' || this.reviveUsed) return false;
+    if (!this.store.spendCrystals(PHYSICS.REVIVE_COST)) {
+      return false;
+    }
+
+    this.reviveUsed = true;
+    this.phase = 'PLAYING';
+    this.orbAlive = true;
+    this.isHolding = false;
+    this.inputLockedUntilRelease = false;
+    this.invulnTimer = this.hasPerk('phantom_step') ? 2.9 : 2.0;
+    this.combo = 0;
+    this.siphonComboAwarded = false;
+    this.overdriveCharge = 0;
+
+    const current = this.slabs[this.activeIndex];
+    if (current) {
+      this.spawnSlabShards(current, true);
+      this.activeIndex += 1;
+      this.ensureSlabsAhead();
+    }
+
+    const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
+    this.orbY = surfaceY - PHYSICS.ORB_RADIUS - 44;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.65;
+    this.sound.playShieldDeflect();
+    this.platform.vibrate('medium');
+    this.spawnFloatText('碎晶续关', this.vw * 0.5, this.getSurfaceY() - 60, true);
+    this.emitHud(true);
+    return true;
+  }
+
+  public beginHold(): void {
+    this.sound.ensureContext();
+    if (this.isPausedByModal) return;
+    if (this.phase !== 'PLAYING') return;
+    if (this.inputLockedUntilRelease) return;
+
+    if (!this.hasStartedAction) {
+      this.hasStartedAction = true;
+      this.emitHud(true);
+    }
+
+    if (!this.isHolding) {
+      this.isHolding = true;
+      this.pendingTapStrike = false;
+      this.holdStartedAt = performance.now();
+      this.smashedThisHold = 0;
+      // 第一帧瞬间给予高速下劈初速度与弹性拉伸，彻底消除“点击发钝”的延迟感！
+      this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED * 0.92);
+      this.orbScaleX = 0.85;
+      this.orbScaleY = 1.2;
+      if (this.tutorialStep !== 'OFF') {
+        this.emitHud(true);
+      }
+    }
+  }
+
+  public endHold(): void {
+    const wasLocked = this.inputLockedUntilRelease;
+    this.inputLockedUntilRelease = false;
+
+    // 新手教程第 2 步：从第 1 步长按连破滑出斜纹后及时松手（或试触斜纹后松手）-> 锁定目标分并进入正式挑战！
+    if (this.tutorialStep === 'RELEASE_DODGE' && (this.isHolding || wasLocked)) {
+      this.isHolding = false;
+      this.pendingTapStrike = false;
+      this.combo = 0;
+      this.siphonComboAwarded = false;
+      this.smashedThisHold = 0;
+      const goalScore = Math.max(15, this.score);
+      this.tutorialStep = 'OFF';
+      this.store.markTutorialDone(goalScore);
+      this.callbacks.onTutorialComplete(goalScore);
+      this.sound.playNewBest();
+      this.platform.vibrate('medium');
+      this.spawnFloatText(
+        `目标锁定 ${goalScore} 分 · 开始挑战`,
+        this.vw * 0.5,
+        this.getSurfaceY() - 56,
+        true
+      );
+      const activeSlab = this.slabs[this.activeIndex];
+      if (activeSlab) {
+        const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
+        if (surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS) < 28 && this.orbVy > 0) {
+          this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+        }
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    if (!this.isHolding) return;
+
+    const holdDuration = performance.now() - this.holdStartedAt;
+
+    // 精准单点缓冲：如果玩家快速轻点（还没来得及撞到板面就松手），自动补完这一记干脆利落的单层狙击下砸！
+    if (
+      this.smashedThisHold === 0 &&
+      holdDuration < 220 &&
+      this.phase === 'PLAYING' &&
+      this.tutorialStep === 'OFF'
+    ) {
+      this.isHolding = false;
+      this.pendingTapStrike = true;
+      return;
+    }
+
+    this.evaluateNearMissOnRelease();
+    this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.perkChargeProgress = 0;
+    this.perkChargingSlot = -1;
+    this.combo = 0;
+    this.siphonComboAwarded = false;
+    this.smashedThisHold = 0;
+
+    const activeSlab = this.slabs[this.activeIndex];
+    if (activeSlab) {
+      const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
+      if (surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS) < 22 && this.orbVy > 0) {
+        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.84;
+        this.platform.vibrate('light');
+      }
+    }
+    this.emitHud(true);
+  }
+
+  private isPerkSlab(slab: Slab | undefined): boolean {
+    return Boolean(slab && slab.segments[0]?.type === 'perk_1');
+  }
+
+  private ensurePerkChoicesAssigned(): void {
+    const end = Math.min(this.slabs.length, this.activeIndex + 8);
+    for (let i = this.activeIndex; i < end; i++) {
+      const slab = this.slabs[i];
+      if (this.isPerkSlab(slab) && !slab.perkChoices) {
+        const unowned = RUN_PERKS.filter((p) => !this.activePerks.includes(p.id));
+        const pool = unowned.length >= 3 ? [...unowned] : [...RUN_PERKS];
+        for (let k = pool.length - 1; k > 0; k--) {
+          const j = Math.floor(Math.random() * (k + 1));
+          [pool[k], pool[j]] = [pool[j], pool[k]];
+        }
+        slab.perkChoices = pool.slice(0, 3);
+      }
+    }
+  }
+
+  private getUpcomingPerkState(): {
+    choices: RunPerkDef[];
+    focusedIndex: number;
+    distance: number;
+  } {
+    this.ensurePerkChoicesAssigned();
+    const maxLookahead = Math.min(this.slabs.length - 1, this.activeIndex + 5);
+    for (let i = this.activeIndex; i <= maxLookahead; i++) {
+      const slab = this.slabs[i];
+      if (this.isPerkSlab(slab) && slab.perkChoices) {
+        const dist = i - this.activeIndex;
+        const seg = resolveImpactSegment(slab, this.elapsed);
+        const focusedIndex =
+          seg.type === 'perk_1'
+            ? 0
+            : seg.type === 'perk_2'
+            ? 1
+            : seg.type === 'perk_3'
+            ? 2
+            : -1;
+        return {
+          choices: slab.perkChoices,
+          focusedIndex,
+          distance: dist,
+        };
+      }
+    }
+    return { choices: [], focusedIndex: -1, distance: -1 };
+  }
+
+  public getHudSnapshot(): EngineHudSnapshot {
+    const perkState = this.getUpcomingPerkState();
+    return {
+      mode: this.mode,
+      phase: this.phase,
+      tutorialStep: this.tutorialStep,
+      stageNumber: this.stageNumber,
+      stageTarget: this.stageTarget,
+      stageName: this.stageName,
+      depth: this.depth,
+      score: this.score,
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      bestDepth: this.bestDepth,
+      isOverdrive: this.isOverdrive,
+      overdriveCharge: this.overdriveCharge,
+      overdriveTimer: this.overdriveTimer,
+      overdriveCooldown: this.overdriveCooldown,
+      shieldCharges: this.shieldCharges,
+      nearMissForShield: this.nearMissForShield,
+      slowMoTimer: this.slowMoTimer,
+      blitzTimeLeft: this.blitzTimeLeft,
+      waveBanner: this.waveBanner,
+      hasStartedAction: this.hasStartedAction,
+      isHolding: this.isHolding || this.pendingTapStrike,
+      runSeed: this.runSeed,
+      difficulty: this.difficulty,
+      activePerks: [...this.activePerks],
+      pendingPerkChoices: [...this.pendingPerkChoices],
+      activePerkChoices: perkState.choices,
+      focusedPerkIndex: perkState.focusedIndex,
+      perkSlabDistance: perkState.distance,
+      perkChargeProgress: this.perkChargeProgress,
+      lastStandReady: this.hasPerk('last_stand') && !this.lastStandUsed,
+    };
+  }
+
+  private emitHud(force = false): void {
+    const now = performance.now();
+    const upcomingPerk = this.isPerkSlab(this.slabs[this.activeIndex]);
+    const needsHighPrecision =
+      (this.mode === 'blitz' && this.hasStartedAction) ||
+      this.tutorialStep !== 'OFF' ||
+      this.isOverdrive ||
+      this.slowMoTimer > 0 ||
+      upcomingPerk ||
+      this.perkChargeProgress > 0;
+    const minInterval = needsHighPrecision ? 24 : 50;
+    if (!force && now - this.lastHudEmit < minInterval) return;
+    this.lastHudEmit = now;
+    this.callbacks.onHudChange(this.getHudSnapshot());
+  }
+
+  private ensureSlabsAhead(): void {
+    while (this.slabs.length < this.activeIndex + 56) {
+      this.slabs.push(this.generator.nextSlab());
+    }
+  }
+
+  private addScreenShake(mag: number, duration: number): void {
+    this.shakeMag = Math.max(this.shakeMag, mag);
+    this.shakeTime = Math.max(this.shakeTime, duration);
+  }
+
+  private spawnFloatText(text: string, x: number, y: number, large = false): void {
+    this.floatTexts.push({
+      text,
+      x,
+      y,
+      vy: large ? -68 : -52,
+      life: 0,
+      maxLife: large ? 1.05 : 0.78,
+      large,
+    });
+  }
+
+  private spawnRipple(
+    worldY: number,
+    maxR: number,
+    strokeWidth = 2,
+    kind: RippleEffect['kind'] = 'bounce'
+  ): void {
+    const maxLife =
+      kind === 'overdrive' || kind === 'crit'
+        ? 0.44
+        : kind === 'smash' || kind === 'star'
+        ? 0.36
+        : 0.32;
+    this.ripples.push({
+      worldY,
+      r: PHYSICS.ORB_RADIUS * 0.65,
+      maxR,
+      life: 0,
+      maxLife,
+      strokeWidth,
+      kind,
+    });
+  }
+
+  private spawnSlabShards(slab: Slab, isOverdrive: boolean): void {
+    const cx = this.vw * 0.5;
+    const towerW = this.getTowerW();
+    const halfW = towerW * 0.5;
+    const screenY = this.getSurfaceY() + (slab.index * PHYSICS.SLAB_PITCH - this.camY);
+    const count = isOverdrive ? 14 : 9;
+
+    const fx = this.loadout.fx;
+    const shape: ShardParticle['shape'] =
+      fx === 'shards'
+        ? 'tri'
+        : fx === 'ink'
+        ? 'dot'
+        : fx === 'sparks'
+        ? 'line'
+        : fx === 'rings'
+        ? 'ring'
+        : fx === 'glitch'
+        ? 'glitch'
+        : fx === 'confetti'
+        ? 'confetti'
+        : fx === 'cross'
+        ? 'cross'
+        : fx === 'hex'
+        ? 'hex'
+        : fx === 'lightning'
+        ? 'lightning'
+        : 'rect';
+
+    if (fx === 'ink' || fx === 'rings' || fx === 'lightning') {
+      this.spawnRipple(
+        slab.index * PHYSICS.SLAB_PITCH,
+        towerW * 0.68,
+        2.1,
+        isOverdrive ? 'overdrive' : 'smash'
+      );
+    }
+
+    for (let i = 0; i < count; i++) {
+      const frac = (i + 0.5) / count;
+      const x = cx - halfW + frac * towerW;
+      const side = frac < 0.5 ? -1 : 1;
+      const spread = Math.abs(frac - 0.5) * 2 + 0.25;
+      const speedX = side * (140 + Math.random() * 260) * spread * (isOverdrive ? 1.4 : 1.0);
+      const speedY = -(90 + Math.random() * 210) * (isOverdrive ? 1.25 : 1.0);
+
+      this.shards.push({
+        x,
+        y: screenY + PHYSICS.SLAB_HEIGHT * 0.5,
+        vx: speedX,
+        vy: speedY,
+        w: 10 + Math.random() * 16,
+        h: 6 + Math.random() * 10,
+        angle: fx === 'glitch' ? 0 : (Math.random() - 0.5) * 0.7,
+        vAngle: fx === 'glitch' ? 0 : side * (4 + Math.random() * 10),
+        life: 0,
+        maxLife: 0.52 + Math.random() * 0.3,
+        hatched: Math.random() < 0.26,
+        shape,
+      });
+    }
+  }
+
+  private spawnOrbShards(): void {
+    const cx = this.vw * 0.5;
+    const screenY = this.getSurfaceY() + (this.orbY - this.camY);
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * TWO_PI + Math.random() * 0.25;
+      const spd = 160 + Math.random() * 340;
+      this.shards.push({
+        x: cx + Math.cos(ang) * 4,
+        y: screenY + Math.sin(ang) * 4,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 110,
+        w: 7 + Math.random() * 9,
+        h: 7 + Math.random() * 9,
+        angle: Math.random() * TWO_PI,
+        vAngle: (Math.random() - 0.5) * 16,
+        life: 0,
+        maxLife: 0.7 + Math.random() * 0.35,
+        hatched: i % 4 === 0,
+        shape: 'rect',
+      });
+    }
+  }
+
+  /**
+   * 震荡核爆 / 穿针大师 额外震碎下方层（自动跳过强化层，避免误穿）
+   */
+  private shatterExtraLayers(count: number): void {
+    for (let k = 0; k < count; k++) {
+      if (this.phase !== 'PLAYING') break;
+      const slab = this.slabs[this.activeIndex];
+      if (!slab || this.isPerkSlab(slab)) break;
+      this.depth += 1;
+      this.score += this.applyScoreMult(2);
+      this.spawnSlabShards(slab, true);
+      this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.54, 2.4, 'overdrive');
+      this.activeIndex += 1;
+      this.ensureSlabsAhead();
+      if (this.tutorialStep === 'OFF' && this.mode !== 'stage' && this.depth > this.bestDepth) {
+        this.bestDepth = this.depth;
+        if (this.prevBestAtRunStart > 0 && !this.passedBestLine) {
+          this.passedBestLine = true;
+          this.sound.playNewBest();
+          this.spawnFloatText('刷新纪录', this.vw * 0.5, this.getSurfaceY() - 78, true);
+        }
+      }
+      if (this.mode === 'stage' && this.stageTarget > 0 && this.depth >= this.stageTarget) {
+        this.triggerStageClear();
+        break;
+      }
+    }
+  }
+
+  private triggerOverdrive(): void {
+    const baseDur = getDifficultyProfile(this.difficulty).overdriveDuration;
+    const duration = Math.max(
+      0.7,
+      this.hasPerk('greed_multiplier') ? baseDur - 0.22 : baseDur
+    );
+
+    this.isOverdrive = true;
+    this.overdriveTimer = duration;
+    this.overdriveCharge = 1;
+    this.overdriveCount += 1;
+    this.callbacks.onOverdriveChange(true);
+    this.sound.playOverdriveStart();
+    this.platform.vibrate('burst');
+    this.addScreenShake(9, 0.22);
+    this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, this.getTowerW() * 0.9, 3.2, 'overdrive');
+    if (this.hasPerk('shockwave_core')) {
+      this.shatterExtraLayers(2);
+      this.spawnFloatText('狂热核爆 · 震碎 2 层', this.vw * 0.5, this.getSurfaceY() - 54, true);
+    } else {
+      this.spawnFloatText('狂热穿透', this.vw * 0.5, this.getSurfaceY() - 54, true);
+    }
+    this.emitHud(true);
+  }
+
+  private addOverdriveCharge(amount: number): void {
+    if (this.isOverdrive || this.overdriveCooldown > 0) return;
+    this.overdriveCharge = Math.min(1, this.overdriveCharge + amount);
+    if (this.overdriveCharge >= 0.999) {
+      this.triggerOverdrive();
+    }
+  }
+
+  private evaluateNearMissOnRelease(): void {
+    if (this.phase !== 'PLAYING' || this.tutorialStep !== 'OFF') return;
+    if (this.isOverdrive || this.smashedThisHold <= 0 || this.nearMissCooldown > 0) return;
+
+    const slab = this.slabs[this.activeIndex];
+    if (!slab) return;
+
+    const topY = slab.index * PHYSICS.SLAB_PITCH;
+    const distToSlab = topY - (this.orbY + PHYSICS.ORB_RADIUS);
+    if (distToSlab > 56) return;
+
+    let dangerImminent = resolveImpactSegment(slab, this.elapsed).type === 'hazard';
+    if (!dangerImminent) {
+      const vel = slab.currentVel;
+      const steps = this.hasPerk('edge_dancer')
+        ? [0.05, 0.1, 0.16, 0.22, 0.28]
+        : [0.05, 0.1, 0.15, 0.2];
+      const segs = getEffectiveSegments(slab, this.elapsed);
+      for (const dtStep of steps) {
+        const futureAngle = slab.angle + vel * dtStep;
+        const futureLocal = normalizeAngle(0 - futureAngle);
+        for (const seg of segs) {
+          if (futureLocal >= seg.start && futureLocal < seg.end && seg.type === 'hazard') {
+            dangerImminent = true;
+            break;
+          }
+        }
+        if (dangerImminent) break;
+      }
+    }
+
+    if (dangerImminent) {
+      const scoreBonus = this.hasPerk('edge_dancer') ? 4 : 3;
+      const chargeBonus = this.hasPerk('edge_dancer') ? 0.25 : 0.14;
+      const shieldReq = this.hasPerk('aegis_loop') ? 2 : PHYSICS.NEAR_MISS_FOR_SHIELD;
+
+      this.nearMissCount += 1;
+      this.nearMissForShield += 1;
+      this.score += this.applyScoreMult(scoreBonus);
+      this.nearMissCooldown = 0.38;
+      this.nearMissFlash = 1.0;
+      this.slowMoTimer = Math.max(this.slowMoTimer, 0.24); // 极爽微子弹时间！
+      this.addOverdriveCharge(chargeBonus);
+      this.sound.playNearMiss();
+      this.platform.vibrate('light');
+
+      const cx = this.vw * 0.5;
+      const orbScreenY = this.getSurfaceY() + (this.orbY - this.camY);
+
+      if (this.nearMissForShield >= shieldReq && this.shieldCharges < 1) {
+        this.nearMissForShield = 0;
+        this.shieldCharges = 1;
+        this.sound.playShieldDeflect();
+        this.spawnFloatText('凝聚护盾', cx, orbScreenY - 38, true);
+      } else {
+        this.spawnFloatText(`刀尖擦边 +${scoreBonus}`, cx + 56, orbScreenY - 14, false);
+      }
+      this.spawnRipple(this.orbY, 54, 1.9, 'shield');
+    }
+  }
+
+  private applyScoreMult(base: number): number {
+    const diffMult = getDifficultyProfile(this.difficulty).rewardMult;
+    const perkMult = this.hasPerk('greed_multiplier') ? 1.6 : 1.0;
+    return Math.round(base * diffMult * perkMult);
+  }
+
+  private activatePerkFromSlab(slab: Slab, slotIdx: number): void {
+    this.ensurePerkChoicesAssigned();
+    const chosen = slab.perkChoices?.[slotIdx];
+    if (!chosen) return;
+    if (!this.activePerks.includes(chosen.id)) {
+      this.activePerks.push(chosen.id);
+    }
+    if (chosen.id === 'aegis_loop') {
+      this.shieldCharges = Math.min(2, this.shieldCharges + 1);
+    }
+    this.invulnTimer = Math.max(this.invulnTimer, 0.85);
+    this.sound.playNewBest();
+    this.platform.vibrate('burst');
+    this.spawnFloatText(
+      `已选 ${slotIdx + 1} · ${chosen.name}`,
+      this.vw * 0.5,
+      this.getSurfaceY() - 60,
+      true
+    );
+  }
+
+  private smashActiveSlab(slab: Slab, hitType: SegmentType, isCrit: boolean): void {
+    this.depth += 1;
+    this.combo += 1;
+    this.smashedThisHold += 1;
+
+    let points = this.isOverdrive ? 2 : 1;
+    if (isCrit) points += this.hasPerk('apex_magnet') ? 7 : 3;
+    if (hitType === 'star') points += 6;
+    if (hitType === 'gate') points += this.hasPerk('needle_sniper') ? 18 : 8;
+    if (hitType === 'armor') points += this.hasPerk('armor_breaker') ? 3 : 2;
+    if (hitType === 'gear' && this.hasPerk('gear_master')) points += 5;
+    if (this.hasPerk('flow_surge') && this.combo >= 8) points += 2;
+
+    this.score += this.applyScoreMult(points);
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+    }
+
+    const cx = this.vw * 0.5;
+    const surfaceY = this.getSurfaceY();
+
+    // 各类特色机关核心反馈
+    if (hitType === 'star') {
+      this.starCount += 1;
+      const slowDur = this.hasPerk('bullet_time')
+        ? PHYSICS.SLOWMO_DURATION * 1.9
+        : PHYSICS.SLOWMO_DURATION;
+      this.slowMoTimer = Math.max(this.slowMoTimer, slowDur);
+      this.sound.playStarHit();
+      if (this.hasPerk('crystal_siphon')) {
+        this.store.grantBonusCrystals(2);
+        this.spawnFloatText('星标虹吸 · +2 碎晶', cx, surfaceY - 40, true);
+      } else {
+        this.spawnFloatText('刀尖星标 · 子弹时间', cx, surfaceY - 40, true);
+      }
+      this.addOverdriveCharge(0.24);
+    } else if (hitType === 'gate') {
+      this.gateCount += 1;
+      this.microFreezeTimer = 0.055;
+      if (this.hasPerk('bullet_time')) {
+        this.slowMoTimer = Math.max(this.slowMoTimer, PHYSICS.SLOWMO_DURATION * 1.2);
+      }
+      this.sound.playStarHit();
+      if (this.hasPerk('needle_sniper')) {
+        this.spawnFloatText('穿针大师 +18', cx, surfaceY - 46, true);
+        this.addOverdriveCharge(0.55);
+      } else {
+        this.spawnFloatText('穿针引线 +8', cx, surfaceY - 46, true);
+        this.addOverdriveCharge(0.36);
+      }
+    } else if (hitType === 'gear') {
+      this.gearCount += 1;
+      this.globalDir *= -1;
+      if (this.hasPerk('gear_master')) {
+        this.slowMoTimer = Math.max(this.slowMoTimer, 0.9);
+      }
+      this.sound.playSlowMo();
+      this.addScreenShake(6.5, 0.14);
+      this.spawnFloatText('齿轮反转', cx, surfaceY - 42, true);
+    } else {
+      this.sound.playSmash(this.combo, this.isOverdrive, isCrit);
+    }
+
+    if (isCrit) {
+      this.critCount += 1;
+      this.microFreezeTimer = Math.max(this.microFreezeTimer, 0.045);
+      this.spawnFloatText('高点重砸', cx - 56, surfaceY - 18, false);
+      this.addOverdriveCharge(0.2);
+    }
+
+    if (slab.waveTag) {
+      this.waveBanner = slab.waveTag;
+      this.waveBannerTimer = 2.4;
+    }
+
+    // 刷新个人纪录实时提示
+    if (this.tutorialStep === 'OFF' && this.mode !== 'stage' && this.depth > this.bestDepth) {
+      this.bestDepth = this.depth;
+      if (this.prevBestAtRunStart > 0 && !this.passedBestLine) {
+        this.passedBestLine = true;
+        this.sound.playNewBest();
+        this.spawnFloatText('刷新纪录', cx, surfaceY - 78, true);
+      }
+    }
+
+    this.spawnSlabShards(slab, this.isOverdrive || isCrit);
+    this.depthPulse = 1.0;
+    this.impactFlash = 1.0;
+
+    // 每次破层触发立体冲击波涟漪（按击中类型分层强化！）
+    const slabSurfaceY = slab.index * PHYSICS.SLAB_PITCH;
+    const rippleKind: RippleEffect['kind'] = this.isOverdrive
+      ? 'overdrive'
+      : isCrit || hitType === 'gate'
+      ? 'crit'
+      : hitType === 'star' || hitType === 'gear'
+      ? 'star'
+      : 'smash';
+    const rippleMaxR =
+      rippleKind === 'overdrive'
+        ? this.getTowerW() * 0.62
+        : rippleKind === 'crit'
+        ? this.getTowerW() * 0.56
+        : rippleKind === 'star'
+        ? this.getTowerW() * 0.5
+        : Math.min(this.getTowerW() * 0.44, 64 + Math.min(24, this.combo * 2.5));
+    this.spawnRipple(slabSurfaceY, rippleMaxR, rippleKind === 'smash' ? 2.1 : 2.8, rippleKind);
+
+    this.addScreenShake(
+      this.isOverdrive || isCrit ? 5.8 : 2.8,
+      this.isOverdrive ? 0.11 : 0.065
+    );
+    this.orbScaleX = isCrit ? 1.34 : 1.26;
+    this.orbScaleY = isCrit ? 0.68 : 0.76;
+    this.platform.vibrate(
+      this.isOverdrive || isCrit || hitType === 'gate' || hitType === 'gear'
+        ? 'burst'
+        : 'medium'
+    );
+
+    // 普通破层充能狂热（随剪辑难度动态调整门槛）
+    const diffProfile = getDifficultyProfile(this.difficulty);
+    const reqCombo = Math.max(
+      5,
+      this.hasPerk('overclock')
+        ? diffProfile.overdriveComboReq - 2
+        : diffProfile.overdriveComboReq
+    );
+    this.addOverdriveCharge(1 / reqCombo);
+
+    // 推进层数
+    this.activeIndex += 1;
+    this.ensureSlabsAhead();
+
+    // 穿针大师：额外贯穿 1 层
+    if (hitType === 'gate' && this.hasPerk('needle_sniper') && this.phase === 'PLAYING') {
+      this.shatterExtraLayers(1);
+    }
+
+    // 碎晶虹吸：单次连击达 8 层直接掠夺 +2 碎晶
+    if (
+      this.hasPerk('crystal_siphon') &&
+      this.combo >= 8 &&
+      !this.siphonComboAwarded &&
+      this.tutorialStep === 'OFF'
+    ) {
+      this.siphonComboAwarded = true;
+      this.store.grantBonusCrystals(2);
+      this.spawnFloatText('8连虹吸 +2 碎晶', cx + 52, surfaceY - 26, false);
+    }
+
+    // 时停蓄能：每砸穿 12 层自动开启 0.85 秒免费子弹时间
+    if (
+      this.hasPerk('time_bank') &&
+      this.depth > 0 &&
+      this.depth % 12 === 0 &&
+      this.tutorialStep === 'OFF'
+    ) {
+      this.slowMoTimer = Math.max(this.slowMoTimer, 0.85);
+      if (this.mode === 'blitz') {
+        this.blitzTimeLeft = Math.min(PHYSICS.BLITZ_DURATION, this.blitzTimeLeft + 2);
+      }
+      this.sound.playSlowMo();
+      this.spawnFloatText('时停蓄能 · 慢动作', cx, surfaceY - 64, false);
+    }
+
+    // 精简 2 步教程：一口气爽砸 12 层黑块后，弹起面对正前斜纹，锁定热身目标分并引导松手！
+    if (this.tutorialStep === 'HOLD_SMASH' && this.depth >= 12) {
+      this.tutorialStep = 'RELEASE_DODGE';
+      if (this.isOverdrive) {
+        this.isOverdrive = false;
+        this.overdriveTimer = 0;
+        this.overdriveCharge = 0;
+        this.callbacks.onOverdriveChange(false);
+        this.sound.stopOverdriveDrone();
+      }
+      this.isHolding = false;
+      this.pendingTapStrike = false;
+      this.inputLockedUntilRelease = true;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.94;
+      this.spawnFloatText(
+        `已锁定目标 ${this.score} 分`,
+        this.vw * 0.5,
+        this.getSurfaceY() - 56,
+        true
+      );
+      this.emitHud(true);
+      return;
+    }
+
+    // 节拍试炼模式通关检查
+    if (this.mode === 'stage' && this.stageTarget > 0 && this.depth >= this.stageTarget) {
+      this.triggerStageClear();
+      return;
+    }
+
+    this.emitHud(true);
+  }
+
+  private triggerStageClear(): void {
+    this.phase = 'STAGE_CLEAR';
+    this.isHolding = false;
+    this.inputLockedUntilRelease = true;
+    this.isOverdrive = false;
+    this.callbacks.onOverdriveChange(false);
+    this.sound.playStageClear();
+    this.platform.vibrate('heavy');
+    this.addScreenShake(8, 0.24);
+    this.spawnFloatText('试炼通关', this.vw * 0.5, this.getSurfaceY() - 62, true);
+
+    const summary = this.store.recordCompletedRun({
+      mode: this.mode,
+      stageNumber: this.stageNumber,
+      stageTarget: this.stageTarget,
+      stageCleared: true,
+      runSeed: this.runSeed,
+      depth: this.depth,
+      score: this.score,
+      maxCombo: this.maxCombo,
+      nearMissCount: this.nearMissCount,
+      overdriveCount: this.overdriveCount,
+      starCount: this.starCount,
+      critCount: this.critCount,
+      shieldSaves: this.shieldSaves,
+      gateCount: this.gateCount,
+      gearCount: this.gearCount,
+      perkCount: this.activePerks.length,
+      prevBest: this.prevBestAtRunStart,
+      reviveUsed: this.reviveUsed,
+    });
+
+    this.emitHud(true);
+    window.setTimeout(() => {
+      if (!this.destroyed && this.phase === 'STAGE_CLEAR') {
+        this.callbacks.onRunFinished(summary);
+      }
+    }, 520);
+  }
+
+  private triggerFatalImpact(): void {
+    // 教学第 2 步误触斜纹：弹起提示松手
+    if (this.tutorialStep !== 'OFF') {
+      this.isHolding = false;
+      this.inputLockedUntilRelease = true;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
+      this.sound.playPenalty();
+      this.platform.vibrate('medium');
+      this.spawnFloatText('松手避开斜纹', this.vw * 0.5, this.getSurfaceY() - 48, true);
+      return;
+    }
+
+    // 偏折护盾救命（仅靠玩家擦边 3 次或芯片主动获取，绝不白送！）
+    if (this.shieldCharges > 0) {
+      this.shieldCharges -= 1;
+      this.shieldSaves += 1;
+      this.isHolding = false;
+      this.inputLockedUntilRelease = true;
+      this.invulnTimer = 1.25;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 1.08;
+      this.sound.playShieldDeflect();
+      this.platform.vibrate('medium');
+      this.addScreenShake(8, 0.18);
+      this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, 78, 2.5, 'shield');
+      if (this.hasPerk('shockwave_core')) {
+        this.shatterExtraLayers(2);
+        this.spawnFloatText('护盾震荡 · 碎 2 层', this.vw * 0.5, this.getSurfaceY() - 52, true);
+      } else {
+        this.spawnFloatText('护盾偏折', this.vw * 0.5, this.getSurfaceY() - 52, true);
+      }
+      this.emitHud(true);
+      return;
+    }
+
+    // 绝境反击：本局首次撞上斜纹免死弹起并反手开启 1.2s 狂热穿透
+    if (this.hasPerk('last_stand') && !this.lastStandUsed) {
+      this.lastStandUsed = true;
+      this.shieldSaves += 1;
+      this.isHolding = false;
+      this.inputLockedUntilRelease = true;
+      this.invulnTimer = 0.7;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.92;
+      this.isOverdrive = true;
+      this.overdriveTimer = 1.2;
+      this.overdriveCharge = 1;
+      this.overdriveCount += 1;
+      this.callbacks.onOverdriveChange(true);
+      this.sound.playShieldDeflect();
+      this.sound.playOverdriveStart();
+      this.platform.vibrate('burst');
+      this.addScreenShake(10, 0.24);
+      this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, this.getTowerW() * 0.9, 3.2, 'overdrive');
+      if (this.hasPerk('shockwave_core')) {
+        this.shatterExtraLayers(2);
+      }
+      this.spawnFloatText('绝境反击 · 狂热开启', this.vw * 0.5, this.getSurfaceY() - 56, true);
+      this.emitHud(true);
+      return;
+    }
+
+    // 极速 60 秒模式：撞上斜纹扣 3 秒清连击
+    if (this.mode === 'blitz') {
+      this.blitzTimeLeft = Math.max(0, this.blitzTimeLeft - PHYSICS.BLITZ_PENALTY_SEC);
+      this.combo = 0;
+      this.siphonComboAwarded = false;
+      this.overdriveCharge = 0;
+      this.isHolding = false;
+      this.inputLockedUntilRelease = true;
+      this.invulnTimer = 0.65;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
+      this.sound.playPenalty();
+      this.platform.vibrate('medium');
+      this.addScreenShake(9, 0.2);
+      this.spawnFloatText('-3 秒', this.vw * 0.5, this.getSurfaceY() - 44, true);
+      if (this.blitzTimeLeft <= 0) {
+        this.finishRunAsGameOver();
+      } else {
+        this.emitHud(true);
+      }
+      return;
+    }
+
+    this.phase = 'HITSTOP';
+    this.hitstopTimer = PHYSICS.HITSTOP_DURATION;
+    this.isHolding = false;
+    this.inputLockedUntilRelease = true;
+    this.callbacks.onOverdriveChange(false);
+    this.sound.stopOverdriveDrone();
+    this.platform.vibrate('heavy');
+    this.addScreenShake(11, 0.24);
+    this.emitHud(true);
+  }
+
+  private finishRunAsGameOver(): void {
+    this.phase = 'GAMEOVER';
+    this.isHolding = false;
+    this.isOverdrive = false;
+    this.callbacks.onOverdriveChange(false);
+    this.sound.stopOverdriveDrone();
+
+    const summary = this.store.recordCompletedRun({
+      mode: this.mode,
+      stageNumber: this.stageNumber,
+      stageTarget: this.stageTarget,
+      stageCleared: false,
+      runSeed: this.runSeed,
+      depth: this.depth,
+      score: this.score,
+      maxCombo: this.maxCombo,
+      nearMissCount: this.nearMissCount,
+      overdriveCount: this.overdriveCount,
+      starCount: this.starCount,
+      critCount: this.critCount,
+      shieldSaves: this.shieldSaves,
+      gateCount: this.gateCount,
+      gearCount: this.gearCount,
+      perkCount: this.activePerks.length,
+      prevBest: this.prevBestAtRunStart,
+      reviveUsed: this.reviveUsed,
+    });
+
+    this.emitHud(true);
+    this.callbacks.onRunFinished(summary);
+  }
+
+  private update(dt: number): void {
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      if (this.shakeTime <= 0) this.shakeMag = 0;
+    }
+    if (this.depthPulse > 0) {
+      this.depthPulse = Math.max(0, this.depthPulse - dt * 7.5);
+    }
+    if (this.impactFlash > 0) {
+      this.impactFlash = Math.max(0, this.impactFlash - dt * 11.5);
+    }
+    if (this.nearMissFlash > 0) {
+      this.nearMissFlash = Math.max(0, this.nearMissFlash - dt * 4.5);
+    }
+    if (this.nearMissCooldown > 0) {
+      this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
+    }
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
+    }
+    if (this.invulnTimer > 0) {
+      this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    }
+    if (this.overdriveCooldown > 0) {
+      this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
+    }
+    if (this.waveBannerTimer > 0) {
+      this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
+      if (this.waveBannerTimer <= 0) {
+        this.waveBanner = null;
+        this.emitHud(true);
+      }
+    }
+
+    // 爽感极短顿帧（穿针引线 / 高点重砸）
+    if (this.microFreezeTimer > 0) {
+      this.microFreezeTimer = Math.max(0, this.microFreezeTimer - dt);
+      return;
+    }
+
+    // 致命撞击卡肉顿帧
+    if (this.phase === 'HITSTOP') {
+      this.hitstopTimer -= dt;
+      if (this.hitstopTimer <= 0) {
+        this.phase = 'SHATTERING';
+        this.shatterDelayTimer = 0.42;
+        this.orbAlive = false;
+        this.spawnOrbShards();
+        this.sound.playDeath();
+        this.addScreenShake(13, 0.24);
+      }
+      return;
+    }
+
+    // 粒子、波纹、浮字更新
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const p = this.shards[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.shards.splice(i, 1);
+        continue;
+      }
+      p.vy += 1280 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.angle += p.vAngle * dt;
+    }
+
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.life += dt;
+      if (rp.life >= rp.maxLife) {
+        this.ripples.splice(i, 1);
+        continue;
+      }
+      rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-12 * dt));
+    }
+
+    for (let i = this.floatTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatTexts[i];
+      ft.life += dt;
+      if (ft.life >= ft.maxLife) {
+        this.floatTexts.splice(i, 1);
+        continue;
+      }
+      ft.y += ft.vy * dt;
+      ft.vy *= Math.exp(-2.8 * dt);
+    }
+
+    if (this.phase === 'SHATTERING') {
+      this.shatterDelayTimer -= dt;
+      if (this.shatterDelayTimer <= 0) {
+        this.finishRunAsGameOver();
+      }
+      return;
+    }
+
+    if (this.phase !== 'PLAYING') return;
+
+    // 极速 60 秒倒计时
+    if (this.mode === 'blitz' && this.hasStartedAction && this.tutorialStep === 'OFF') {
+      this.blitzTimeLeft = Math.max(0, this.blitzTimeLeft - dt);
+      if (this.blitzTimeLeft <= 0) {
+        this.sound.playStageClear();
+        this.finishRunAsGameOver();
+        return;
+      }
+      this.emitHud();
+    }
+
+    // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
+    this.elapsed += dt;
+    const slowFactor = this.slowMoTimer > 0 ? PHYSICS.SLOWMO_FACTOR : 1;
+    const rotEnd = Math.min(this.slabs.length, this.activeIndex + 30);
+    for (let i = this.activeIndex; i < rotEnd; i++) {
+      const slab = this.slabs[i];
+      slab.currentVel = computeSlabVelocity(slab, this.elapsed, slowFactor, this.globalDir);
+      slab.angle = normalizeAngle(slab.angle + slab.currentVel * dt);
+    }
+
+    // 狂热倒计时与强制安全起跳 + 冷却期（彻底杜绝一直按住无限狂热！）
+    if (this.isOverdrive) {
+      this.overdriveTimer -= dt;
+      if (this.overdriveTimer <= 0) {
+        this.isOverdrive = false;
+        this.overdriveTimer = 0;
+        this.overdriveCharge = 0;
+        this.overdriveCooldown = getDifficultyProfile(this.difficulty).overdriveCooldown;
+        this.isHolding = false;
+        this.pendingTapStrike = false;
+        this.inputLockedUntilRelease = true; // 强制松手重新判断下一段机关！
+        this.combo = 0;
+        this.siphonComboAwarded = false;
+        if (this.hasPerk('phantom_step')) {
+          this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+        }
+        this.callbacks.onOverdriveChange(false);
+        this.sound.stopOverdriveDrone();
+
+        const bounceMult = this.hasPerk('overclock') ? 1.05 : 0.85;
+        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * bounceMult;
+        this.platform.vibrate('light');
+        this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, 68, 2.2, 'overdrive');
+        this.emitHud(true);
+      } else {
+        this.emitHud();
+      }
+    } else if (!this.isHolding && this.overdriveCharge > 0) {
+      this.overdriveCharge = Math.max(0, this.overdriveCharge - dt * 0.72);
+    }
+    if (this.slowMoTimer > 0) {
+      this.emitHud();
+    }
+
+    // 弹性形变恢复
+    const recover = 1 - Math.exp(-18 * dt);
+    this.orbScaleX += (1 - this.orbScaleX) * recover;
+    this.orbScaleY += (1 - this.orbScaleY) * recover;
+
+    this.orbTrail.push(this.orbY);
+    if (this.orbTrail.length > 6) {
+      this.orbTrail.shift();
+    }
+
+    const activeSlab = this.slabs[this.activeIndex];
+    const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
+    const onPerkSlab = this.isPerkSlab(activeSlab);
+
+    if (onPerkSlab) {
+      this.ensurePerkChoicesAssigned();
+      this.emitHud();
+    }
+
+    if (this.peakDropWindow > 0) {
+      this.peakDropWindow = Math.max(0, this.peakDropWindow - dt);
+    }
+
+    const isStriking = this.isHolding || this.pendingTapStrike;
+
+    if (isStriking) {
+      const distAbove = surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS);
+      const isCritDive = this.peakDropWindow > 0 && distAbove > 18 && this.smashedThisHold === 0;
+
+      // 关键手感修复：首击下砸（smashedThisHold === 0）全程保持高速 DIVE_SPEED 直贯板面，绝不提前减速发钝！
+      // 连续长按穿透时引入「连破加速流」，连击越高穿透越干脆利落！
+      const flowCap = this.hasPerk('flow_surge') ? 465 : 358;
+      const flowSlope = this.hasPerk('flow_surge') ? 8.5 : 6.5;
+      const flowSmashSpeed = Math.min(flowCap, PHYSICS.SMASH_SPEED + this.combo * flowSlope);
+      const targetVy =
+        this.smashedThisHold === 0 || distAbove > PHYSICS.SLAB_PITCH * 0.9
+          ? PHYSICS.DIVE_SPEED
+          : this.isOverdrive
+          ? PHYSICS.OVERDRIVE_SPEED
+          : flowSmashSpeed;
+
+      this.orbVy = targetVy;
+      this.orbY += this.orbVy * dt;
+
+      if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
+        const wasTapStrike = this.pendingTapStrike && !this.isHolding;
+        const diffProfile = getDifficultyProfile(this.difficulty);
+        const hitSeg = resolveImpactSegment(
+          activeSlab,
+          this.elapsed,
+          this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
+        );
+
+        // 无尽模式三等分「强化层」：防误触弹起 + 长按 0.22s 刺破选定分区（1 / 2 / 3），全程不暂停游戏！
+        if (onPerkSlab) {
+          this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+
+          // 如果是从上一层一路按住连砸下来，先轻弹一次，避免没看清说明就误穿！
+          if (this.smashedThisHold > 0 || wasTapStrike) {
+            this.isHolding = false;
+            this.pendingTapStrike = false;
+            this.inputLockedUntilRelease = this.smashedThisHold > 0;
+            this.perkChargeProgress = 0;
+            this.perkChargingSlot = -1;
+            this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
+            this.orbScaleX = 1.24;
+            this.orbScaleY = 0.78;
+            this.sound.playBounce();
+            this.platform.vibrate('light');
+            this.spawnRipple(surfaceWorldY, 46, 1.8, 'bounce');
+            this.emitHud(true);
+            return;
+          }
+
+          const slotIdx =
+            hitSeg.type === 'perk_1' ? 0 : hitSeg.type === 'perk_2' ? 1 : 2;
+          if (this.perkChargingSlot !== -1 && this.perkChargingSlot !== slotIdx) {
+            this.perkChargeProgress = Math.max(0, this.perkChargeProgress * 0.35);
+          }
+          this.perkChargingSlot = slotIdx;
+          this.perkChargeProgress = Math.min(1, this.perkChargeProgress + dt / 0.22);
+          this.orbScaleX = 1.18 + this.perkChargeProgress * 0.14;
+          this.orbScaleY = 0.82 - this.perkChargeProgress * 0.12;
+          this.addScreenShake(1.6 + this.perkChargeProgress * 2.2, 0.04);
+          this.emitHud();
+
+          if (this.perkChargeProgress >= 1) {
+            this.perkChargeProgress = 0;
+            this.perkChargingSlot = -1;
+            this.activatePerkFromSlab(activeSlab, slotIdx);
+            this.smashActiveSlab(activeSlab, hitSeg.type, true);
+          }
+          return;
+        }
+
+        const canPierceAll = this.isOverdrive || this.invulnTimer > 0;
+
+        if (hitSeg.type === 'hazard' && !canPierceAll) {
+          this.pendingTapStrike = false;
+          this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+          this.triggerFatalImpact();
+          return;
+        }
+
+        const armorComboReq = this.hasPerk('armor_breaker') ? 3 : 6;
+        if (
+          hitSeg.type === 'armor' &&
+          !canPierceAll &&
+          !isCritDive &&
+          this.combo < armorComboReq &&
+          (hitSeg.hp ?? 2) > 1
+        ) {
+          hitSeg.hp = 1;
+          for (const seg of activeSlab.segments) {
+            if (seg.type === 'armor') seg.hp = 1;
+          }
+          this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+          this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.64;
+          this.isHolding = false;
+          this.pendingTapStrike = false;
+          this.inputLockedUntilRelease = true;
+          this.orbScaleX = 1.3;
+          this.orbScaleY = 0.7;
+          this.sound.playArmorCrack();
+          this.platform.vibrate('medium');
+          this.addScreenShake(4.8, 0.09);
+          this.spawnRipple(surfaceWorldY, 54, 2.2, 'smash');
+          this.spawnFloatText('破甲！再砸', this.vw * 0.5 + 48, this.getSurfaceY() - 10, false);
+          return;
+        }
+
+        this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+        this.peakDropWindow = 0;
+        this.smashActiveSlab(activeSlab, hitSeg.type, isCritDive);
+
+        if (isCritDive && this.phase === 'PLAYING') {
+          const extraLayers = this.hasPerk('heavy_cleave') ? 2 : 1;
+          for (let k = 0; k < extraLayers; k++) {
+            if (this.phase !== 'PLAYING') break;
+            const nextSlab = this.slabs[this.activeIndex];
+            if (!nextSlab || this.isPerkSlab(nextSlab)) break;
+            const nextHit = resolveImpactSegment(
+              nextSlab,
+              this.elapsed,
+              diffProfile.edgeForgiveness
+            );
+            if (this.isOverdrive || nextHit.type !== 'hazard') {
+              this.smashActiveSlab(nextSlab, nextHit.type, false);
+            } else {
+              break;
+            }
+          }
+        }
+
+        // 快速轻点单层狙击完成：立刻干脆弹起，绝不误撞下一层！
+        if (wasTapStrike && this.phase === 'PLAYING') {
+          this.pendingTapStrike = false;
+          this.combo = 0;
+          this.siphonComboAwarded = false;
+          this.smashedThisHold = 0;
+          this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+          this.emitHud(true);
+        }
+      }
+    } else {
+      if (this.perkChargeProgress > 0) {
+        this.perkChargeProgress = Math.max(0, this.perkChargeProgress - dt * 5);
+        if (this.perkChargeProgress === 0) this.perkChargingSlot = -1;
+      }
+
+      const bounceTempo =
+        this.tutorialStep !== 'OFF' ? 1 : getDifficultyProfile(this.difficulty).gravityMult;
+      const prevVy = this.orbVy;
+      this.orbVy += PHYSICS.GRAVITY * bounceTempo * dt;
+      this.orbY += this.orbVy * dt;
+
+      // 弹跳抵达最高点附近，打开高点重砸节拍窗（顶峰节拍强化可延长至 0.46s）
+      if (prevVy < 0 && this.orbVy >= 0) {
+        this.peakDropWindow = this.hasPerk('apex_magnet') ? 0.46 : 0.28;
+      }
+
+      if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
+        this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * Math.sqrt(bounceTempo);
+        this.orbScaleX = 1.28;
+        this.orbScaleY = 0.74;
+        this.sound.playBounce();
+        this.platform.vibrate('light');
+        this.spawnRipple(surfaceWorldY, 44, 1.7, 'bounce');
+      }
+    }
+
+    const targetCamY = this.activeIndex * PHYSICS.SLAB_PITCH;
+    this.camY += (targetCamY - this.camY) * (1 - Math.exp(-18 * dt));
+  }
+
+  private render(): void {
+    const activeSlab = this.slabs[this.activeIndex];
+    const surfaceHitType: SegmentType = activeSlab
+      ? resolveImpactSegment(activeSlab, this.elapsed).type
+      : 'safe';
+
+    this.renderer.render(this.ctx, {
+      vw: this.vw,
+      vh: this.vh,
+      mode: this.mode,
+      phase: this.phase,
+      elapsed: this.elapsed,
+      depth: this.depth,
+      combo: this.combo,
+      stageNumber: this.stageNumber,
+      stageTarget: this.stageTarget,
+      stageName: this.stageName,
+      blitzTimeLeft: this.blitzTimeLeft,
+      perkChargeProgress: this.perkChargeProgress,
+      prevBestAtRunStart: this.prevBestAtRunStart,
+      isHolding: this.isHolding || this.pendingTapStrike,
+      isOverdrive: this.isOverdrive,
+      overdriveCharge: this.overdriveCharge,
+      overdriveTimer: this.overdriveTimer,
+      overdriveCooldown: this.overdriveCooldown,
+      shieldCharges: this.shieldCharges,
+      slowMoTimer: this.slowMoTimer,
+      invulnTimer: this.invulnTimer,
+      peakReady: Math.min(1, this.peakDropWindow / (this.hasPerk('apex_magnet') ? 0.46 : 0.28)),
+      nearMissFlash: this.nearMissFlash,
+      impactFlash: this.impactFlash,
+      surfaceHitType,
+      globalDir: this.globalDir,
+      activeIndex: this.activeIndex,
+      slabs: this.slabs,
+      camY: this.camY,
+      orbY: this.orbY,
+      orbVy: this.orbVy,
+      orbScaleX: this.orbScaleX,
+      orbScaleY: this.orbScaleY,
+      orbAlive: this.orbAlive,
+      orbTrail: this.orbTrail,
+      shakeTime: this.shakeTime,
+      shakeMag: this.shakeMag,
+      depthPulse: this.depthPulse,
+      shards: this.shards,
+      ripples: this.ripples,
+      floatTexts: this.floatTexts,
+      loadout: this.loadout,
+      towerLength: this.towerLength,
+      towerWidth: this.towerWidth,
+    });
+  }
+}

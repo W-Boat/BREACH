@@ -1,0 +1,570 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BottomDock, type DrawerType } from './components/BottomDock';
+import { GameOverModal } from './components/GameOverModal';
+import { PerkSideLegend } from './components/PerkSideLegend';
+import { SecondaryHub } from './components/SecondaryHub';
+import { TopHud } from './components/TopHud';
+import { TutorialOverlay } from './components/TutorialOverlay';
+import { SoundEngine } from './game/audio/SoundEngine';
+import {
+  computeProgressiveUnlock,
+  DEFAULT_THEME,
+  getDifficultyProfile,
+  MODE_LIST,
+} from './game/config';
+import { GameEngine } from './game/engine/GameEngine';
+import { createBackendService } from './game/services/BackendService';
+import { defaultPlatformBridge } from './game/services/PlatformBridge';
+import { ProgressionStore } from './game/services/ProgressionStore';
+import type {
+  CustomThemeConfig,
+  EngineHudSnapshot,
+  GameMode,
+  HapticMode,
+  PlayerProfile,
+  RunSummary,
+} from './game/types';
+import { buildShareText, exportMonochromePoster } from './game/utils/PosterGenerator';
+
+const INITIAL_HUD: EngineHudSnapshot = {
+  mode: 'endless',
+  phase: 'PLAYING',
+  tutorialStep: 'OFF',
+  stageNumber: 1,
+  stageTarget: 0,
+  stageName: '',
+  depth: 0,
+  score: 0,
+  combo: 0,
+  maxCombo: 0,
+  bestDepth: 0,
+  isOverdrive: false,
+  overdriveCharge: 0,
+  overdriveTimer: 0,
+  overdriveCooldown: 0,
+  shieldCharges: 0,
+  nearMissForShield: 0,
+  slowMoTimer: 0,
+  blitzTimeLeft: 60,
+  waveBanner: null,
+  hasStartedAction: false,
+  isHolding: false,
+  runSeed: 0,
+  difficulty: 25,
+  activePerks: [],
+  pendingPerkChoices: [],
+  activePerkChoices: [],
+  focusedPerkIndex: -1,
+  perkSlabDistance: -1,
+  perkChargeProgress: 0,
+  lastStandReady: false,
+};
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return [10, 10, 10];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function applyThemeCssVars(theme: CustomThemeConfig, isOverdrive: boolean) {
+  const root = document.documentElement;
+  const bg = isOverdrive ? theme.fg : theme.bg;
+  const fg = isOverdrive ? theme.bg : theme.fg;
+  const [fr, fgG, fb] = hexToRgb(fg);
+
+  root.style.setProperty('--bg', bg);
+  root.style.setProperty('--surface', bg);
+  root.style.setProperty('--fg', fg);
+  root.style.setProperty('--border', fg);
+  root.style.setProperty('--inv-bg', fg);
+  root.style.setProperty('--inv-fg', bg);
+  root.style.setProperty('--muted', `rgba(${fr}, ${fgG}, ${fb}, 0.56)`);
+  root.style.setProperty('--hairline', `rgba(${fr}, ${fgG}, ${fb}, 0.16)`);
+}
+
+export default function App() {
+  const services = useMemo(() => {
+    const platform = defaultPlatformBridge;
+    const backend = createBackendService();
+    const sound = new SoundEngine(platform);
+    const store = new ProgressionStore(platform, backend);
+    return { platform, backend, sound, store };
+  }, []);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const modalReadyAtRef = useRef<number>(0);
+  const toastTimerRef = useRef<number | null>(null);
+  const lastDiffTierRef = useRef<number>(
+    getDifficultyProfile(services.store.getProfile().difficulty ?? 25).tierIndex
+  );
+
+  const [profile, setProfile] = useState<PlayerProfile>(() => services.store.getProfile());
+  const [hud, setHud] = useState<EngineHudSnapshot>(INITIAL_HUD);
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [activeDrawer, setActiveDrawer] = useState<DrawerType>(null);
+  const [missionsInitialTab, setMissionsInitialTab] = useState<'missions' | 'stages'>('missions');
+  const [muted, setMuted] = useState<boolean>(() => services.sound.isMuted());
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  useEffect(() => {
+    const theme = profile.equipped.theme || DEFAULT_THEME;
+    applyThemeCssVars(theme, hud.isOverdrive);
+  }, [profile.equipped.theme, hud.isOverdrive]);
+
+  useEffect(() => {
+    services.platform.setHapticMode(services.store.getProfile().hapticMode);
+    const unsubscribe = services.store.subscribe((next) => {
+      setProfile(next);
+      services.platform.setHapticMode(next.hapticMode);
+      engineRef.current?.setLoadout(next.equipped);
+      engineRef.current?.setDifficulty(next.difficulty ?? 25);
+      engineRef.current?.setTowerGeometry(next.towerLength ?? 55, next.towerWidth ?? 50);
+    });
+    return unsubscribe;
+  }, [services.store, services.platform]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const engine = new GameEngine(
+      canvas,
+      services.sound,
+      services.platform,
+      services.store,
+      {
+        onHudChange: (snapshot) => setHud(snapshot),
+        onRunFinished: (runSummary) => {
+          modalReadyAtRef.current = performance.now() + 260;
+          setSummary(runSummary);
+        },
+        onOverdriveChange: (active) => {
+          document.body.classList.toggle('overdrive-active', active);
+        },
+        onTutorialComplete: (goalScore) => {
+          showToast(
+            goalScore > 0
+              ? `引导完成 · 已锁定目标 ${goalScore} 分，奖励 +20 碎晶`
+              : '已跳过引导，奖励 +20 碎晶'
+          );
+        },
+        onToast: showToast,
+      }
+    );
+
+    engineRef.current = engine;
+
+    const initialProfile = services.store.getProfile();
+    if (!initialProfile.tutorialDone) {
+      engine.startInteractiveTutorial();
+    } else {
+      engine.startRun('endless');
+    }
+    engine.startLoop();
+
+    const handleResize = () => engine.resize();
+    const handlePointerUp = () => engine.endHold();
+    const handleBlur = () => engine.endHold();
+    const handleVisibility = () => {
+      if (document.hidden) engine.endHold();
+    };
+
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    window.addEventListener('blur', handleBlur);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      document.body.classList.remove('overdrive-active');
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, [services, showToast]);
+
+  useEffect(() => {
+    engineRef.current?.setPausedByModal(activeDrawer !== null);
+  }, [activeDrawer]);
+
+  const handleRestart = useCallback(() => {
+    setSummary(null);
+    engineRef.current?.startRun(hud.mode, hud.stageNumber);
+  }, [hud.mode, hud.stageNumber]);
+
+  const handleNextStage = useCallback(() => {
+    const nextStage = (summary?.stageNumber ?? hud.stageNumber) + 1;
+    setSummary(null);
+    engineRef.current?.startRun('stage', nextStage);
+  }, [summary?.stageNumber, hud.stageNumber]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeDrawer !== null) {
+        if (e.code === 'Escape') setActiveDrawer(null);
+        return;
+      }
+
+      if (e.code === 'Space' || e.code === 'ArrowDown') {
+        e.preventDefault();
+        if (e.repeat) return;
+
+        if (summary !== null) {
+          if (performance.now() >= modalReadyAtRef.current) {
+            if (summary.stageCleared) handleNextStage();
+            else handleRestart();
+          }
+          return;
+        }
+        engineRef.current?.beginHold();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'ArrowDown') {
+        e.preventDefault();
+        engineRef.current?.endHold();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [activeDrawer, summary, handleNextStage, handleRestart]);
+
+  const handleSelectMode = useCallback(
+    (mode: GameMode) => {
+      if (mode === hud.mode && summary === null) return;
+      setSummary(null);
+      engineRef.current?.startRun(mode);
+      const meta = MODE_LIST.find((m) => m.id === mode);
+      if (meta) showToast(`已切换：${meta.name}`);
+    },
+    [hud.mode, summary, showToast]
+  );
+
+  const handleChangeDifficulty = useCallback(
+    (level: number) => {
+      services.store.setDifficulty(level);
+      const tier = getDifficultyProfile(level).tierIndex;
+      if (tier !== lastDiffTierRef.current) {
+        lastDiffTierRef.current = tier;
+        services.platform.vibrate('light');
+      }
+    },
+    [services.store, services.platform]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = services.sound.toggleMute();
+    setMuted(nextMuted);
+    showToast(nextMuted ? '已关闭音效' : '已开启音效');
+  }, [services.sound, showToast]);
+
+  const handleChangeHaptic = useCallback(
+    (mode: HapticMode) => {
+      services.store.setHapticMode(mode);
+      const label = mode === 'strong' ? '强震动' : mode === 'normal' ? '标准震动' : '已关闭震动';
+      showToast(`触感反馈：${label}`);
+    },
+    [services.store, showToast]
+  );
+
+  const handleChangeTowerLength = useCallback(
+    (val: number) => {
+      services.store.setTowerLength(val);
+    },
+    [services.store]
+  );
+
+  const handleChangeTowerWidth = useCallback(
+    (val: number) => {
+      services.store.setTowerWidth(val);
+    },
+    [services.store]
+  );
+
+  const handleReplayTutorial = useCallback(() => {
+    setSummary(null);
+    setActiveDrawer(null);
+    engineRef.current?.startInteractiveTutorial();
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    engineRef.current?.skipTutorial();
+  }, []);
+
+  const handleRevive = useCallback(() => {
+    const ok = engineRef.current?.reviveWithCrystals();
+    if (ok) {
+      setSummary(null);
+      showToast('碎晶续关成功，短暂无敌');
+    } else {
+      showToast('碎晶不足，无法续关');
+    }
+  }, [showToast]);
+
+  const handleShare = useCallback(() => {
+    if (!summary) return;
+    const text = buildShareText(summary, profile.nickname);
+    void services.platform.shareText(text).then((ok) => {
+      showToast(ok ? '战绩已分享，文案已就绪' : '分享暂不可用，请截屏保存');
+    });
+  }, [summary, profile.nickname, services.platform, showToast]);
+
+  const handleExportPoster = useCallback(() => {
+    if (!summary) return;
+    const ok = exportMonochromePoster(summary, profile.nickname);
+    showToast(ok ? '黑白战报海报已导出' : '导出受限，请截屏保存');
+  }, [summary, profile.nickname, showToast]);
+
+  const handleBuyOrEquipSkin = useCallback(
+    (skinId: string) => {
+      const res = services.store.buyAndEquipSkin(skinId);
+      if (res.ok) {
+        showToast('外观已装备');
+      } else if (res.reason) {
+        showToast(res.reason);
+      }
+    },
+    [services.store, showToast]
+  );
+
+  const handleUpdateTheme = useCallback(
+    (theme: CustomThemeConfig) => {
+      services.store.setCustomTheme(theme);
+    },
+    [services.store]
+  );
+
+  const handleUploadOrbImage = useCallback(
+    (dataUrl: string | null) => {
+      services.store.setCustomOrbImage(dataUrl);
+      showToast(dataUrl ? '自定义球体图片已应用' : '已清除自定义图片');
+    },
+    [services.store, showToast]
+  );
+
+  const handleClaimAchievement = useCallback(
+    (id: string) => {
+      const reward = services.store.claimAchievement(id);
+      if (reward > 0) {
+        services.sound.playStarHit();
+        showToast(`已领取成就奖励 +${reward} 碎晶`);
+      }
+    },
+    [services, showToast]
+  );
+
+  const handleClaimAllAchievements = useCallback(() => {
+    const total = services.store.claimAllAchievements();
+    if (total > 0) {
+      services.sound.playStarHit();
+      showToast(`已一键领取全部成就奖励 +${total} 碎晶`);
+    }
+  }, [services, showToast]);
+
+  const handleClaimMission = useCallback(
+    (id: string) => {
+      const reward = services.store.claimMission(id);
+      if (reward > 0) {
+        services.sound.playStarHit();
+        showToast(`悬赏完成，获得 +${reward} 碎晶`);
+      }
+    },
+    [services, showToast]
+  );
+
+  const handleStartStage = useCallback(
+    (stageNumber: number) => {
+      setActiveDrawer(null);
+      setSummary(null);
+      engineRef.current?.startRun('stage', stageNumber);
+      showToast(`开始挑战第 ${stageNumber} 关`);
+    },
+    [showToast]
+  );
+
+  const handleUpdateNickname = useCallback(
+    (name: string) => {
+      if (services.store.updateNickname(name)) {
+        showToast(`挑战者代号已更新为「${name}」`);
+      }
+    },
+    [services.store, showToast]
+  );
+
+  const claimable = services.store.getClaimableCount();
+  const claimableTotal = claimable.missions + claimable.achievements;
+  const unlockState = useMemo(() => computeProgressiveUnlock(profile), [profile]);
+  const showReadyPrompt =
+    !hud.hasStartedAction &&
+    hud.tutorialStep === 'OFF' &&
+    hud.phase === 'PLAYING' &&
+    summary === null &&
+    activeDrawer === null;
+
+  return (
+    <main className="relative h-full w-full overflow-hidden">
+      {/* 全屏高刷 2.5D 建筑塔柱画布 */}
+      <canvas
+        ref={canvasRef}
+        aria-label="破层游戏主画布"
+        className="game-canvas"
+        onPointerDown={(e) => {
+          if (e.button !== undefined && e.button !== 0) return;
+          e.preventDefault();
+          engineRef.current?.beginHold();
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+
+      {/* 顶部卡片化数值栏 + 点击切换模式条 + 渐进式解锁的剪辑黑白风格难度滑杆 */}
+      <TopHud
+        hud={hud}
+        profile={profile}
+        unlockState={unlockState}
+        onSelectMode={handleSelectMode}
+        onChangeDifficulty={handleChangeDifficulty}
+        onOpenStages={() => {
+          setMissionsInitialTab('stages');
+          setActiveDrawer('missions');
+        }}
+      />
+
+      {/* 首次全屏精简两步交互教程（长按畅爽连破 + 锁定将来目标分） */}
+      <TutorialOverlay
+        step={hud.tutorialStep}
+        depth={hud.depth}
+        score={hud.score}
+        combo={hud.combo}
+        isHolding={hud.isHolding}
+        onSkip={handleSkipTutorial}
+      />
+
+      {/* 微信小游戏式轻盈开局待机呼吸引导（按下首帧即退场，绝不遮挡塔身） */}
+      {showReadyPrompt && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(92px,calc(env(safe-area-inset-bottom)+84px))] z-10 flex justify-center px-4">
+          <div className="animate-pulse rounded-full bg-[var(--surface)]/82 px-3.5 py-1 text-xs font-bold tracking-[0.08em] text-[var(--fg)] backdrop-blur-sm">
+            {hud.mode === 'stage'
+              ? `按住屏幕任意处 · 挑战第 ${hud.stageNumber} 关`
+              : '按住屏幕任意处 · 砸穿黑块'}
+          </div>
+        </div>
+      )}
+
+      {/* 无尽模式非阻塞三等分强化侧边说明（游戏全程不暂停，看说明直接长按刺破 1/2/3 分区） */}
+      {hud.phase === 'PLAYING' &&
+        hud.tutorialStep === 'OFF' &&
+        (hud.activePerkChoices?.length ?? 0) > 0 && (
+          <PerkSideLegend
+            choices={hud.activePerkChoices}
+            focusedIndex={hud.focusedPerkIndex}
+            distance={hud.perkSlabDistance}
+            chargeProgress={hud.perkChargeProgress}
+          />
+        )}
+
+      {/* 局前渐进式纯图标底部入口栏（开砸后自动退场） */}
+      <BottomDock
+        hud={hud}
+        unlockState={unlockState}
+        claimableAchievements={claimable.achievements}
+        claimableMissions={claimable.missions}
+        onOpenDrawer={(drawer) => {
+          setMissionsInitialTab('missions');
+          setActiveDrawer(drawer);
+        }}
+      />
+
+      {/* PC 与移动端统一全屏战报页 */}
+      <GameOverModal
+        summary={summary}
+        profile={profile}
+        claimableTotal={claimableTotal}
+        skinsUnlocked={unlockState.skinsUnlocked}
+        onRestart={handleRestart}
+        onNextStage={handleNextStage}
+        onRevive={handleRevive}
+        onShare={handleShare}
+        onExportPoster={handleExportPoster}
+        onOpenSkins={() => setActiveDrawer(unlockState.skinsUnlocked ? 'skins' : 'missions')}
+        onOpenRewards={() =>
+          setActiveDrawer(claimable.missions > 0 ? 'missions' : 'achievements')
+        }
+      />
+
+      {/* 无顶栏极简二级页面中心（点击空白处关闭，底栏纯图标切换） */}
+      {activeDrawer !== null && (
+        <SecondaryHub
+          activeTab={activeDrawer}
+          unlockState={unlockState}
+          onChangeTab={(tab) => setActiveDrawer(tab)}
+          onClose={() => setActiveDrawer(null)}
+          profile={profile}
+          currentMode={hud.mode}
+          missionsInitialTab={missionsInitialTab}
+          store={services.store}
+          backend={services.backend}
+          muted={muted}
+          claimableAchievements={claimable.achievements}
+          claimableMissions={claimable.missions}
+          onBuyOrEquipSkin={handleBuyOrEquipSkin}
+          onUpdateTheme={handleUpdateTheme}
+          onUploadOrbImage={handleUploadOrbImage}
+          onClaimAchievement={handleClaimAchievement}
+          onClaimAllAchievements={handleClaimAllAchievements}
+          onClaimMission={handleClaimMission}
+          onStartStage={handleStartStage}
+          onUpdateNickname={handleUpdateNickname}
+          onToggleMute={handleToggleMute}
+          onChangeHaptic={handleChangeHaptic}
+          onChangeTowerLength={handleChangeTowerLength}
+          onChangeTowerWidth={handleChangeTowerWidth}
+          onReplayTutorial={handleReplayTutorial}
+        />
+      )}
+
+      {/* 极简非阻塞圆角提示条（全宽 flex 居中，杜绝 translate 叠加偏移） */}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(22px,env(safe-area-inset-bottom))] z-[60] flex justify-center px-4">
+          <div
+            key={toast}
+            role="status"
+            aria-live="polite"
+            className="animate-toast-in rounded-2xl border border-white/15 bg-[#0A0A0A] px-4 py-2.5 text-center text-xs font-bold tracking-[0.04em] text-white whitespace-nowrap shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
+          >
+            {toast}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

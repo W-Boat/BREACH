@@ -1,0 +1,513 @@
+import { ChevronDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { getDifficultyProfile, MODE_LIST, RUN_PERKS } from '../game/config';
+import { getTodayInfo } from '../game/prng';
+import type {
+  EngineHudSnapshot,
+  GameMode,
+  PlayerProfile,
+  ProgressiveUnlockState,
+} from '../game/types';
+import { DifficultyRuler, type RulerVisualState } from './DifficultyRuler';
+
+interface TopHudProps {
+  hud: EngineHudSnapshot;
+  profile: PlayerProfile;
+  unlockState: ProgressiveUnlockState;
+  onSelectMode: (mode: GameMode) => void;
+  onChangeDifficulty: (level: number) => void;
+  onOpenStages: () => void;
+}
+
+const MODE_BAR_INTRO_KEY = 'breach_top_modebar_intro_v1';
+const MODE_BAR_INTRO_MS = 3800;
+const MODE_BAR_IDLE_MS = 3200;
+
+/**
+ * 顶部状态栏：
+ * - 点击顶栏当前模式名即可展开/收起迁移至此的玩法模式条（支持首次亮相存在感动画 + 自动隐藏倒计时）
+ * - 点击难度徽标展开剪辑黑白 5 档难度条，与模式条互斥防遮挡
+ * - 局内实时呈现狂热充能、子弹时间、护盾与试炼进度
+ */
+export function TopHud({
+  hud,
+  profile,
+  unlockState,
+  onSelectMode,
+  onChangeDifficulty,
+  onOpenStages,
+}: TopHudProps) {
+  const [rulerState, setRulerState] = useState<RulerVisualState>('hidden');
+  const [modeBarOpen, setModeBarOpen] = useState(false);
+  const [modeBarIsIntro, setModeBarIsIntro] = useState(false);
+  const [modeBarTimerKey, setModeBarTimerKey] = useState(0);
+  const [modeCuePulse, setModeCuePulse] = useState(false);
+
+  const modeTimerRef = useRef<number | null>(null);
+  const introPlayedThisSessionRef = useRef(false);
+  const wasReadyForRulerRef = useRef(false);
+
+  const today = getTodayInfo();
+  const isTutorial = hud.tutorialStep !== 'OFF';
+
+  const visibleModes = unlockState.allModesUnlocked
+    ? MODE_LIST
+    : unlockState.dailyModeUnlocked
+    ? MODE_LIST.filter((m) => m.id === 'endless' || m.id === 'daily')
+    : [];
+
+  const canSwitchModes =
+    visibleModes.length > 1 && !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
+
+  // 统一协调开局待机态的模式条首次亮相与难度条自动露面（杜绝先后抢占导致难度面板连跳两次）
+  useEffect(() => {
+    const isReady = !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
+
+    if (!isReady) {
+      wasReadyForRulerRef.current = false;
+      setModeBarOpen(false);
+      setModeBarIsIntro(false);
+      setRulerState('hidden');
+      return;
+    }
+
+    // 仅在刚进入待机态的那一帧执行一次初始化，后续手动开关模式条/难度条绝不互相反复重触发
+    if (wasReadyForRulerRef.current) return;
+    wasReadyForRulerRef.current = true;
+
+    let showedModeIntro = false;
+    if (visibleModes.length > 1 && !introPlayedThisSessionRef.current) {
+      introPlayedThisSessionRef.current = true;
+      let alreadySeen = false;
+      try {
+        alreadySeen = window.localStorage.getItem(MODE_BAR_INTRO_KEY) === '1';
+      } catch {
+        alreadySeen = false;
+      }
+
+      if (!alreadySeen) {
+        try {
+          window.localStorage.setItem(MODE_BAR_INTRO_KEY, '1');
+        } catch {
+          // ignore
+        }
+        showedModeIntro = true;
+        setRulerState('hidden');
+        setModeBarIsIntro(true);
+        setModeBarOpen(true);
+        setModeBarTimerKey((k) => k + 1);
+      }
+    }
+
+    if (!showedModeIntro && unlockState.difficultyRulerUnlocked) {
+      setRulerState('narrow');
+    }
+  }, [
+    hud.hasStartedAction,
+    hud.phase,
+    isTutorial,
+    visibleModes.length,
+    unlockState.difficultyRulerUnlocked,
+  ]);
+
+  // 模式条自动隐藏倒计时
+  useEffect(() => {
+    if (modeTimerRef.current !== null) {
+      window.clearTimeout(modeTimerRef.current);
+      modeTimerRef.current = null;
+    }
+    if (!modeBarOpen) return;
+
+    const duration = modeBarIsIntro ? MODE_BAR_INTRO_MS : MODE_BAR_IDLE_MS;
+    modeTimerRef.current = window.setTimeout(() => {
+      setModeBarOpen(false);
+      if (modeBarIsIntro) {
+        setModeBarIsIntro(false);
+        setModeCuePulse(true);
+        window.setTimeout(() => setModeCuePulse(false), 1200);
+      }
+    }, duration);
+
+    return () => {
+      if (modeTimerRef.current !== null) {
+        window.clearTimeout(modeTimerRef.current);
+        modeTimerRef.current = null;
+      }
+    };
+  }, [modeBarOpen, modeBarIsIntro, modeBarTimerKey]);
+
+  if (isTutorial) return null;
+
+  const modeLabelShort =
+    hud.mode === 'daily'
+      ? '今日同图'
+      : hud.mode === 'stage'
+      ? '节拍试炼'
+      : hud.mode === 'blitz'
+      ? '极速六十秒'
+      : '无尽破层';
+
+  const modeLabelDesktop =
+    hud.mode === 'daily'
+      ? `今日同图 · ${today.display}`
+      : hud.mode === 'stage'
+      ? `第 ${String(hud.stageNumber).padStart(2, '0')} 关`
+      : modeLabelShort;
+
+  const diffProfile = getDifficultyProfile(profile.difficulty ?? 25);
+  const showDifficultyRuler =
+    unlockState.difficultyRulerUnlocked &&
+    !hud.hasStartedAction &&
+    hud.phase === 'PLAYING' &&
+    !modeBarOpen;
+  const stagePct =
+    hud.mode === 'stage' && hud.stageTarget > 0
+      ? Math.min(100, Math.round((hud.depth / hud.stageTarget) * 100))
+      : 0;
+
+  const activeModeIndex = Math.max(
+    0,
+    visibleModes.findIndex((m) => m.id === hud.mode)
+  );
+
+  const tutorialGoal = profile.tutorialGoalScore || 0;
+  const showTutorialGoalChase =
+    hud.hasStartedAction &&
+    hud.phase === 'PLAYING' &&
+    hud.mode !== 'stage' &&
+    tutorialGoal > 0 &&
+    !profile.stats.beatTutorialGoal;
+  const reachedTutorialGoalNow = showTutorialGoalChase && hud.score >= tutorialGoal;
+
+  const showOverdriveMeter =
+    hud.hasStartedAction &&
+    hud.phase === 'PLAYING' &&
+    !hud.isOverdrive &&
+    hud.overdriveCharge > 0.04;
+
+  const handleToggleModeBar = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!canSwitchModes) return;
+    setModeBarIsIntro(false);
+    setModeBarOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setRulerState('hidden');
+        setModeBarTimerKey((k) => k + 1);
+      }
+      return next;
+    });
+  };
+
+  const handlePickMode = (mode: GameMode) => {
+    onSelectMode(mode);
+    setModeBarIsIntro(false);
+    setModeBarTimerKey((k) => k + 1);
+  };
+
+  const modeBarDuration = modeBarIsIntro ? MODE_BAR_INTRO_MS : MODE_BAR_IDLE_MS;
+
+  return (
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col items-center px-3.5 pt-[max(12px,env(safe-area-inset-top))] sm:px-6">
+      <div className="flex w-full max-w-[960px] items-start justify-between gap-2">
+        {/* 左侧：品牌卡片 + 可点击切换模式名 + 难度档位徽标（移动端严格防溢出） */}
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+          <div className="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/92 px-2.5 py-1.5 shadow-[0_6px_20px_rgba(10,10,10,0.06)] backdrop-blur-md sm:px-3">
+            <span className="shrink-0 text-sm font-black tracking-[0.1em] whitespace-nowrap sm:text-base sm:tracking-[0.12em]">
+              破层
+            </span>
+            <span className="h-3.5 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
+
+            {canSwitchModes ? (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={handleToggleModeBar}
+                aria-expanded={modeBarOpen}
+                title="点击切换玩法模式"
+                className={`flex min-w-0 items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-xs font-bold transition-all whitespace-nowrap cursor-pointer active:scale-95 ${
+                  modeBarOpen
+                    ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]'
+                    : 'text-[var(--fg)] hover:bg-[var(--surface-subtle)]'
+                }`}
+                style={
+                  modeCuePulse
+                    ? { animation: 'modeTriggerCue 550ms ease-out 2' }
+                    : undefined
+                }
+              >
+                <span className="truncate sm:hidden">{modeLabelShort}</span>
+                <span className="hidden truncate sm:inline">{modeLabelDesktop}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-250 ${
+                    modeBarOpen ? 'rotate-180' : 'opacity-65'
+                  }`}
+                />
+              </button>
+            ) : (
+              <span className="min-w-0 truncate px-0.5 text-xs font-semibold text-[var(--muted)] whitespace-nowrap">
+                <span className="sm:hidden">{modeLabelShort}</span>
+                <span className="hidden sm:inline">{modeLabelDesktop}</span>
+              </span>
+            )}
+
+            {unlockState.difficultyRulerUnlocked && (
+              <>
+                <span className="h-3 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
+                {!hud.hasStartedAction && hud.phase === 'PLAYING' ? (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModeBarOpen(false);
+                      setRulerState((prev) => (prev === 'expanded' ? 'hidden' : 'expanded'));
+                    }}
+                    title="点击展开或收起难度条"
+                    className="font-mono-num shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{diffProfile.tierCode}</span>
+                    <span className="hidden min-[400px]:inline"> {diffProfile.shortLabel}</span>
+                  </button>
+                ) : (
+                  <span className="font-mono-num shrink-0 text-[11px] font-bold text-[var(--fg)] whitespace-nowrap">
+                    <span>{diffProfile.tierCode}</span>
+                    <span className="hidden min-[400px]:inline"> {diffProfile.shortLabel}</span>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+
+          {(hud.activePerks?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 px-1">
+              {(hud.activePerks ?? []).map((id) => {
+                const perk = RUN_PERKS.find((p) => p.id === id);
+                if (!perk) return null;
+                return (
+                  <span
+                    key={id}
+                    className="rounded-lg border border-[var(--hairline)] bg-[var(--surface)]/90 px-2 py-0.5 text-[11px] font-bold text-[var(--fg)] whitespace-nowrap"
+                  >
+                    {perk.name}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 右侧：试炼模式在窄屏只显示紧凑关卡进度卡（不与已通卡双挤），桌面端完整展示 */}
+        <div className="flex shrink-0 items-start gap-2">
+          {hud.mode === 'stage' && (
+            <button
+              type="button"
+              disabled={hud.hasStartedAction}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!hud.hasStartedAction) onOpenStages();
+              }}
+              className={`pointer-events-auto flex flex-col items-end rounded-2xl border border-[var(--border)] bg-[var(--inv-bg)] px-2.5 py-1.5 text-[var(--inv-fg)] shadow-[0_6px_20px_rgba(10,10,10,0.12)] sm:px-3 ${
+                hud.hasStartedAction ? 'cursor-default' : 'cursor-pointer hover:opacity-90'
+              }`}
+            >
+              <div className="flex items-baseline gap-1 leading-none whitespace-nowrap">
+                <span className="hidden text-[10px] font-semibold opacity-75 sm:inline">关卡</span>
+                <span className="font-mono-num text-xs font-black sm:text-sm">
+                  {String(hud.stageNumber).padStart(2, '0')}关
+                </span>
+                <span className="font-mono-num text-[10px] opacity-75">
+                  {hud.depth}/{hud.stageTarget}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-16 overflow-hidden rounded-full bg-current/25 sm:w-20">
+                <div
+                  className="progress-bar-fill progress-bar-fill-inv h-full rounded-full bg-current"
+                  style={{ width: `${stagePct}%` }}
+                />
+              </div>
+            </button>
+          )}
+
+          <div
+            className={`items-center rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/92 px-3 py-1.5 shadow-[0_6px_20px_rgba(10,10,10,0.06)] backdrop-blur-md sm:px-3.5 ${
+              hud.mode === 'stage' ? 'hidden sm:flex' : 'flex'
+            }`}
+          >
+            <div className="flex flex-col items-end leading-tight whitespace-nowrap">
+              <span className="text-[10px] font-medium text-[var(--muted)]">
+                {hud.mode === 'stage' ? '已通' : '最高'}
+              </span>
+              <span className="font-mono-num text-sm font-bold text-[var(--fg)]">
+                {hud.mode === 'stage'
+                  ? `${profile.stats.highestStageCleared} 关`
+                  : String(hud.bestDepth).padStart(3, '0')}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 迁移至顶栏的玩法模式条（强存在感首次亮相动画 + 自动隐藏倒计时） */}
+      {canSwitchModes && (
+        <div
+          aria-hidden={!modeBarOpen}
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`relative mx-auto w-full max-w-[408px] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            modeBarOpen
+              ? 'pointer-events-auto mt-2 max-h-24 translate-y-0 scale-100 opacity-100'
+              : 'pointer-events-none mt-0 max-h-0 -translate-y-2 scale-95 opacity-0'
+          }`}
+        >
+          <div
+            className={`relative rounded-2xl border bg-[var(--surface)] transition-shadow duration-300 ${
+              modeBarOpen
+                ? 'border-[var(--border)]/35 shadow-[0_12px_30px_rgba(10,10,10,0.12)]'
+                : 'border-transparent shadow-none'
+            }`}
+            style={
+              modeBarOpen && modeBarIsIntro
+                ? { animation: 'modeBarFirstReveal 440ms cubic-bezier(0.22,1,0.36,1) both' }
+                : undefined
+            }
+          >
+            <div className="relative overflow-hidden rounded-[inherit] p-1">
+              {/* 首次亮相扫光动效：一眼捕捉顶部模式切换入口 */}
+              {modeBarOpen && modeBarIsIntro && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 z-20 w-1/3 bg-gradient-to-r from-transparent via-[var(--fg)]/16 to-transparent"
+                  style={{ animation: 'modeBarSweep 1100ms ease-in-out 220ms 1 both' }}
+                />
+              )}
+
+              <div
+                role="tablist"
+                aria-label="玩法模式"
+                className="relative grid w-full"
+                style={{ gridTemplateColumns: `repeat(${visibleModes.length}, minmax(0, 1fr))` }}
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-xl bg-[var(--inv-bg)] shadow-[0_3px_12px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    width: `calc(100% / ${visibleModes.length})`,
+                    transform: `translateX(${activeModeIndex * 100}%)`,
+                  }}
+                />
+                {visibleModes.map((m) => {
+                  const active = hud.mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        handlePickMode(m.id);
+                      }}
+                      className={`relative z-10 h-9 rounded-xl px-2 text-xs font-bold tracking-[0.03em] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] ${
+                        active ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'
+                      }`}
+                    >
+                      {m.shortName}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 自动隐藏极细倒计时线 */}
+              {modeBarOpen && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/35">
+                  <div
+                    key={`modebar-${modeBarTimerKey}`}
+                    className="h-full origin-left bg-[var(--fg)]/45"
+                    style={{
+                      animation: `rulerCountdown ${modeBarDuration}ms linear forwards`,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 开局顶部：渐进解锁的剪辑黑白风格难度滑动条 */}
+      {unlockState.difficultyRulerUnlocked && (
+        <DifficultyRuler
+          value={profile.difficulty ?? 25}
+          visualState={showDifficultyRuler ? rulerState : 'hidden'}
+          onChangeState={setRulerState}
+          onChange={onChangeDifficulty}
+        />
+      )}
+
+      {/* 局内精准状态条：狂热充能条 / 狂热反色倒计时 / 子弹时间 / 护盾 / 绝境待命 / 新手目标追赶 */}
+      {hud.hasStartedAction && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+          {hud.isOverdrive && (
+            <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--inv-bg)] px-4 py-1 text-xs font-bold tracking-[0.08em] text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.2)]">
+              <span>狂热穿透</span>
+              <span className="font-mono-num">{hud.overdriveTimer.toFixed(2)}s</span>
+            </div>
+          )}
+
+          {showOverdriveMeter && (
+            <div className="flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface)]/92 px-3 py-1 text-[11px] font-bold text-[var(--fg)] shadow-[0_4px_14px_rgba(10,10,10,0.06)] backdrop-blur-sm">
+              <span className="text-[10px] text-[var(--muted)]">狂热</span>
+              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-[var(--hairline)]">
+                <div
+                  className="h-full rounded-full bg-[var(--fg)] transition-[width] duration-75 ease-out"
+                  style={{ width: `${Math.min(100, Math.round(hud.overdriveCharge * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!hud.isOverdrive && hud.slowMoTimer > 0 && (
+            <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3.5 py-1 text-xs font-bold text-[var(--fg)] shadow-[0_6px_18px_rgba(10,10,10,0.08)]">
+              <span>子弹时间</span>
+              <span className="font-mono-num">{hud.slowMoTimer.toFixed(2)}s</span>
+            </div>
+          )}
+
+          {hud.shieldCharges > 0 && (
+            <div className="animate-status-pop rounded-full border border-[var(--border)] bg-[var(--inv-bg)] px-3 py-1 text-xs font-bold text-[var(--inv-fg)]">
+              偏折护盾 ×{hud.shieldCharges}
+            </div>
+          )}
+
+          {hud.lastStandReady && (
+            <div className="animate-status-pop rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3 py-1 text-xs font-bold text-[var(--fg)]">
+              绝境待命
+            </div>
+          )}
+
+          {showTutorialGoalChase && (
+            <div
+              className={`animate-status-pop rounded-full border px-3 py-1 text-[11px] font-bold ${
+                reachedTutorialGoalNow
+                  ? 'border-[var(--border)] bg-[var(--inv-bg)] text-[var(--inv-fg)]'
+                  : 'border-[var(--hairline)] bg-[var(--surface)]/92 text-[var(--fg)]'
+              }`}
+            >
+              {reachedTutorialGoalNow
+                ? `已超越目标 ${tutorialGoal} 分`
+                : `目标 ${hud.score} / ${tutorialGoal} 分`}
+            </div>
+          )}
+
+          {!hud.isOverdrive && hud.waveBanner && (
+            <div className="animate-status-pop rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-4 py-1 text-xs font-bold tracking-[0.08em] text-[var(--fg)] shadow-[0_6px_18px_rgba(10,10,10,0.08)]">
+              {hud.waveBanner}
+            </div>
+          )}
+        </div>
+      )}
+    </header>
+  );
+}

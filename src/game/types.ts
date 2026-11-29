@@ -1,0 +1,345 @@
+export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage';
+
+export type GamePhase =
+  | 'READY'
+  | 'PLAYING'
+  | 'PERK_SELECT'
+  | 'HITSTOP'
+  | 'SHATTERING'
+  | 'STAGE_CLEAR'
+  | 'GAMEOVER';
+
+export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE';
+
+export type HapticMode = 'off' | 'normal' | 'strong';
+
+export type SegmentType =
+  | 'safe'
+  | 'hazard'
+  | 'armor'
+  | 'star'
+  | 'gear'
+  | 'gate'
+  | 'perk_1'
+  | 'perk_2'
+  | 'perk_3';
+
+export type RotationMod = 'steady' | 'pulse' | 'pause' | 'oscillate';
+
+export interface SlabSegment {
+  start: number;
+  end: number;
+  type: SegmentType;
+  hp?: number;
+}
+
+export interface Slab {
+  index: number;
+  angle: number;
+  baseSpeed: number;
+  currentVel: number;
+  modType: RotationMod;
+  modPhase: number;
+  breatheAmp: number;
+  breatheSpeed: number;
+  segments: SlabSegment[];
+  waveTag?: string;
+  perkChoices?: RunPerkDef[];
+}
+
+export type PerkId =
+  | 'heavy_cleave'
+  | 'bullet_time'
+  | 'edge_dancer'
+  | 'armor_breaker'
+  | 'aegis_loop'
+  | 'overclock'
+  | 'greed_multiplier'
+  | 'gear_master'
+  | 'shockwave_core'
+  | 'apex_magnet'
+  | 'phantom_step'
+  | 'crystal_siphon'
+  | 'needle_sniper'
+  | 'flow_surge'
+  | 'time_bank'
+  | 'last_stand';
+
+export interface RunPerkDef {
+  id: PerkId;
+  name: string;
+  desc: string;
+  tag: string;
+  tier?: 'core' | 'rare';
+}
+
+export type OrbSkinId =
+  | 'classic'
+  | 'hollow'
+  | 'diamond'
+  | 'crosshair'
+  | 'orbit'
+  | 'pixel'
+  | 'sawblade'
+  | 'prism_eye'
+  | 'taiji'
+  | 'comet'
+  | 'hex_core'
+  | 'shuriken'
+  | 'eclipse'
+  | 'radar'
+  | 'cube_wire'
+  | 'singularity'
+  | 'custom_image';
+
+export type FxStyleId =
+  | 'blocks'
+  | 'shards'
+  | 'ink'
+  | 'sparks'
+  | 'rings'
+  | 'glitch'
+  | 'confetti'
+  | 'cross'
+  | 'hex'
+  | 'lightning';
+
+export type TowerStyleId =
+  | 'hatch'
+  | 'grid'
+  | 'bars'
+  | 'double'
+  | 'chevron'
+  | 'dots'
+  | 'zigzag'
+  | 'bricks'
+  | 'pulse_wave';
+
+export interface CustomThemeConfig {
+  id: string;
+  name: string;
+  bg: string;
+  fg: string;
+  hazard: string;
+}
+
+export interface SkinItem<T extends string = string> {
+  id: T;
+  category: 'orb' | 'fx' | 'tower';
+  name: string;
+  desc: string;
+  price: number;
+  unlockHint?: string;
+  achievementId?: string;
+}
+
+export interface EquippedLoadout {
+  orb: OrbSkinId;
+  fx: FxStyleId;
+  tower: TowerStyleId;
+  theme: CustomThemeConfig;
+  customOrbImage: string | null;
+}
+
+export interface AchievementDef {
+  id: string;
+  category: 'depth' | 'skill' | 'mode' | 'career';
+  title: string;
+  desc: string;
+  reward: number;
+  target: number;
+  unit: string;
+  badgeIcon: 'layers' | 'zap' | 'flame' | 'shield' | 'star' | 'target' | 'crown' | 'clock';
+}
+
+export interface DailyMissionDef {
+  id: string;
+  title: string;
+  type: 'depth' | 'combo' | 'nearMiss' | 'overdrive' | 'runs' | 'stars' | 'blitzDepth';
+  target: number;
+  reward: number;
+}
+
+export interface DailyMissionProgress {
+  def: DailyMissionDef;
+  progress: number;
+  claimed: boolean;
+}
+
+export interface StageConfig {
+  stage: number;
+  name: string;
+  targetDepth: number;
+  ruleDesc: string;
+  reward: number;
+  speedMult: number;
+  hazardDensity: number;
+  armorChance: number;
+  starChance: number;
+  gearChance: number;
+  preferredMod: RotationMod | 'mixed';
+}
+
+export interface RunRecord {
+  id: string;
+  timestamp: number;
+  mode: GameMode;
+  stageNumber?: number;
+  depth: number;
+  score: number;
+  maxCombo: number;
+  nearMissCount: number;
+  overdriveCount: number;
+  starCount: number;
+  critCount: number;
+  shieldSaves: number;
+  gateCount?: number;
+  gearCount?: number;
+  perkCount?: number;
+  difficulty?: number;
+  crystalsEarned: number;
+  cleared?: boolean;
+}
+
+export interface PlayerStats {
+  totalRuns: number;
+  totalDepth: number;
+  totalNearMiss: number;
+  totalOverdrives: number;
+  totalStars: number;
+  totalCrits: number;
+  totalShieldSaves: number;
+  totalGates: number;
+  totalGears: number;
+  maxPerksInRun: number;
+  bestHardDepth: number;
+  bestHellDepth: number;
+  beatTutorialGoal: boolean;
+  bestCombo: number;
+  bestDepthByMode: Record<GameMode, number>;
+  dailyBestDate: string;
+  dailyBestDepth: number;
+  dailyStreak: number;
+  lastDailyDate: string;
+  highestStageCleared: number;
+}
+
+export interface PlayerProfile {
+  playerId: string;
+  nickname: string;
+  crystals: number;
+  tutorialDone: boolean;
+  tutorialGoalScore: number;
+  hapticMode: HapticMode;
+  difficulty: number;
+  towerLength: number;
+  towerWidth: number;
+  equipped: EquippedLoadout;
+  unlockedSkins: string[];
+  unlockedAchievements: string[];
+  claimedAchievements: string[];
+  missionDate: string;
+  missions: DailyMissionProgress[];
+  stats: PlayerStats;
+  recentRuns: RunRecord[];
+}
+
+export interface ProgressiveUnlockState {
+  stage: 0 | 1 | 2;
+  skinsUnlocked: boolean;
+  achievementsUnlocked: boolean;
+  dailyModeUnlocked: boolean;
+  allModesUnlocked: boolean;
+  difficultyRulerUnlocked: boolean;
+  statsAndLeaderboardUnlocked: boolean;
+  nextMilestoneHint: string | null;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  playerId: string;
+  nickname: string;
+  title: string;
+  depth: number;
+  score: number;
+  maxCombo: number;
+  isSelf?: boolean;
+}
+
+export interface RunSummary {
+  mode: GameMode;
+  stageNumber: number;
+  stageTarget: number;
+  stageCleared: boolean;
+  runSeed: number;
+  depth: number;
+  score: number;
+  maxCombo: number;
+  nearMissCount: number;
+  overdriveCount: number;
+  starCount: number;
+  critCount: number;
+  shieldSaves: number;
+  gateCount: number;
+  gearCount: number;
+  perkCount: number;
+  prevBest: number;
+  isNewBest: boolean;
+  canRevive: boolean;
+  reviveCost: number;
+  crystalsEarned: number;
+  newlyUnlockedAchievements: AchievementDef[];
+  newlyUnlockedFeatureLabel?: string;
+}
+
+export interface EngineHudSnapshot {
+  mode: GameMode;
+  phase: GamePhase;
+  tutorialStep: TutorialStep;
+  stageNumber: number;
+  stageTarget: number;
+  stageName: string;
+  depth: number;
+  score: number;
+  combo: number;
+  maxCombo: number;
+  bestDepth: number;
+  isOverdrive: boolean;
+  overdriveCharge: number;
+  overdriveTimer: number;
+  overdriveCooldown: number;
+  shieldCharges: number;
+  nearMissForShield: number;
+  slowMoTimer: number;
+  blitzTimeLeft: number;
+  waveBanner: string | null;
+  hasStartedAction: boolean;
+  isHolding: boolean;
+  runSeed: number;
+  difficulty: number;
+  activePerks: PerkId[];
+  pendingPerkChoices: RunPerkDef[];
+  activePerkChoices: RunPerkDef[];
+  focusedPerkIndex: number;
+  perkSlabDistance: number;
+  perkChargeProgress: number;
+  lastStandReady: boolean;
+}
+
+export interface PlatformBridge {
+  getStorage(key: string): string | null;
+  setStorage(key: string, value: string): void;
+  setHapticMode(mode: HapticMode): void;
+  getHapticMode(): HapticMode;
+  vibrate(style: 'light' | 'medium' | 'heavy' | 'burst'): void;
+  copyText(text: string): Promise<boolean>;
+  shareText(text: string): Promise<boolean>;
+}
+
+export interface BackendAdapter {
+  readonly modeLabel: string;
+  readonly isRemote: boolean;
+  fetchLeaderboard(mode: GameMode, profile: PlayerProfile): Promise<LeaderboardEntry[]>;
+  submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }>;
+  syncProfile(profile: PlayerProfile): Promise<{ syncedAt: number; status: 'local' | 'synced' }>;
+}

@@ -1,0 +1,737 @@
+import {
+  ACHIEVEMENTS,
+  ALL_SKINS,
+  computeProgressiveUnlock,
+  DEFAULT_THEME,
+  generateDailyMissions,
+  getDifficultyProfile,
+  getStageConfig,
+  PHYSICS,
+} from '../config';
+import { getTodayInfo, getYesterdayIso } from '../prng';
+import type {
+  AchievementDef,
+  BackendAdapter,
+  CustomThemeConfig,
+  EquippedLoadout,
+  GameMode,
+  HapticMode,
+  PlatformBridge,
+  PlayerProfile,
+  RunRecord,
+  RunSummary,
+} from '../types';
+
+const STORAGE_KEY = 'breach_profile_v3';
+
+type Listener = (profile: PlayerProfile) => void;
+
+function createInitialProfile(): PlayerProfile {
+  const today = getTodayInfo();
+  const randSuffix = Math.floor(1000 + Math.random() * 9000);
+  return {
+    playerId: `p_${Date.now().toString(36)}_${randSuffix}`,
+    nickname: `破层者${randSuffix}`,
+    crystals: 60,
+    tutorialDone: false,
+    tutorialGoalScore: 0,
+    hapticMode: 'strong',
+    difficulty: 25,
+    towerLength: 55,
+    towerWidth: 50,
+    equipped: {
+      orb: 'classic',
+      fx: 'blocks',
+      tower: 'hatch',
+      theme: { ...DEFAULT_THEME },
+      customOrbImage: null,
+    },
+    unlockedSkins: ['classic', 'blocks', 'hatch'],
+    unlockedAchievements: [],
+    claimedAchievements: [],
+    missionDate: today.iso,
+    missions: generateDailyMissions(today.iso).map((def) => ({
+      def,
+      progress: 0,
+      claimed: false,
+    })),
+    stats: {
+      totalRuns: 0,
+      totalDepth: 0,
+      totalNearMiss: 0,
+      totalOverdrives: 0,
+      totalStars: 0,
+      totalCrits: 0,
+      totalShieldSaves: 0,
+      totalGates: 0,
+      totalGears: 0,
+      maxPerksInRun: 0,
+      bestHardDepth: 0,
+      bestHellDepth: 0,
+      beatTutorialGoal: false,
+      bestCombo: 0,
+      bestDepthByMode: {
+        daily: 0,
+        endless: 0,
+        blitz: 0,
+        stage: 0,
+      },
+      dailyBestDate: today.iso,
+      dailyBestDepth: 0,
+      dailyStreak: 0,
+      lastDailyDate: '',
+      highestStageCleared: 0,
+    },
+    recentRuns: [],
+  };
+}
+
+export class ProgressionStore {
+  private profile: PlayerProfile;
+  private platform: PlatformBridge;
+  private backend: BackendAdapter;
+  private listeners = new Set<Listener>();
+
+  constructor(platform: PlatformBridge, backend: BackendAdapter) {
+    this.platform = platform;
+    this.backend = backend;
+    this.profile = this.load();
+    this.platform.setHapticMode(this.profile.hapticMode);
+    this.ensureDailyRollover();
+  }
+
+  private load(): PlayerProfile {
+    const raw =
+      this.platform.getStorage(STORAGE_KEY) ||
+      this.platform.getStorage('breach_profile_v2');
+    const fallback = createInitialProfile();
+    if (!raw) return fallback;
+
+    try {
+      const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+      const merged: PlayerProfile = {
+        ...fallback,
+        ...parsed,
+        tutorialGoalScore:
+          typeof parsed.tutorialGoalScore === 'number'
+            ? Math.max(0, Math.round(parsed.tutorialGoalScore))
+            : 0,
+        hapticMode: parsed.hapticMode || 'strong',
+        difficulty:
+          typeof parsed.difficulty === 'number'
+            ? Math.max(0, Math.min(100, Math.round(parsed.difficulty)))
+            : 25,
+        towerLength:
+          typeof parsed.towerLength === 'number'
+            ? Math.max(0, Math.min(100, Math.round(parsed.towerLength)))
+            : 55,
+        towerWidth:
+          typeof parsed.towerWidth === 'number'
+            ? Math.max(0, Math.min(100, Math.round(parsed.towerWidth)))
+            : 50,
+        equipped: {
+          ...fallback.equipped,
+          ...(parsed.equipped || {}),
+          theme: {
+            ...DEFAULT_THEME,
+            ...(parsed.equipped?.theme || {}),
+          },
+          customOrbImage: parsed.equipped?.customOrbImage ?? null,
+        },
+        stats: {
+          ...fallback.stats,
+          ...(parsed.stats || {}),
+          bestDepthByMode: {
+            ...fallback.stats.bestDepthByMode,
+            ...(parsed.stats?.bestDepthByMode || {}),
+          },
+        },
+        unlockedSkins: Array.isArray(parsed.unlockedSkins)
+          ? Array.from(new Set(['classic', 'blocks', 'hatch', ...parsed.unlockedSkins]))
+          : fallback.unlockedSkins,
+        unlockedAchievements: Array.isArray(parsed.unlockedAchievements)
+          ? parsed.unlockedAchievements
+          : [],
+        claimedAchievements: Array.isArray(parsed.claimedAchievements)
+          ? parsed.claimedAchievements
+          : [],
+        missions: Array.isArray(parsed.missions) ? parsed.missions : fallback.missions,
+        recentRuns: Array.isArray(parsed.recentRuns) ? parsed.recentRuns.slice(0, 25) : [],
+      };
+      return merged;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private ensureDailyRollover(): void {
+    const today = getTodayInfo();
+    let changed = false;
+
+    if (this.profile.missionDate !== today.iso || this.profile.missions.length === 0) {
+      this.profile.missionDate = today.iso;
+      this.profile.missions = generateDailyMissions(today.iso).map((def) => ({
+        def,
+        progress: 0,
+        claimed: false,
+      }));
+      changed = true;
+    }
+
+    if (this.profile.stats.dailyBestDate !== today.iso) {
+      this.profile.stats.dailyBestDate = today.iso;
+      this.profile.stats.dailyBestDepth = 0;
+      changed = true;
+    }
+
+    if (changed) {
+      this.save();
+    }
+  }
+
+  private save(): void {
+    this.platform.setStorage(STORAGE_KEY, JSON.stringify(this.profile));
+    const snapshot = this.getProfile();
+    this.listeners.forEach((fn) => fn(snapshot));
+  }
+
+  public subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  public getProfile(): PlayerProfile {
+    return structuredClone(this.profile);
+  }
+
+  public getBestForMode(mode: GameMode): number {
+    this.ensureDailyRollover();
+    if (mode === 'daily') return this.profile.stats.dailyBestDepth;
+    if (mode === 'stage') return this.profile.stats.highestStageCleared;
+    return this.profile.stats.bestDepthByMode[mode] || 0;
+  }
+
+  public markTutorialDone(goalScore?: number): void {
+    let changed = false;
+    if (typeof goalScore === 'number' && goalScore > 0) {
+      this.profile.tutorialGoalScore = Math.round(goalScore);
+      changed = true;
+    }
+    if (!this.profile.tutorialDone) {
+      this.profile.tutorialDone = true;
+      this.profile.crystals += 20;
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+    }
+  }
+
+  public setHapticMode(mode: HapticMode): void {
+    this.profile.hapticMode = mode;
+    this.platform.setHapticMode(mode);
+    if (mode !== 'off') {
+      this.platform.vibrate(mode === 'strong' ? 'burst' : 'light');
+    }
+    this.save();
+  }
+
+  public setDifficulty(level: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    if (this.profile.difficulty === clamped) return;
+    this.profile.difficulty = clamped;
+    this.save();
+  }
+
+  public setTowerLength(val: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    if (this.profile.towerLength === clamped) return;
+    this.profile.towerLength = clamped;
+    this.save();
+  }
+
+  public setTowerWidth(val: number): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    if (this.profile.towerWidth === clamped) return;
+    this.profile.towerWidth = clamped;
+    this.save();
+  }
+
+  public setCustomTheme(theme: CustomThemeConfig): void {
+    this.profile.equipped = {
+      ...this.profile.equipped,
+      theme: { ...theme },
+    };
+    this.save();
+  }
+
+  public setCustomOrbImage(dataUrl: string | null): void {
+    this.profile.equipped = {
+      ...this.profile.equipped,
+      customOrbImage: dataUrl,
+      orb: dataUrl ? 'custom_image' : this.profile.equipped.orb === 'custom_image' ? 'classic' : this.profile.equipped.orb,
+    };
+    this.save();
+  }
+
+  public updateNickname(name: string): boolean {
+    const trimmed = name.trim().slice(0, 12);
+    if (!trimmed) return false;
+    this.profile.nickname = trimmed;
+    this.save();
+    void this.backend.syncProfile(this.profile);
+    return true;
+  }
+
+  public spendCrystals(amount: number): boolean {
+    if (amount <= 0 || this.profile.crystals < amount) return false;
+    this.profile.crystals -= amount;
+    this.save();
+    return true;
+  }
+
+  public grantBonusCrystals(amount: number): void {
+    if (amount <= 0) return;
+    this.profile.crystals += Math.round(amount);
+    this.save();
+  }
+
+  public equipSkin(category: 'orb' | 'fx' | 'tower', skinId: string): boolean {
+    if (skinId === 'custom_image' && category === 'orb') {
+      if (!this.profile.equipped.customOrbImage) return false;
+      this.profile.equipped = { ...this.profile.equipped, orb: 'custom_image' };
+      this.save();
+      return true;
+    }
+    if (!this.profile.unlockedSkins.includes(skinId)) return false;
+    this.profile.equipped = {
+      ...this.profile.equipped,
+      [category]: skinId as EquippedLoadout[typeof category],
+    };
+    this.save();
+    return true;
+  }
+
+  public buyAndEquipSkin(skinId: string): { ok: boolean; reason?: string } {
+    if (skinId === 'custom_image') {
+      const ok = this.equipSkin('orb', 'custom_image');
+      return ok ? { ok: true } : { ok: false, reason: '请先上传球体图片' };
+    }
+
+    const item = ALL_SKINS.find((s) => s.id === skinId);
+    if (!item) return { ok: false, reason: '外观不存在' };
+
+    if (this.profile.unlockedSkins.includes(skinId)) {
+      this.equipSkin(item.category, skinId);
+      return { ok: true };
+    }
+
+    if (item.achievementId) {
+      return { ok: false, reason: item.unlockHint || '需达成对应成就解锁' };
+    }
+
+    if (this.profile.crystals < item.price) {
+      return { ok: false, reason: `碎晶不足，还差 ${item.price - this.profile.crystals}` };
+    }
+
+    this.profile.crystals -= item.price;
+    this.profile.unlockedSkins.push(item.id);
+    this.profile.equipped = {
+      ...this.profile.equipped,
+      [item.category]: skinId,
+    };
+    this.evaluateSkinCollectionAchievements();
+    this.save();
+    return { ok: true };
+  }
+
+  private evaluateSkinCollectionAchievements(): void {
+    if (
+      this.profile.unlockedSkins.length >= 6 &&
+      !this.profile.unlockedAchievements.includes('ach_skins_6')
+    ) {
+      this.profile.unlockedAchievements.push('ach_skins_6');
+    }
+  }
+
+  public claimAchievement(achievementId: string): number {
+    if (!this.profile.unlockedAchievements.includes(achievementId)) return 0;
+    if (this.profile.claimedAchievements.includes(achievementId)) return 0;
+
+    const def = ACHIEVEMENTS.find((a) => a.id === achievementId);
+    if (!def) return 0;
+
+    this.profile.claimedAchievements.push(achievementId);
+    this.profile.crystals += def.reward;
+    this.save();
+    return def.reward;
+  }
+
+  public claimAllAchievements(): number {
+    let total = 0;
+    for (const id of this.profile.unlockedAchievements) {
+      if (this.profile.claimedAchievements.includes(id)) continue;
+      const def = ACHIEVEMENTS.find((a) => a.id === id);
+      if (def) {
+        this.profile.claimedAchievements.push(id);
+        this.profile.crystals += def.reward;
+        total += def.reward;
+      }
+    }
+    if (total > 0) this.save();
+    return total;
+  }
+
+  public claimMission(missionId: string): number {
+    const item = this.profile.missions.find((m) => m.def.id === missionId);
+    if (!item || item.claimed || item.progress < item.def.target) return 0;
+
+    item.claimed = true;
+    this.profile.crystals += item.def.reward;
+    this.save();
+    return item.def.reward;
+  }
+
+  public getClaimableCount(): { achievements: number; missions: number } {
+    this.ensureDailyRollover();
+    const achievements = this.profile.unlockedAchievements.filter(
+      (id) => !this.profile.claimedAchievements.includes(id)
+    ).length;
+    const missions = this.profile.missions.filter(
+      (m) => !m.claimed && m.progress >= m.def.target
+    ).length;
+    return { achievements, missions };
+  }
+
+  public getAchievementProgress(def: AchievementDef): number {
+    const s = this.profile.stats;
+    const bestOverall = Math.max(
+      s.bestDepthByMode.daily,
+      s.bestDepthByMode.endless,
+      s.bestDepthByMode.blitz,
+      s.dailyBestDepth
+    );
+    switch (def.id) {
+      case 'ach_depth_10':
+      case 'ach_depth_20':
+      case 'ach_depth_50':
+      case 'ach_depth_100':
+      case 'ach_depth_150':
+      case 'ach_depth_250':
+        return bestOverall;
+      case 'ach_tutorial_beat':
+        return s.beatTutorialGoal ? 1 : 0;
+      case 'ach_combo_12':
+      case 'ach_combo_25':
+        return s.bestCombo;
+      case 'ach_nearmiss_5':
+        return this.profile.recentRuns.reduce((m, r) => Math.max(m, r.nearMissCount), 0);
+      case 'ach_overdrive_3':
+        return this.profile.recentRuns.reduce((m, r) => Math.max(m, r.overdriveCount), 0);
+      case 'ach_crit_5':
+        return s.totalCrits;
+      case 'ach_shield_save':
+        return s.totalShieldSaves;
+      case 'ach_star_20':
+        return s.totalStars;
+      case 'ach_gate_10':
+        return s.totalGates;
+      case 'ach_gear_15':
+        return s.totalGears;
+      case 'ach_perk_3':
+        return s.maxPerksInRun;
+      case 'ach_daily_30':
+        return Math.max(s.bestDepthByMode.daily, s.dailyBestDepth);
+      case 'ach_daily_streak_3':
+        return s.dailyStreak;
+      case 'ach_blitz_60':
+        return s.bestDepthByMode.blitz;
+      case 'ach_stage_5':
+      case 'ach_stage_15':
+      case 'ach_stage_25':
+        return s.highestStageCleared;
+      case 'ach_hard_30':
+        return s.bestHardDepth;
+      case 'ach_hell_20':
+        return s.bestHellDepth;
+      case 'ach_career_200':
+      case 'ach_career_1000':
+      case 'ach_career_3000':
+        return s.totalDepth;
+      case 'ach_career_runs_20':
+        return s.totalRuns;
+      case 'ach_skins_6':
+        return this.profile.unlockedSkins.length;
+      default:
+        return 0;
+    }
+  }
+
+  public recordCompletedRun(input: {
+    mode: GameMode;
+    stageNumber: number;
+    stageTarget: number;
+    stageCleared: boolean;
+    runSeed: number;
+    depth: number;
+    score: number;
+    maxCombo: number;
+    nearMissCount: number;
+    overdriveCount: number;
+    starCount: number;
+    critCount: number;
+    shieldSaves: number;
+    gateCount: number;
+    gearCount: number;
+    perkCount: number;
+    prevBest: number;
+    reviveUsed: boolean;
+  }): RunSummary {
+    this.ensureDailyRollover();
+    const prevUnlock = computeProgressiveUnlock(this.profile);
+    const today = getTodayInfo();
+    const s = this.profile.stats;
+
+    const diffProfile = getDifficultyProfile(this.profile.difficulty);
+    let crystalsEarned = Math.round(
+      (Math.floor(input.depth * 0.45) +
+        input.starCount * 3 +
+        input.nearMissCount * 2 +
+        input.overdriveCount * 2 +
+        input.gateCount * 2) *
+        diffProfile.rewardMult
+    );
+    if (input.depth > 0) {
+      crystalsEarned = Math.max(4, crystalsEarned);
+    }
+
+    let isFirstStageClear = false;
+    if (input.mode === 'stage' && input.stageCleared) {
+      if (input.stageNumber > s.highestStageCleared) {
+        isFirstStageClear = true;
+        crystalsEarned += getStageConfig(input.stageNumber).reward;
+      } else {
+        crystalsEarned += 12;
+      }
+    }
+
+    this.profile.crystals += crystalsEarned;
+
+    s.totalRuns += 1;
+    s.totalDepth += input.depth;
+    s.totalNearMiss += input.nearMissCount;
+    s.totalOverdrives += input.overdriveCount;
+    s.totalStars += input.starCount;
+    s.totalCrits += input.critCount;
+    s.totalShieldSaves += input.shieldSaves;
+    s.totalGates = (s.totalGates || 0) + input.gateCount;
+    s.totalGears = (s.totalGears || 0) + input.gearCount;
+    s.maxPerksInRun = Math.max(s.maxPerksInRun || 0, input.perkCount);
+
+    if (this.profile.difficulty >= 75 && input.depth > (s.bestHardDepth || 0)) {
+      s.bestHardDepth = input.depth;
+    }
+    if (this.profile.difficulty >= 90 && input.depth > (s.bestHellDepth || 0)) {
+      s.bestHellDepth = input.depth;
+    }
+    if (
+      this.profile.tutorialGoalScore > 0 &&
+      input.score >= this.profile.tutorialGoalScore
+    ) {
+      s.beatTutorialGoal = true;
+    }
+
+    if (input.maxCombo > s.bestCombo) {
+      s.bestCombo = input.maxCombo;
+    }
+
+    let isNewBest = false;
+    if (input.mode === 'daily') {
+      if (input.depth > s.dailyBestDepth) {
+        s.dailyBestDepth = input.depth;
+        isNewBest = input.depth > input.prevBest && input.depth > 0;
+      }
+      if (input.depth > s.bestDepthByMode.daily) {
+        s.bestDepthByMode.daily = input.depth;
+      }
+      if (input.depth >= 1 && s.lastDailyDate !== today.iso) {
+        const yesterday = getYesterdayIso();
+        s.dailyStreak = s.lastDailyDate === yesterday ? s.dailyStreak + 1 : 1;
+        s.lastDailyDate = today.iso;
+      }
+    } else if (input.mode === 'stage') {
+      if (input.stageCleared && input.stageNumber > s.highestStageCleared) {
+        s.highestStageCleared = input.stageNumber;
+        s.bestDepthByMode.stage = input.stageNumber;
+        isNewBest = true;
+      }
+    } else {
+      if (input.depth > s.bestDepthByMode[input.mode]) {
+        s.bestDepthByMode[input.mode] = input.depth;
+        isNewBest = input.depth > input.prevBest && input.depth > 0;
+      }
+    }
+
+    const runRecord: RunRecord = {
+      id: `run_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
+      timestamp: Date.now(),
+      mode: input.mode,
+      stageNumber: input.mode === 'stage' ? input.stageNumber : undefined,
+      depth: input.depth,
+      score: input.score,
+      maxCombo: input.maxCombo,
+      nearMissCount: input.nearMissCount,
+      overdriveCount: input.overdriveCount,
+      starCount: input.starCount,
+      critCount: input.critCount,
+      shieldSaves: input.shieldSaves,
+      gateCount: input.gateCount,
+      gearCount: input.gearCount,
+      perkCount: input.perkCount,
+      difficulty: this.profile.difficulty,
+      crystalsEarned,
+      cleared: input.stageCleared,
+    };
+
+    this.profile.recentRuns.unshift(runRecord);
+    if (this.profile.recentRuns.length > 25) {
+      this.profile.recentRuns.length = 25;
+    }
+
+    for (const m of this.profile.missions) {
+      if (m.claimed) continue;
+      switch (m.def.type) {
+        case 'depth':
+          m.progress = Math.min(m.def.target, m.progress + input.depth);
+          break;
+        case 'combo':
+          m.progress = Math.min(m.def.target, Math.max(m.progress, input.maxCombo));
+          break;
+        case 'nearMiss':
+          m.progress = Math.min(m.def.target, m.progress + input.nearMissCount);
+          break;
+        case 'overdrive':
+          m.progress = Math.min(m.def.target, m.progress + input.overdriveCount);
+          break;
+        case 'runs':
+          m.progress = Math.min(m.def.target, m.progress + 1);
+          break;
+        case 'stars':
+          m.progress = Math.min(m.def.target, m.progress + input.starCount);
+          break;
+        case 'blitzDepth':
+          if (input.mode === 'blitz') {
+            m.progress = Math.min(m.def.target, Math.max(m.progress, input.depth));
+          }
+          break;
+      }
+    }
+
+    const newlyUnlockedAchievements = this.evaluateAchievements(input);
+    const nextUnlock = computeProgressiveUnlock(this.profile);
+    let newlyUnlockedFeatureLabel: string | undefined;
+    if (nextUnlock.stage > prevUnlock.stage) {
+      newlyUnlockedFeatureLabel =
+        nextUnlock.stage === 1
+          ? '新功能解锁：外观工坊 · 成就殿堂 · 今日同图'
+          : '全部进阶功能解锁：极速六十秒 · 节拍试炼 · 难度滑杆 · 排行榜';
+    }
+
+    this.save();
+    void this.backend.submitRunScore(runRecord, this.profile);
+    if (isFirstStageClear || isNewBest) {
+      void this.backend.syncProfile(this.profile);
+    }
+
+    return {
+      mode: input.mode,
+      stageNumber: input.stageNumber,
+      stageTarget: input.stageTarget,
+      stageCleared: input.stageCleared,
+      runSeed: input.runSeed,
+      depth: input.depth,
+      score: input.score,
+      maxCombo: input.maxCombo,
+      nearMissCount: input.nearMissCount,
+      overdriveCount: input.overdriveCount,
+      starCount: input.starCount,
+      critCount: input.critCount,
+      shieldSaves: input.shieldSaves,
+      gateCount: input.gateCount,
+      gearCount: input.gearCount,
+      perkCount: input.perkCount,
+      prevBest: input.prevBest,
+      isNewBest,
+      canRevive:
+        !input.reviveUsed &&
+        !input.stageCleared &&
+        input.mode !== 'blitz' &&
+        input.depth >= 5,
+      reviveCost: PHYSICS.REVIVE_COST,
+      crystalsEarned,
+      newlyUnlockedAchievements,
+      newlyUnlockedFeatureLabel,
+    };
+  }
+
+  private evaluateAchievements(run: {
+    mode: GameMode;
+    depth: number;
+    score: number;
+    maxCombo: number;
+    nearMissCount: number;
+    overdriveCount: number;
+    perkCount: number;
+  }): AchievementDef[] {
+    const unlocked: AchievementDef[] = [];
+    const s = this.profile.stats;
+
+    const checks: Record<string, boolean> = {
+      ach_depth_10: run.depth >= 10,
+      ach_depth_20: run.depth >= 20,
+      ach_depth_50: run.depth >= 50,
+      ach_depth_100: run.depth >= 100,
+      ach_depth_150: run.depth >= 150,
+      ach_depth_250: run.depth >= 250,
+      ach_tutorial_beat: s.beatTutorialGoal,
+      ach_combo_12: run.maxCombo >= 12,
+      ach_combo_25: run.maxCombo >= 25,
+      ach_nearmiss_5: run.nearMissCount >= 5,
+      ach_overdrive_3: run.overdriveCount >= 3,
+      ach_crit_5: s.totalCrits >= 10,
+      ach_shield_save: s.totalShieldSaves >= 1,
+      ach_star_20: s.totalStars >= 20,
+      ach_gate_10: s.totalGates >= 10,
+      ach_gear_15: s.totalGears >= 15,
+      ach_perk_3: Math.max(s.maxPerksInRun, run.perkCount) >= 3,
+      ach_daily_30: run.mode === 'daily' && run.depth >= 30,
+      ach_daily_streak_3: s.dailyStreak >= 3,
+      ach_blitz_60: run.mode === 'blitz' && run.depth >= 60,
+      ach_stage_5: s.highestStageCleared >= 5,
+      ach_stage_15: s.highestStageCleared >= 15,
+      ach_stage_25: s.highestStageCleared >= 25,
+      ach_hard_30: s.bestHardDepth >= 30,
+      ach_hell_20: s.bestHellDepth >= 20,
+      ach_career_200: s.totalDepth >= 200,
+      ach_career_1000: s.totalDepth >= 1000,
+      ach_career_3000: s.totalDepth >= 3000,
+      ach_career_runs_20: s.totalRuns >= 20,
+      ach_skins_6: this.profile.unlockedSkins.length >= 6,
+    };
+
+    for (const def of ACHIEVEMENTS) {
+      if (this.profile.unlockedAchievements.includes(def.id)) continue;
+      if (checks[def.id]) {
+        this.profile.unlockedAchievements.push(def.id);
+        unlocked.push(def);
+
+        const linkedSkin = ALL_SKINS.find((sk) => sk.achievementId === def.id);
+        if (linkedSkin && !this.profile.unlockedSkins.includes(linkedSkin.id)) {
+          this.profile.unlockedSkins.push(linkedSkin.id);
+        }
+      }
+    }
+
+    return unlocked;
+  }
+}

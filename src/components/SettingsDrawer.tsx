@@ -1,0 +1,423 @@
+import {
+  HelpCircle,
+  Maximize2,
+  Monitor,
+  RotateCcw,
+  Smartphone,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { PHYSICS } from '../game/config';
+import { getSurfaceScreenY, getTowerWidth } from '../game/engine/CanvasRenderer';
+import type { HapticMode } from '../game/types';
+import { DrawerShell } from './DrawerShell';
+
+interface SettingsDrawerProps {
+  muted: boolean;
+  hapticMode: HapticMode;
+  towerLength: number;
+  towerWidth: number;
+  embedded?: boolean;
+  onToggleMute: () => void;
+  onChangeHaptic: (mode: HapticMode) => void;
+  onChangeTowerLength: (val: number) => void;
+  onChangeTowerWidth: (val: number) => void;
+  onReplayTutorial: () => void;
+  onClose: () => void;
+}
+
+type PreviewOrientation = 'auto' | 'portrait' | 'landscape';
+
+function getLengthLabel(val: number): string {
+  if (val < 25) return '紧凑';
+  if (val < 64) return '标准';
+  if (val < 88) return '修长';
+  return '满屏';
+}
+
+function getWidthLabel(val: number): string {
+  if (val < 25) return '纤细';
+  if (val < 58) return '标准';
+  if (val < 82) return '宽幅';
+  return '巨柱';
+}
+
+/**
+ * 实时塔身比例预览器：直接复用主画布几何算法，拖动滑杆时 1:1 即时反馈可见层数与横竖屏比例
+ */
+function TowerLivePreview({
+  towerLength,
+  towerWidth,
+}: {
+  towerLength: number;
+  towerWidth: number;
+}) {
+  const [orientation, setOrientation] = useState<PreviewOrientation>('auto');
+  const [viewport, setViewport] = useState(() => ({
+    vw: typeof window !== 'undefined' ? window.innerWidth : 390,
+    vh: typeof window !== 'undefined' ? window.innerHeight : 844,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ vw: window.innerWidth, vh: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const simW =
+    orientation === 'portrait'
+      ? 390
+      : orientation === 'landscape'
+      ? 960
+      : viewport.vw;
+  const simH =
+    orientation === 'portrait'
+      ? 780
+      : orientation === 'landscape'
+      ? 540
+      : viewport.vh;
+
+  const isLandscape = simW > simH * 1.15;
+  const surfaceY = getSurfaceScreenY(simH, simW, towerLength);
+  const towerW = getTowerWidth(simW, simH, towerWidth);
+
+  const surfacePct = (surfaceY / simH) * 100;
+  const widthPct = Math.min(92, (towerW / simW) * 100);
+  const visibleLayers = Math.max(2, Math.ceil((simH - surfaceY) / PHYSICS.SLAB_PITCH));
+  const slabHeightPct = (PHYSICS.SLAB_HEIGHT / simH) * 100;
+  const slabGapPct = ((PHYSICS.SLAB_PITCH - PHYSICS.SLAB_HEIGHT) / simH) * 100;
+  const orbSizePct = Math.max(4, Math.min(8.5, ((PHYSICS.ORB_RADIUS * 2) / simH) * 100));
+
+  // 控制预览框高度，同时完整保留横屏 / 竖屏真实长宽比
+  const aspectRatio = Math.max(0.46, Math.min(2.05, simW / simH));
+
+  return (
+    <div className="mt-3 rounded-2xl border border-black/10 bg-white p-3">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="font-mono-num text-[11px] font-bold text-neutral-600">
+          实时预览 · 可见约 <strong className="text-[#0A0A0A]">{visibleLayers}</strong> 层
+        </span>
+
+        <div className="inline-flex items-center rounded-lg border border-black/10 bg-neutral-50 p-0.5 text-[10px] font-bold">
+          {(
+            [
+              { id: 'auto', label: '当前', icon: null },
+              { id: 'portrait', label: '竖屏', icon: Smartphone },
+              { id: 'landscape', label: '横屏', icon: Monitor },
+            ] as const
+          ).map((item) => {
+            const active = orientation === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setOrientation(item.id)}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#0A0A0A] text-white'
+                    : 'text-neutral-500 hover:text-[#0A0A0A]'
+                }`}
+              >
+                {Icon && <Icon className="h-2.5 w-2.5" />}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 1:1 真实屏幕比例微型视口 */}
+      <div className="flex h-[176px] w-full items-center justify-center rounded-xl bg-neutral-100/80 p-2.5">
+        <div
+          className="relative h-full max-w-full overflow-hidden rounded-xl border border-black/20 bg-white shadow-[0_6px_18px_rgba(10,10,10,0.08)] transition-[aspect-ratio] duration-300"
+          style={{ aspectRatio: `${aspectRatio}` }}
+        >
+          {/* 模拟顶部极简状态栏 */}
+          <div className="pointer-events-none absolute inset-x-2 top-1.5 flex items-center justify-between opacity-35">
+            <span className="h-2 w-10 rounded-full bg-[#0A0A0A]" />
+            <span className="h-2 w-5 rounded-full bg-[#0A0A0A]" />
+          </div>
+
+          {/* 模拟底部纯图标 Dock 占位线 */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-20 flex justify-center opacity-25">
+            <span className="h-2 w-14 rounded-full bg-[#0A0A0A]" />
+          </div>
+
+          {/* 落点高度参考虚线 */}
+          <div
+            className="pointer-events-none absolute inset-x-0 border-t border-dashed border-black/18 transition-[top] duration-150"
+            style={{ top: `${surfacePct}%` }}
+          />
+
+          {/* 顶部弹跳小球 */}
+          <div
+            className="pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-full bg-[#0A0A0A] shadow-[0_3px_8px_rgba(0,0,0,0.22)] transition-[top] duration-150"
+            style={{
+              height: `${orbSizePct}%`,
+              aspectRatio: '1 / 1',
+              top: `calc(${surfacePct}% - ${orbSizePct * 1.45}%)`,
+            }}
+          />
+
+          {/* 真实比例塔身层叠预览 */}
+          <div
+            className="pointer-events-none absolute bottom-0 left-1/2 flex -translate-x-1/2 flex-col transition-[top,width] duration-150"
+            style={{
+              top: `${surfacePct}%`,
+              width: `${widthPct}%`,
+              gap: `${slabGapPct}%`,
+            }}
+          >
+            {Array.from({ length: Math.min(34, visibleLayers + 1) }, (_, idx) => {
+              const hazardRight = idx % 3 === 1;
+              const hazardBoth = idx % 4 === 2;
+              return (
+                <div
+                  key={idx}
+                  className="relative w-full shrink-0 overflow-hidden rounded-[2px] border border-[#0A0A0A] bg-[#0A0A0A]"
+                  style={{
+                    height: `${Math.max(4, (slabHeightPct / (100 - surfacePct)) * 100)}%`,
+                  }}
+                >
+                  {hazardBoth ? (
+                    <>
+                      <span className="editor-hatch-fill absolute inset-y-0 left-0 w-[26%] border-r border-[#0A0A0A] bg-white" />
+                      <span className="editor-hatch-fill absolute inset-y-0 right-0 w-[24%] border-l border-[#0A0A0A] bg-white" />
+                    </>
+                  ) : hazardRight ? (
+                    <span className="editor-hatch-fill absolute inset-y-0 right-0 w-[34%] border-l border-[#0A0A0A] bg-white" />
+                  ) : (
+                    <span className="editor-hatch-fill absolute inset-y-0 left-0 w-[28%] border-r border-[#0A0A0A] bg-white" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 角落尺寸标尺 */}
+          <div className="pointer-events-none absolute right-1.5 bottom-1.5 z-20 rounded bg-white/90 px-1 py-0.5 font-mono-num text-[8px] font-bold text-neutral-600 shadow-xs">
+            {isLandscape ? '横屏' : '竖屏'} · 宽 {Math.round(widthPct)}%
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 极简圆角设置面板（集中管理塔身比例实时预览、音效、强震动反馈与交互引导重播）
+ */
+export function SettingsDrawer({
+  muted,
+  hapticMode,
+  towerLength,
+  towerWidth,
+  embedded = false,
+  onToggleMute,
+  onChangeHaptic,
+  onChangeTowerLength,
+  onChangeTowerWidth,
+  onReplayTutorial,
+  onClose,
+}: SettingsDrawerProps) {
+  return (
+    <DrawerShell
+      title="偏好设置"
+      subtitle="塔身比例、触感震动与音效偏好"
+      embedded={embedded}
+      onClose={onClose}
+    >
+      <div className="space-y-4">
+        {/* 塔身尺寸与横屏长度调节 + 实时预览 */}
+        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Maximize2 className="h-4 w-4 text-[#0A0A0A]" />
+              <h3 className="text-sm font-extrabold text-[#0A0A0A]">塔身长度与横屏比例</h3>
+            </div>
+            {(towerLength !== 55 || towerWidth !== 50) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeTowerLength(55);
+                  onChangeTowerWidth(50);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-neutral-500 transition-colors hover:bg-black/5 hover:text-[#0A0A0A] cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                恢复默认
+              </button>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-neutral-500">
+            横屏下已自动拉长视野，拖动下方滑杆可直接在当前页面实时预览塔身比例
+          </p>
+
+          {/* 当前页面内 1:1 实时塔身比例预览 */}
+          <TowerLivePreview towerLength={towerLength} towerWidth={towerWidth} />
+
+          <div className="mt-3.5 space-y-3">
+            {/* 纵向塔长 */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-bold text-[#0A0A0A]">纵向塔长（可见层数）</span>
+                <span className="font-mono-num font-bold text-neutral-600">
+                  {getLengthLabel(towerLength)} · {towerLength}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                aria-label="纵向塔长"
+                value={towerLength}
+                onChange={(e) => onChangeTowerLength(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+              />
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                {[
+                  { label: '紧凑', v: 15 },
+                  { label: '标准', v: 55 },
+                  { label: '修长', v: 78 },
+                  { label: '满屏', v: 98 },
+                ].map((preset) => {
+                  const active = Math.abs(towerLength - preset.v) <= 8;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => onChangeTowerLength(preset.v)}
+                      className={`h-7 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0A0A0A] text-white'
+                          : 'border border-black/10 bg-white text-neutral-600 hover:border-black/35 hover:text-[#0A0A0A]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 横向塔宽 */}
+            <div className="pt-1">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-bold text-[#0A0A0A]">横向塔宽（横屏适配）</span>
+                <span className="font-mono-num font-bold text-neutral-600">
+                  {getWidthLabel(towerWidth)} · {towerWidth}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                aria-label="横向塔宽"
+                value={towerWidth}
+                onChange={(e) => onChangeTowerWidth(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 震动反馈档位（支持强震动） */}
+        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-[#0A0A0A]" />
+            <h3 className="text-sm font-extrabold text-[#0A0A0A]">触感震动强度</h3>
+          </div>
+          <p className="mt-1 text-xs text-neutral-500">
+            小球每次跳跃与每次破层均触发区分强度的触感震动反馈
+          </p>
+
+          {(() => {
+            const opts = [
+              { id: 'off', label: '关闭' },
+              { id: 'normal', label: '标准' },
+              { id: 'strong', label: '强震动' },
+            ] as const;
+            const activeIdx = Math.max(
+              0,
+              opts.findIndex((o) => o.id === hapticMode)
+            );
+            return (
+              <div className="relative mt-3 grid grid-cols-3 rounded-xl border border-black/10 bg-white p-1">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    width: 'calc((100% - 8px) / 3)',
+                    transform: `translateX(${activeIdx * 100}%)`,
+                  }}
+                />
+                {opts.map((opt) => {
+                  const active = hapticMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeHaptic(opt.id)}
+                      className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
+                        active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* 音效与重看引导 */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="flex items-center justify-between rounded-2xl border border-black/12 bg-white p-4 text-left transition-colors hover:border-[#0A0A0A] cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-[#0A0A0A]">
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </div>
+              <div>
+                <div className="text-sm font-extrabold">合成音效</div>
+                <div className="text-xs text-neutral-500">
+                  {muted ? '当前已静音' : '五声音阶连击音效开启'}
+                </div>
+              </div>
+            </div>
+            <span className="rounded-lg bg-[#0A0A0A] px-2.5 py-1 text-[11px] font-bold text-white">
+              {muted ? '关' : '开'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onReplayTutorial}
+            className="flex items-center justify-between rounded-2xl border border-black/12 bg-white p-4 text-left transition-colors hover:border-[#0A0A0A] cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-[#0A0A0A]">
+                <HelpCircle className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-sm font-extrabold">上手引导</div>
+                <div className="text-xs text-neutral-500">重新体验 2 步交互教学</div>
+              </div>
+            </div>
+            <span className="text-xs font-bold text-[#0A0A0A]">开始</span>
+          </button>
+        </div>
+      </div>
+    </DrawerShell>
+  );
+}

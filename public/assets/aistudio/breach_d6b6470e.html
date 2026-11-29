@@ -1,0 +1,2673 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>破层 / BREACH</title>
+  <!-- Editorial sans + monospace typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&family=Noto+Sans+SC:wght@300;400;500;700;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+  <style>
+    /* ==========================================================================
+       DESIGN TOKENS & STRICT MONOCHROME THEME
+       Pure white (#FFFFFF) / Deep black (#0A0A0A) / Mid-gray (#888888)
+       Full theme inversion during Overdrive / Fever state.
+       ========================================================================== */
+    :root {
+      --bg: #FFFFFF;
+      --fg: #0A0A0A;
+      --muted: #888888;
+      --hairline: rgba(10, 10, 10, 0.16);
+      --border: #0A0A0A;
+      --surface: #FFFFFF;
+      --inv-bg: #0A0A0A;
+      --inv-fg: #FFFFFF;
+      --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --font-mono: "Space Mono", "Inter", "Noto Sans SC", monospace;
+    }
+
+    body.overdrive-active {
+      --bg: #0A0A0A;
+      --fg: #FFFFFF;
+      --muted: #999999;
+      --hairline: rgba(255, 255, 255, 0.22);
+      --border: #FFFFFF;
+      --surface: #0A0A0A;
+      --inv-bg: #FFFFFF;
+      --inv-fg: #0A0A0A;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      transition: background-color 0.12s linear, color 0.12s linear;
+    }
+
+    /* Full-viewport game stage */
+    #app {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+
+    /* ==========================================================================
+       MINIMAL EDITORIAL TOP HUD BAR
+       ========================================================================== */
+    .hud-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: max(12px, env(safe-area-inset-top)) 16px 10px 16px;
+      pointer-events: none;
+    }
+
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      flex-wrap: wrap;
+    }
+
+    .brand-mark {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      padding-right: 10px;
+      border-right: 1px solid var(--hairline);
+      line-height: 1;
+    }
+
+    .brand-cn {
+      font-weight: 900;
+      font-size: 16px;
+      letter-spacing: 0.08em;
+    }
+
+    .brand-en {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+    }
+
+    /* Mode Segmented Switch */
+    .mode-switch {
+      display: inline-flex;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .mode-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 7px 11px;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+      white-space: nowrap;
+    }
+
+    .mode-btn.active {
+      background: var(--inv-bg);
+      color: var(--inv-fg);
+    }
+
+    .mode-btn:focus-visible {
+      outline: 2px solid var(--border);
+      outline-offset: -2px;
+    }
+
+    .seed-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+      padding: 4px 7px;
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      background: var(--surface);
+    }
+
+    /* Right HUD controls */
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      background: var(--surface);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .stat-pill .label {
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+    }
+
+    .stat-pill .value {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .audio-btn {
+      appearance: none;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 7px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.08s ease, background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .audio-btn:hover {
+      background: var(--inv-bg);
+      color: var(--inv-fg);
+    }
+
+    .audio-btn:active {
+      transform: scale(0.96);
+    }
+
+    /* Overdrive Banner */
+    .overdrive-banner {
+      position: fixed;
+      top: 62px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      z-index: 18;
+      pointer-events: none;
+      opacity: 0;
+      border: 1.5px solid var(--border);
+      background: var(--inv-bg);
+      color: var(--inv-fg);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      padding: 5px 14px;
+      border-radius: 3px;
+      transition: opacity 0.12s ease, transform 0.12s ease;
+      white-space: nowrap;
+    }
+
+    body.overdrive-active .overdrive-banner {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ==========================================================================
+       GAME OVER EDITORIAL MODAL
+       ========================================================================== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease;
+    }
+
+    .modal-backdrop.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 400px;
+      background: #FFFFFF;
+      color: #0A0A0A;
+      border: 2px solid #0A0A0A;
+      border-radius: 6px;
+      box-shadow: 8px 8px 0px #0A0A0A;
+      overflow: hidden;
+      transform: translateY(10px) scale(0.98);
+      transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+    }
+
+    .modal-backdrop.visible .modal-card {
+      transform: translateY(0) scale(1);
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 18px;
+      border-bottom: 1.5px solid #0A0A0A;
+      background: #0A0A0A;
+      color: #FFFFFF;
+    }
+
+    .modal-header-left {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      font-weight: 700;
+    }
+
+    .modal-header-right {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #CCCCCC;
+      letter-spacing: 0.08em;
+    }
+
+    .modal-body {
+      padding: 20px 18px 18px;
+    }
+
+    .result-hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid rgba(10, 10, 10, 0.14);
+    }
+
+    .depth-block {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      line-height: 1;
+    }
+
+    .depth-number {
+      font-family: var(--font-mono);
+      font-size: 56px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+
+    .depth-unit {
+      font-size: 14px;
+      font-weight: 700;
+      color: #555555;
+    }
+
+    .rank-block {
+      text-align: right;
+    }
+
+    .rank-title {
+      display: inline-block;
+      background: #0A0A0A;
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 4px 10px;
+      border-radius: 3px;
+      margin-bottom: 6px;
+    }
+
+    .percentile-text {
+      font-size: 11px;
+      color: #666666;
+      font-family: var(--font-mono);
+    }
+
+    /* Near-milestone hook bar */
+    .hook-banner {
+      margin-top: 12px;
+      padding: 9px 12px;
+      border: 1px dashed #0A0A0A;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #FAFAFA;
+    }
+
+    .hook-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      padding: 2px 6px;
+      border: 1px solid #0A0A0A;
+      border-radius: 2px;
+      white-space: nowrap;
+    }
+
+    /* 3-Column Metrics Grid */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      margin-top: 14px;
+      border: 1px solid #0A0A0A;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .metric-cell {
+      padding: 10px 8px;
+      text-align: center;
+      border-right: 1px solid #0A0A0A;
+    }
+
+    .metric-cell:last-child {
+      border-right: none;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: #777777;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    /* Action Buttons */
+    .modal-actions {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .btn-primary {
+      appearance: none;
+      width: 100%;
+      border: 2px solid #0A0A0A;
+      background: #0A0A0A;
+      color: #FFFFFF;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      padding: 13px 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      transition: transform 0.08s ease, background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .btn-primary:hover {
+      background: #222222;
+    }
+
+    .btn-primary:active {
+      transform: scale(0.985);
+    }
+
+    .key-hint {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 400;
+      letter-spacing: 0.08em;
+      padding: 2px 6px;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 2px;
+      opacity: 0.85;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+    }
+
+    .btn-secondary {
+      appearance: none;
+      border: 1.5px solid #0A0A0A;
+      background: #FFFFFF;
+      color: #0A0A0A;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 11px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+    }
+
+    .btn-secondary:hover {
+      background: #0A0A0A;
+      color: #FFFFFF;
+    }
+
+    .btn-secondary:active {
+      transform: scale(0.98);
+    }
+
+    .btn-secondary.copied {
+      background: #0A0A0A;
+      color: #FFFFFF;
+    }
+
+    /* Non-blocking Toast */
+    .toast {
+      position: fixed;
+      bottom: max(22px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(14px);
+      z-index: 60;
+      background: #0A0A0A;
+      color: #FFFFFF;
+      border: 1.5px solid #FFFFFF;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      padding: 8px 16px;
+      border-radius: 4px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Responsive adjustments for compact mobile viewports */
+    @media (max-width: 600px) {
+      .hud-bar {
+        padding: max(10px, env(safe-area-inset-top)) 10px 8px 10px;
+        gap: 6px;
+      }
+      .brand-mark {
+        display: none;
+      }
+      .mode-btn {
+        font-size: 11px;
+        padding: 6px 9px;
+      }
+      .seed-tag {
+        display: none;
+      }
+      .stat-pill {
+        padding: 5px 8px;
+        font-size: 11px;
+      }
+      .audio-btn {
+        padding: 6px 8px;
+        font-size: 11px;
+      }
+      .depth-number {
+        font-size: 48px;
+      }
+      .key-hint {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Main Interactive High-DPI Canvas -->
+    <canvas id="gameCanvas" aria-label="破层 BREACH 游戏画布"></canvas>
+
+    <!-- Minimal Monochrome Top HUD -->
+    <header class="hud-bar" id="hudBar">
+      <div class="hud-group">
+        <div class="brand-mark">
+          <span class="brand-cn">破层</span>
+          <span class="brand-en">BREACH</span>
+        </div>
+
+        <div class="mode-switch" role="tablist" aria-label="模式切换">
+          <button type="button" class="mode-btn active" id="btnModeDaily" data-mode="daily">今日同图</button>
+          <button type="button" class="mode-btn" id="btnModeEndless" data-mode="endless">无尽随机</button>
+        </div>
+
+        <span class="seed-tag" id="seedTag">#20261130</span>
+      </div>
+
+      <div class="hud-group">
+        <div class="stat-pill">
+          <span class="label">最高</span>
+          <span class="value" id="hudBest">000</span>
+        </div>
+        <button type="button" class="audio-btn" id="btnAudio">音效: 开</button>
+      </div>
+    </header>
+
+    <!-- Overdrive Active Indicator -->
+    <div class="overdrive-banner" id="overdriveBanner">OVERDRIVE // 狂热反色穿透</div>
+
+    <!-- Minimalist Monochrome Game Over Modal -->
+    <div class="modal-backdrop" id="gameOverModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span class="modal-header-left" id="modalTitle">破层 / BREACH</span>
+          <span class="modal-header-right" id="modalModeTag">今日同图 #20261130</span>
+        </div>
+
+        <div class="modal-body">
+          <div class="result-hero">
+            <div class="depth-block">
+              <span class="depth-number" id="resDepth">0</span>
+              <span class="depth-unit">层</span>
+            </div>
+            <div class="rank-block">
+              <div class="rank-title" id="resRank">刚起跳就碎</div>
+              <div class="percentile-text" id="resPercentile">超越今日 0.0% 挑战者</div>
+            </div>
+          </div>
+
+          <div class="hook-banner" id="resHookBanner">
+            <span id="resHookText">距离突破 10 层仅差 10 层</span>
+            <span class="hook-badge" id="resHookBadge">NEXT</span>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-cell">
+              <div class="metric-label">最高连击</div>
+              <div class="metric-value" id="resMaxCombo">0</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">擦边次数</div>
+              <div class="metric-value" id="resNearMiss">0</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">综合得分</div>
+              <div class="metric-value" id="resScore">0</div>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-primary" id="btnRestart">
+              <span>再来一局</span>
+              <span class="key-hint">SPACE</span>
+            </button>
+            <div class="btn-row">
+              <button type="button" class="btn-secondary" id="btnCopyText">复制战绩文案</button>
+              <button type="button" class="btn-secondary" id="btnExportPoster">生成战报图</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Minimal Toast Notification -->
+    <div class="toast" id="toast">已复制到剪贴板</div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* ========================================================================
+         1. DETERMINISTIC SEEDED PRNG & DATE HELPERS
+         Enables "今日同图" (Daily Challenge) where every player gets identical
+         slab layouts, speeds, pauses, and trap sequences for the current date.
+         ======================================================================== */
+      function getTodayInfo() {
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, "0");
+        const dd = String(now.getDate()).padStart(2, "0");
+        return {
+          iso: `${yyyy}-${mm}-${dd}`,
+          code: `${yyyy}${mm}${dd}`
+        };
+      }
+
+      /** FNV-1a 32-bit string hash */
+      function hashString(str) {
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+      }
+
+      /** Mulberry32 deterministic PRNG returning float in [0, 1) */
+      function createPRNG(seed) {
+        let a = seed >>> 0;
+        return function next() {
+          a = (a + 0x6D2B79F5) >>> 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      /* ========================================================================
+         2. SYNTHESIZED WEB AUDIO API SOUND ENGINE (ZERO EXTERNAL FILES)
+         Crisp percussive pentatonic smash notes, dry bounce tick, overdrive
+         sub-bass thump + harmonic drone, near-miss chime, and glass shatter.
+         ======================================================================== */
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.droneOsc = null;
+          this.droneGain = null;
+          // Ascending C major pentatonic scale across 3 octaves (Hz)
+          this.pentatonic = [
+            261.63, 293.66, 329.63, 392.00, 440.00,
+            523.25, 587.33, 659.25, 783.99, 880.00,
+            1046.50, 1174.66, 1318.51, 1567.98, 1760.00
+          ];
+          try {
+            const saved = localStorage.getItem("breach_muted");
+            if (saved === "1") this.muted = true;
+          } catch (_) {
+            // Storage unavailable
+          }
+        }
+
+        ensureContext() {
+          if (this.muted) return null;
+          try {
+            if (!this.ctx) {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              if (!AudioCtx) return null;
+              this.ctx = new AudioCtx();
+            }
+            if (this.ctx.state === "suspended") {
+              this.ctx.resume();
+            }
+            return this.ctx;
+          } catch (_) {
+            return null;
+          }
+        }
+
+        toggleMute() {
+          this.muted = !this.muted;
+          if (this.muted) {
+            this.stopOverdriveDrone();
+          }
+          try {
+            localStorage.setItem("breach_muted", this.muted ? "1" : "0");
+          } catch (_) {}
+          return this.muted;
+        }
+
+        /** Subtle dry percussive tick on safe bounce */
+        playBounce() {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(165, now);
+          osc.frequency.exponentialRampToValueAtTime(75, now + 0.045);
+
+          gain.gain.setValueAtTime(0.06, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.05);
+        }
+
+        /** Ascending pentatonic marimba/woodblock smash note */
+        playSmash(combo, isOverdrive) {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          const noteIdx = Math.min(Math.max(combo - 1, 0), this.pentatonic.length - 1);
+          const freq = this.pentatonic[noteIdx] * (isOverdrive ? 1.25 : 1.0);
+
+          // Main woody tone
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = isOverdrive ? "sawtooth" : "triangle";
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 0.13);
+
+          const filter = ctx.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(isOverdrive ? 2600 : 1900, now);
+
+          gain.gain.setValueAtTime(isOverdrive ? 0.16 : 0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.15);
+
+          // Crisp percussive attack click
+          const clickOsc = ctx.createOscillator();
+          const clickGain = ctx.createGain();
+          clickOsc.type = "sine";
+          clickOsc.frequency.setValueAtTime(freq * 2.2, now);
+          clickOsc.frequency.exponentialRampToValueAtTime(120, now + 0.025);
+          clickGain.gain.setValueAtTime(0.11, now);
+          clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
+
+          clickOsc.connect(clickGain);
+          clickGain.connect(ctx.destination);
+          clickOsc.start(now);
+          clickOsc.stop(now + 0.03);
+        }
+
+        /** Deep bass thump + harmonic drone when Overdrive activates */
+        playOverdriveStart() {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+
+          // Sub-bass impact drop
+          const sub = ctx.createOscillator();
+          const subGain = ctx.createGain();
+          sub.type = "sine";
+          sub.frequency.setValueAtTime(140, now);
+          sub.frequency.exponentialRampToValueAtTime(38, now + 0.36);
+
+          subGain.gain.setValueAtTime(0.32, now);
+          subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+          sub.connect(subGain);
+          subGain.connect(ctx.destination);
+          sub.start(now);
+          sub.stop(now + 0.4);
+
+          // Start subtle harmonic drone
+          this.stopOverdriveDrone();
+          const drone = ctx.createOscillator();
+          const filter = ctx.createBiquadFilter();
+          const dGain = ctx.createGain();
+          drone.type = "sawtooth";
+          drone.frequency.setValueAtTime(65.41, now); // C2
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(240, now);
+
+          dGain.gain.setValueAtTime(0.001, now);
+          dGain.gain.linearRampToValueAtTime(0.08, now + 0.12);
+
+          drone.connect(filter);
+          filter.connect(dGain);
+          dGain.connect(ctx.destination);
+          drone.start(now);
+
+          this.droneOsc = drone;
+          this.droneGain = dGain;
+        }
+
+        stopOverdriveDrone() {
+          if (!this.droneOsc || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            this.droneGain.gain.cancelScheduledValues(now);
+            this.droneGain.gain.setValueAtTime(this.droneGain.gain.value || 0.05, now);
+            this.droneGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+            this.droneOsc.stop(now + 0.16);
+          } catch (_) {}
+          this.droneOsc = null;
+          this.droneGain = null;
+        }
+
+        /** Crystalline two-tone chime for Near-Miss ("+2 擦边") */
+        playNearMiss() {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          [987.77, 1318.51].forEach((freq, idx) => {
+            const t = now + idx * 0.045;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, t);
+            gain.gain.setValueAtTime(0.14, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + 0.24);
+          });
+        }
+
+        /** Crisp triad chord when breaking Personal Best */
+        playNewBest() {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+            const t = now + idx * 0.04;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(freq, t);
+            gain.gain.setValueAtTime(0.11, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + 0.37);
+          });
+        }
+
+        /** Sharp glass/noise shatter + low thud on lethal hazard hit */
+        playDeath() {
+          this.stopOverdriveDrone();
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+
+          // Filtered noise burst for crisp shard shatter
+          const bufferSize = Math.floor(ctx.sampleRate * 0.28);
+          const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.22));
+          }
+          const noise = ctx.createBufferSource();
+          noise.buffer = buffer;
+
+          const hp = ctx.createBiquadFilter();
+          hp.type = "bandpass";
+          hp.frequency.setValueAtTime(1900, now);
+          hp.Q.setValueAtTime(1.1, now);
+
+          const nGain = ctx.createGain();
+          nGain.gain.setValueAtTime(0.32, now);
+          nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+          noise.connect(hp);
+          hp.connect(nGain);
+          nGain.connect(ctx.destination);
+          noise.start(now);
+
+          // Low dissonant impact thud
+          const thud = ctx.createOscillator();
+          const tGain = ctx.createGain();
+          thud.type = "sawtooth";
+          thud.frequency.setValueAtTime(115, now);
+          thud.frequency.exponentialRampToValueAtTime(28, now + 0.26);
+          tGain.gain.setValueAtTime(0.24, now);
+          tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+          thud.connect(tGain);
+          tGain.connect(ctx.destination);
+          thud.start(now);
+          thud.stop(now + 0.29);
+        }
+      }
+
+      /* ========================================================================
+         3. GAME CONSTANTS, TITLES & VIRAL METRICS LOGIC
+         ======================================================================== */
+      const TWO_PI = Math.PI * 2;
+      const HALF_PI = Math.PI / 2;
+
+      const SLAB_PITCH = 26;         // Vertical distance between slab tops (px)
+      const SLAB_HEIGHT = 18;        // Rendered thickness of each ring slab (px)
+      const ORB_RADIUS = 14;         // Orb radius (px)
+      const GRAVITY = 2150;          // Bounce gravity (px/s^2)
+      const BOUNCE_IMPULSE = 525;    // Safe bounce upward speed (px/s)
+      const DIVE_SPEED = 1520;       // Initial dive speed from air to slab (px/s)
+      const SMASH_SPEED = 278;       // Controlled smash-through cadence (~10.7 slabs/s)
+      const OVERDRIVE_SPEED = 395;   // Rapid fever smash cadence (~15.2 slabs/s)
+      const OVERDRIVE_COMBO_REQ = 6; // Consecutive slabs required to fill ring
+      const OVERDRIVE_DURATION = 1.8;// Seconds of full-canvas inverted overdrive
+      const HITSTOP_DURATION = 0.12; // 120ms dramatic freeze on lethal impact
+
+      const MILESTONES = [10, 20, 30, 50, 75, 100, 130, 160, 200, 300, 500];
+
+      const RANK_TIERS = [
+        { min: 110, title: "反重力怪物" },
+        { min: 75,  title: "失重破坏王" },
+        { min: 50,  title: "人形节拍器" },
+        { min: 30,  title: "擦边艺术家" },
+        { min: 15,  title: "节奏学徒" },
+        { min: 6,   title: "手比脑子快" },
+        { min: 0,   title: "刚起跳就碎" }
+      ];
+
+      function getRankTitle(depth) {
+        for (const tier of RANK_TIERS) {
+          if (depth >= tier.min) return tier.title;
+        }
+        return "刚起跳就碎";
+      }
+
+      /** Smooth realistic percentile curve for social comparison */
+      function computePercentile(depth) {
+        if (depth <= 0) return "1.2";
+        // Asymptotic logistic-like curve: 10->35%, 25->68%, 45->88%, 70->96.5%, 100->99.1%
+        const raw = 100 * (1 - Math.exp(-depth / 22.5));
+        const clamped = Math.min(99.9, Math.max(1.2, raw));
+        return clamped.toFixed(1);
+      }
+
+      /** Computes the psychological "差一点" hook text */
+      function computeMilestoneHook(depth, prevBest, isNewBest) {
+        // Prioritize personal best near-miss if player fell within 1-5 layers of their record
+        if (!isNewBest && prevBest > 5 && depth < prevBest && (prevBest - depth) <= 5) {
+          return {
+            text: `距离打破个人纪录 (${prevBest} 层) 仅差 ${prevBest - depth} 层`,
+            badge: "BEST"
+          };
+        }
+        for (const m of MILESTONES) {
+          if (depth < m) {
+            return {
+              text: `距离突破 ${m} 层仅差 ${m - depth} 层`,
+              badge: `TARGET ${m}`
+            };
+          }
+        }
+        return {
+          text: `已突破 500 层极限，继续刷新记录`,
+          badge: "APEX"
+        };
+      }
+
+      function normalizeAngle(a) {
+        let r = a % TWO_PI;
+        if (r < 0) r += TWO_PI;
+        return r;
+      }
+
+      /* ========================================================================
+         4. PROCEDURAL TOWER SLAB GENERATOR (DETERMINISTIC VIA SEEDED PRNG)
+         Crafts intentional pacing: instant dopamine in layers 1-10, rising
+         tension, wave speed shifts, brief decoy pauses, and reversals deeper in.
+         ======================================================================== */
+      class TowerGenerator {
+        constructor(seed) {
+          this.rng = createPRNG(seed);
+          this.nextIndex = 0;
+          this.prevBaseAngle = this.rng() * TWO_PI;
+          this.chunkRemaining = 0;
+          this.chunkDir = 1;
+          this.chunkPattern = "spiral";
+          this.chunkSpeed = 1.65;
+          this.chunkMod = "steady";
+        }
+
+        nextSlab() {
+          const i = this.nextIndex++;
+          const r = this.rng;
+
+          // Configure pattern chunk whenever previous chunk finishes
+          if (this.chunkRemaining <= 0) {
+            this._chooseNextChunk(i);
+          }
+          this.chunkRemaining--;
+
+          // Step angle coherently within a chunk so patterns feel intentional
+          let stepAngle = 0.14 * this.chunkDir;
+          if (this.chunkPattern === "aligned") stepAngle = 0.0;
+          else if (this.chunkPattern === "tight-spiral") stepAngle = 0.24 * this.chunkDir;
+          else if (this.chunkPattern === "stagger") stepAngle = (i % 2 === 0 ? 0.35 : -0.35);
+
+          this.prevBaseAngle = normalizeAngle(this.prevBaseAngle + stepAngle);
+
+          // Ensure slab 0 starts with safe zone cleanly positioned for fair launch
+          let startAngle = this.prevBaseAngle;
+          if (i === 0) {
+            startAngle = 0.35; // Safe black zone centered initially
+          }
+
+          // Determine hazard coverage and segment layout by depth tier
+          let segments;
+          if (i < 10) {
+            // Instant dopamine tier: generous 72%-82% safe black, single clean hazard
+            const hazardSpan = (0.18 + r() * 0.10) * TWO_PI;
+            segments = this._buildSingleHazard(hazardSpan);
+          } else if (i < 25) {
+            // Rhythm tier: 26%-38% hazard, occasional dual symmetric hazards
+            if (r() < 0.32) {
+              const hEach = (0.15 + r() * 0.05) * TWO_PI;
+              segments = this._buildDualHazard(hEach);
+            } else {
+              const hazardSpan = (0.28 + r() * 0.11) * TWO_PI;
+              segments = this._buildSingleHazard(hazardSpan);
+            }
+          } else if (i < 50) {
+            // Tension tier: dual/triple traps, tighter safe arcs (52%-64% safe)
+            const roll = r();
+            if (roll < 0.45) {
+              const hEach = (0.19 + r() * 0.05) * TWO_PI;
+              segments = this._buildDualHazard(hEach);
+            } else if (roll < 0.72) {
+              const hEach = (0.13 + r() * 0.03) * TWO_PI;
+              segments = this._buildTripleHazard(hEach);
+            } else {
+              const hazardSpan = (0.38 + r() * 0.10) * TWO_PI;
+              segments = this._buildSingleHazard(hazardSpan);
+            }
+          } else {
+            // Mastery tier (50+): high precision, 40%-52% safe, decoy splits
+            const roll = r();
+            if (roll < 0.42) {
+              const hEach = (0.23 + r() * 0.05) * TWO_PI;
+              segments = this._buildDualHazard(hEach);
+            } else if (roll < 0.78) {
+              const hEach = (0.16 + r() * 0.035) * TWO_PI;
+              segments = this._buildTripleHazard(hEach);
+            } else {
+              const hazardSpan = (0.48 + r() * 0.10) * TWO_PI;
+              segments = this._buildSingleHazard(hazardSpan);
+            }
+          }
+
+          return {
+            index: i,
+            angle: startAngle,
+            baseSpeed: this.chunkSpeed * this.chunkDir,
+            currentVel: this.chunkSpeed * this.chunkDir,
+            modType: this.chunkMod,
+            modPhase: r() * TWO_PI,
+            segments
+          };
+        }
+
+        _chooseNextChunk(depth) {
+          const r = this.rng;
+          if (depth < 10) {
+            this.chunkRemaining = 10 - depth;
+            this.chunkDir = 1;
+            this.chunkPattern = "spiral";
+            this.chunkSpeed = 1.55;
+            this.chunkMod = "steady";
+            return;
+          }
+
+          this.chunkRemaining = 4 + Math.floor(r() * 5); // 4-8 slabs per chunk
+          // Reverse direction frequently after depth 15
+          if (depth >= 15 && r() < 0.55) {
+            this.chunkDir *= -1;
+          }
+
+          const patRoll = r();
+          if (patRoll < 0.45) this.chunkPattern = "spiral";
+          else if (patRoll < 0.72) this.chunkPattern = "aligned";
+          else if (patRoll < 0.88) this.chunkPattern = "tight-spiral";
+          else this.chunkPattern = "stagger";
+
+          // Progressive base angular speed
+          const tierBoost = Math.min(1.65, depth * 0.022);
+          this.chunkSpeed = 1.68 + tierBoost + (r() * 0.42 - 0.12);
+
+          // Dynamic rotation modifiers (waves, pauses, reversals) deeper in
+          if (depth < 20) {
+            this.chunkMod = "steady";
+          } else if (depth < 38) {
+            const mRoll = r();
+            this.chunkMod = mRoll < 0.55 ? "steady" : (mRoll < 0.85 ? "pulse" : "pause");
+          } else {
+            const mRoll = r();
+            if (mRoll < 0.30) this.chunkMod = "steady";
+            else if (mRoll < 0.58) this.chunkMod = "pulse";
+            else if (mRoll < 0.80) this.chunkMod = "pause";
+            else this.chunkMod = "oscillate";
+          }
+        }
+
+        _buildSingleHazard(hSpan) {
+          // Safe starts at 0 so angle=0 is safely inside black
+          const safeSpan = TWO_PI - hSpan;
+          return [
+            { start: 0, end: safeSpan, type: "safe" },
+            { start: safeSpan, end: TWO_PI, type: "hazard" }
+          ];
+        }
+
+        _buildDualHazard(hEach) {
+          const safeEach = (TWO_PI - hEach * 2) / 2;
+          return [
+            { start: 0, end: safeEach, type: "safe" },
+            { start: safeEach, end: safeEach + hEach, type: "hazard" },
+            { start: safeEach + hEach, end: safeEach * 2 + hEach, type: "safe" },
+            { start: safeEach * 2 + hEach, end: TWO_PI, type: "hazard" }
+          ];
+        }
+
+        _buildTripleHazard(hEach) {
+          const safeEach = (TWO_PI - hEach * 3) / 3;
+          const segs = [];
+          let cursor = 0;
+          for (let k = 0; k < 3; k++) {
+            segs.push({ start: cursor, end: cursor + safeEach, type: "safe" });
+            cursor += safeEach;
+            const endH = k === 2 ? TWO_PI : cursor + hEach;
+            segs.push({ start: cursor, end: endH, type: "hazard" });
+            cursor = endH;
+          }
+          return segs;
+        }
+      }
+
+      /** Compute angular velocity of a slab at elapsed run time `t` */
+      function computeSlabVelocity(slab, t) {
+        const phase = t * 2.4 + slab.modPhase;
+        if (slab.modType === "pulse") {
+          // Smooth speed surges & slowdowns
+          return slab.baseSpeed * (0.72 + 0.55 * Math.sin(phase));
+        }
+        if (slab.modType === "pause") {
+          // Brief deceptive pause every cycle, then snappy resume
+          const cycle = (t * 0.65 + slab.modPhase / TWO_PI) % 1;
+          if (cycle > 0.72 && cycle < 0.90) {
+            return slab.baseSpeed * 0.06;
+          }
+          return slab.baseSpeed * 1.12;
+        }
+        if (slab.modType === "oscillate") {
+          // Smooth reversal wave
+          return slab.baseSpeed * 1.18 * Math.sin(t * 1.55 + slab.modPhase);
+        }
+        return slab.baseSpeed;
+      }
+
+      /** Returns 'safe' or 'hazard' for a given slab at world front angle (0 = center under orb) */
+      function getSegmentTypeAt(slab, worldAngle) {
+        const local = normalizeAngle(worldAngle - slab.angle);
+        for (let i = 0; i < slab.segments.length; i++) {
+          const seg = slab.segments[i];
+          if (local >= seg.start && local < seg.end) {
+            return seg.type;
+          }
+        }
+        return "safe";
+      }
+
+      /** Forgiving center-impact check: safe if center or tiny 0.045 rad edge grace hits safe */
+      function isImpactSafe(slab) {
+        if (getSegmentTypeAt(slab, 0) === "safe") return true;
+        // Tiny 2.5-degree edge grace so razor-close hits feel fair rather than cheap
+        if (getSegmentTypeAt(slab, 0.042) === "safe" || getSegmentTypeAt(slab, -0.042) === "safe") {
+          return true;
+        }
+        return false;
+      }
+
+      /* ========================================================================
+         5. CORE GAME CONTROLLER, PHYSICS, RENDERING & VIRAL POSTER EXPORTER
+         ======================================================================== */
+      const canvas = document.getElementById("gameCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // DOM elements
+      const btnModeDaily = document.getElementById("btnModeDaily");
+      const btnModeEndless = document.getElementById("btnModeEndless");
+      const seedTag = document.getElementById("seedTag");
+      const hudBest = document.getElementById("hudBest");
+      const btnAudio = document.getElementById("btnAudio");
+
+      const gameOverModal = document.getElementById("gameOverModal");
+      const modalModeTag = document.getElementById("modalModeTag");
+      const resDepth = document.getElementById("resDepth");
+      const resRank = document.getElementById("resRank");
+      const resPercentile = document.getElementById("resPercentile");
+      const resHookText = document.getElementById("resHookText");
+      const resHookBadge = document.getElementById("resHookBadge");
+      const resMaxCombo = document.getElementById("resMaxCombo");
+      const resNearMiss = document.getElementById("resNearMiss");
+      const resScore = document.getElementById("resScore");
+
+      const btnRestart = document.getElementById("btnRestart");
+      const btnCopyText = document.getElementById("btnCopyText");
+      const btnExportPoster = document.getElementById("btnExportPoster");
+      const toastEl = document.getElementById("toast");
+
+      const sound = new SoundEngine();
+      const today = getTodayInfo();
+
+      // Persistent Best Scores
+      function getBestStorageKey(mode) {
+        return mode === "daily" ? `breach_daily_best_${today.iso}` : "breach_endless_best";
+      }
+
+      function loadBest(mode) {
+        try {
+          const val = parseInt(localStorage.getItem(getBestStorageKey(mode)) || "0", 10);
+          return Number.isFinite(val) && val > 0 ? val : 0;
+        } catch (_) {
+          return 0;
+        }
+      }
+
+      function saveBest(mode, depth) {
+        try {
+          localStorage.setItem(getBestStorageKey(mode), String(depth));
+        } catch (_) {}
+      }
+
+      // Game State
+      const state = {
+        mode: "daily", // "daily" | "endless"
+        runSeed: 0,
+        phase: "PLAYING", // "PLAYING" | "HITSTOP" | "SHATTERING" | "GAMEOVER"
+        hasInteractedOnce: false,
+        isHolding: false,
+        inputLockedUntilRelease: false,
+
+        // Run stats
+        depth: 0,
+        score: 0,
+        combo: 0,
+        maxCombo: 0,
+        nearMissCount: 0,
+        smashedThisHold: 0,
+        nearMissCooldown: 0,
+        prevBestAtRunStart: 0,
+        bestDepth: 0,
+        passedBestLine: false,
+
+        // Overdrive state
+        overdriveCharge: 0,  // 0..1
+        isOverdrive: false,
+        overdriveTimer: 0,
+
+        // Physics & world
+        elapsed: 0,
+        activeIndex: 0,
+        slabs: [],
+        generator: null,
+        camY: 0,
+        orbY: -45,
+        orbVy: 0,
+        orbScaleX: 1,
+        orbScaleY: 1,
+        orbAlive: true,
+
+        // Juice & visual effects
+        hitstopTimer: 0,
+        shatterDelayTimer: 0,
+        modalReadyTimer: 0,
+        shakeTime: 0,
+        shakeMag: 0,
+        watermarkPulse: 0,
+        shards: [],
+        ripples: [],
+        floatTexts: [],
+
+        // Viewport metrics
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        dpr: Math.min(window.devicePixelRatio || 1, 2)
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove("show");
+        }, 2000);
+      }
+
+      function syncHudUI() {
+        btnModeDaily.classList.toggle("active", state.mode === "daily");
+        btnModeEndless.classList.toggle("active", state.mode === "endless");
+        seedTag.textContent = state.mode === "daily" ? `#${today.code}` : "RANDOM";
+        hudBest.textContent = String(state.bestDepth).padStart(3, "0");
+        btnAudio.textContent = sound.muted ? "音效: 关" : "音效: 开";
+      }
+
+      function setOverdriveVisual(active) {
+        document.body.classList.toggle("overdrive-active", active);
+      }
+
+      /** Initializes or instantly restarts a run (< 0.05s friction) */
+      function startRun(mode = state.mode) {
+        state.mode = mode;
+        state.bestDepth = loadBest(mode);
+        state.prevBestAtRunStart = state.bestDepth;
+        state.passedBestLine = false;
+
+        // Seed determination
+        if (mode === "daily") {
+          state.runSeed = hashString(`BREACH-DAILY-${today.iso}`);
+        } else {
+          state.runSeed = (Date.now() ^ Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0;
+        }
+
+        state.generator = new TowerGenerator(state.runSeed);
+        state.slabs = [];
+        for (let i = 0; i < 36; i++) {
+          state.slabs.push(state.generator.nextSlab());
+        }
+
+        state.phase = "PLAYING";
+        state.isHolding = false;
+        state.depth = 0;
+        state.score = 0;
+        state.combo = 0;
+        state.maxCombo = 0;
+        state.nearMissCount = 0;
+        state.smashedThisHold = 0;
+        state.nearMissCooldown = 0;
+
+        state.overdriveCharge = 0;
+        state.isOverdrive = false;
+        state.overdriveTimer = 0;
+        setOverdriveVisual(false);
+        sound.stopOverdriveDrone();
+
+        state.elapsed = 0;
+        state.activeIndex = 0;
+        state.camY = 0;
+        state.orbY = -54;
+        state.orbVy = 0;
+        state.orbScaleX = 1;
+        state.orbScaleY = 1;
+        state.orbAlive = true;
+
+        state.hitstopTimer = 0;
+        state.shatterDelayTimer = 0;
+        state.modalReadyTimer = 0;
+        state.shakeTime = 0;
+        state.shakeMag = 0;
+        state.watermarkPulse = 0;
+        state.shards = [];
+        state.ripples = [];
+        state.floatTexts = [];
+
+        gameOverModal.classList.remove("visible");
+        btnCopyText.classList.remove("copied");
+        btnCopyText.textContent = "复制战绩文案";
+        syncHudUI();
+      }
+
+      /** Ensure tower always has plenty of upcoming slabs below activeIndex */
+      function ensureSlabsAhead() {
+        while (state.slabs.length < state.activeIndex + 34) {
+          state.slabs.push(state.generator.nextSlab());
+        }
+      }
+
+      function addScreenShake(mag, duration) {
+        state.shakeMag = Math.max(state.shakeMag, mag);
+        state.shakeTime = Math.max(state.shakeTime, duration);
+      }
+
+      function spawnFloatText(text, x, y, large = false) {
+        state.floatTexts.push({
+          text,
+          x,
+          y,
+          vy: large ? -68 : -54,
+          life: 0,
+          maxLife: large ? 1.05 : 0.78,
+          large
+        });
+      }
+
+      function spawnRipple(worldY, maxR, strokeWidth = 2) {
+        state.ripples.push({
+          worldY,
+          r: ORB_RADIUS * 0.7,
+          maxR,
+          life: 0,
+          maxLife: 0.34,
+          strokeWidth
+        });
+      }
+
+      /** Spawns crisp geometric slab shards when smashing a layer */
+      function spawnSlabShards(slab, isOverdrive) {
+        const cx = state.vw * 0.5;
+        const towerW = getTowerWidth();
+        const halfW = towerW * 0.5;
+        const screenY = getSurfaceScreenY() + (slab.index * SLAB_PITCH - state.camY);
+        const count = isOverdrive ? 14 : 9;
+
+        for (let i = 0; i < count; i++) {
+          const frac = (i + 0.5) / count;
+          const x = cx - halfW + frac * towerW;
+          const side = frac < 0.5 ? -1 : 1;
+          const spread = (Math.abs(frac - 0.5) * 2 + 0.25);
+          const speedX = side * (140 + Math.random() * 260) * spread * (isOverdrive ? 1.45 : 1.0);
+          const speedY = -(90 + Math.random() * 220) * (isOverdrive ? 1.3 : 1.0);
+
+          state.shards.push({
+            x,
+            y: screenY + SLAB_HEIGHT * 0.5,
+            vx: speedX,
+            vy: speedY,
+            w: 10 + Math.random() * 18,
+            h: 6 + Math.random() * 10,
+            angle: (Math.random() - 0.5) * 0.6,
+            vAngle: side * (4 + Math.random() * 10),
+            life: 0,
+            maxLife: 0.55 + Math.random() * 0.32,
+            hatched: Math.random() < 0.28,
+            isOrbShard: false
+          });
+        }
+      }
+
+      /** Spawns sharp geometric fragments when the orb shatters on Game Over */
+      function spawnOrbShards() {
+        const cx = state.vw * 0.5;
+        const screenY = getSurfaceScreenY() + (state.orbY - state.camY);
+        for (let i = 0; i < 18; i++) {
+          const ang = (i / 18) * TWO_PI + Math.random() * 0.25;
+          const spd = 160 + Math.random() * 340;
+          state.shards.push({
+            x: cx + Math.cos(ang) * 4,
+            y: screenY + Math.sin(ang) * 4,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 110,
+            w: 7 + Math.random() * 9,
+            h: 7 + Math.random() * 9,
+            angle: Math.random() * TWO_PI,
+            vAngle: (Math.random() - 0.5) * 16,
+            life: 0,
+            maxLife: 0.72 + Math.random() * 0.35,
+            hatched: i % 4 === 0,
+            isOrbShard: true
+          });
+        }
+      }
+
+      /** Triggers Overdrive / Fever mode */
+      function triggerOverdrive() {
+        state.isOverdrive = true;
+        state.overdriveTimer = OVERDRIVE_DURATION;
+        state.overdriveCharge = 1;
+        setOverdriveVisual(true);
+        sound.playOverdriveStart();
+        addScreenShake(9, 0.22);
+        spawnRipple(state.orbY + ORB_RADIUS, getTowerWidth() * 0.85, 3);
+        spawnFloatText("OVERDRIVE", state.vw * 0.5, getSurfaceScreenY() - 56, true);
+      }
+
+      /** Checks and rewards "擦边" (Near-Miss) when player releases right before a trap */
+      function evaluateNearMissOnRelease() {
+        if (state.phase !== "PLAYING") return;
+        if (state.isOverdrive) return;
+        if (state.smashedThisHold <= 0) return;
+        if (state.nearMissCooldown > 0) return;
+
+        const slab = state.slabs[state.activeIndex];
+        if (!slab) return;
+
+        const topY = slab.index * SLAB_PITCH;
+        const distToSlab = topY - (state.orbY + ORB_RADIUS);
+        // Only count if orb was genuinely close to the slab surface
+        if (distToSlab > 52) return;
+
+        // Check if current slab has a hazard directly under orb right now OR arriving within 0.20s
+        let dangerImminent = !isImpactSafe(slab);
+        if (!dangerImminent) {
+          const vel = slab.currentVel;
+          const steps = [0.05, 0.10, 0.15, 0.20];
+          for (let k = 0; k < steps.length; k++) {
+            const futureAngle = slab.angle + vel * steps[k];
+            const futureLocal = normalizeAngle(0 - futureAngle);
+            for (let s = 0; s < slab.segments.length; s++) {
+              const seg = slab.segments[s];
+              if (futureLocal >= seg.start && futureLocal < seg.end && seg.type === "hazard") {
+                dangerImminent = true;
+                break;
+              }
+            }
+            if (dangerImminent) break;
+          }
+        }
+
+        if (dangerImminent) {
+          state.nearMissCount += 1;
+          state.score += 2;
+          state.nearMissCooldown = 0.38;
+          sound.playNearMiss();
+          const cx = state.vw * 0.5;
+          const orbScreenY = getSurfaceScreenY() + (state.orbY - state.camY);
+          spawnFloatText("+2 擦边", cx + 48, orbScreenY - 12, false);
+          spawnRipple(state.orbY, 44, 1.5);
+        }
+      }
+
+      /** Handles smashing the current active slab */
+      function smashActiveSlab(slab) {
+        state.depth += 1;
+        state.combo += 1;
+        state.smashedThisHold += 1;
+        state.score += state.isOverdrive ? 2 : 1;
+        if (state.combo > state.maxCombo) {
+          state.maxCombo = state.combo;
+        }
+
+        // Update personal best live
+        if (state.depth > state.bestDepth) {
+          state.bestDepth = state.depth;
+          saveBest(state.mode, state.bestDepth);
+          hudBest.textContent = String(state.bestDepth).padStart(3, "0");
+
+          if (state.prevBestAtRunStart > 0 && !state.passedBestLine) {
+            state.passedBestLine = true;
+            sound.playNewBest();
+            spawnFloatText("新纪录 / NEW BEST", state.vw * 0.5, getSurfaceScreenY() - 80, true);
+          }
+        }
+
+        // Juice & audio
+        sound.playSmash(state.combo, state.isOverdrive);
+        spawnSlabShards(slab, state.isOverdrive);
+        state.watermarkPulse = 1.0;
+        addScreenShake(state.isOverdrive ? 5.5 : 2.6, state.isOverdrive ? 0.11 : 0.065);
+        state.orbScaleX = 1.2;
+        state.orbScaleY = 0.82;
+
+        // Fill overdrive ring when not already in Overdrive
+        if (!state.isOverdrive) {
+          state.overdriveCharge = Math.min(1, state.overdriveCharge + (1 / OVERDRIVE_COMBO_REQ));
+          if (state.overdriveCharge >= 0.999) {
+            triggerOverdrive();
+          }
+        }
+
+        // Advance stack
+        state.activeIndex += 1;
+        ensureSlabsAhead();
+      }
+
+      /** Triggers lethal impact hitstop -> shatter -> Game Over modal */
+      function triggerFatalImpact() {
+        state.phase = "HITSTOP";
+        state.hitstopTimer = HITSTOP_DURATION;
+        state.isHolding = false;
+        state.inputLockedUntilRelease = true;
+        setOverdriveVisual(false);
+        sound.stopOverdriveDrone();
+        addScreenShake(11, 0.25);
+      }
+
+      /** Populates and opens the minimalist Game Over modal */
+      function openGameOverModal() {
+        state.phase = "GAMEOVER";
+        state.modalReadyTimer = 0.24; // Small guard so holding Space doesn't skip modal
+
+        const rank = getRankTitle(state.depth);
+        const pct = computePercentile(state.depth);
+        const isNewBest = state.depth > state.prevBestAtRunStart && state.depth > 0;
+        const hook = computeMilestoneHook(state.depth, state.prevBestAtRunStart, isNewBest);
+
+        modalModeTag.textContent = state.mode === "daily"
+          ? `今日同图 #${today.code}`
+          : "无尽随机 // ENDLESS";
+
+        resDepth.textContent = String(state.depth);
+        resRank.textContent = rank;
+        resPercentile.textContent = `超越今日 ${pct}% 挑战者`;
+        resHookText.textContent = hook.text;
+        resHookBadge.textContent = isNewBest ? "NEW BEST" : hook.badge;
+        resMaxCombo.textContent = String(state.maxCombo);
+        resNearMiss.textContent = String(state.nearMissCount);
+        resScore.textContent = String(state.score);
+
+        gameOverModal.classList.add("visible");
+      }
+
+      /* ========================================================================
+         6. VIRAL SHARE TEXT COPY & EDITORIAL MONOCHROME POSTER GENERATOR
+         Strictly zero emojis. Clean copy via execCommand fallback for iframes.
+         ======================================================================== */
+      function buildShareText() {
+        const modeLabel = state.mode === "daily"
+          ? `今日同图 #${today.code}`
+          : "无尽随机";
+        const rank = getRankTitle(state.depth);
+        const pct = computePercentile(state.depth);
+        const isNewBest = state.depth > state.prevBestAtRunStart && state.depth > 0;
+        const hook = computeMilestoneHook(state.depth, state.prevBestAtRunStart, isNewBest);
+        const challengeLine = state.mode === "daily"
+          ? "今日同图同陷阱，你能砸穿多少层？"
+          : "单键按压，一念成仁，来破我的纪录。";
+
+        return [
+          `破层 / BREACH [${modeLabel}]`,
+          `深度: ${state.depth} 层 | 称号: ${rank}`,
+          `最高连击: ${state.maxCombo} | 擦边: ${state.nearMissCount} 次 | 超越今日 ${pct}% 挑战者`,
+          `${hook.text}。${challengeLine}`
+        ].join("\n");
+      }
+
+      function copyShareText() {
+        const text = buildShareText();
+        let copied = false;
+
+        // Primary iframe-safe method: hidden textarea + execCommand('copy')
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.top = "-9999px";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          copied = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (_) {
+          copied = false;
+        }
+
+        if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+          copied = true;
+        }
+
+        btnCopyText.classList.add("copied");
+        btnCopyText.textContent = "已复制";
+        showToast("战绩文案已复制");
+
+        setTimeout(() => {
+          btnCopyText.classList.remove("copied");
+          btnCopyText.textContent = "复制战绩文案";
+        }, 2000);
+      }
+
+      /** Generates a crisp 900x1200 high-contrast Swiss monochrome poster PNG */
+      function exportMonochromePoster() {
+        try {
+          const W = 900;
+          const H = 1200;
+          const off = document.createElement("canvas");
+          off.width = W;
+          off.height = H;
+          const p = off.getContext("2d");
+
+          const modeTitle = state.mode === "daily" ? `今日同图 #${today.code}` : "无尽随机 // ENDLESS";
+          const rank = getRankTitle(state.depth);
+          const pct = computePercentile(state.depth);
+          const isNewBest = state.depth > state.prevBestAtRunStart && state.depth > 0;
+          const hook = computeMilestoneHook(state.depth, state.prevBestAtRunStart, isNewBest);
+
+          // Pure white background
+          p.fillStyle = "#FFFFFF";
+          p.fillRect(0, 0, W, H);
+
+          // Crisp architectural outer frame
+          p.strokeStyle = "#0A0A0A";
+          p.lineWidth = 6;
+          p.strokeRect(36, 36, W - 72, H - 72);
+
+          // Top black header band
+          p.fillStyle = "#0A0A0A";
+          p.fillRect(36, 36, W - 72, 92);
+
+          p.fillStyle = "#FFFFFF";
+          p.font = '900 34px "Inter", "Noto Sans SC", sans-serif';
+          p.textAlign = "left";
+          p.textBaseline = "middle";
+          p.fillText("破层 / BREACH", 72, 84);
+
+          p.font = '700 22px "Space Mono", monospace';
+          p.textAlign = "right";
+          p.fillText(modeTitle, W - 72, 84);
+
+          // Decorative stylized tower cross-section on the right side
+          const towerX = 560;
+          const towerY = 178;
+          const towerW = 248;
+          const sliceCount = 12;
+          const sliceGap = 28;
+          const seedRng = createPRNG(state.runSeed ^ state.depth);
+
+          // Central vertical axis line
+          p.strokeStyle = "#0A0A0A";
+          p.lineWidth = 2;
+          p.strokeRect(towerX + towerW / 2 - 14, towerY - 14, 28, sliceCount * sliceGap + 24);
+
+          // Orb perched at top of poster tower
+          p.fillStyle = "#0A0A0A";
+          p.beginPath();
+          p.arc(towerX + towerW / 2, towerY - 30, 18, 0, TWO_PI);
+          p.fill();
+
+          for (let i = 0; i < sliceCount; i++) {
+            const sy = towerY + i * sliceGap;
+            const split = 0.25 + seedRng() * 0.5;
+            const hazLeft = seedRng() < 0.5;
+
+            // Left segment
+            const lw = towerW * split;
+            const rw = towerW - lw;
+            drawPosterSegment(p, towerX, sy, lw, 18, hazLeft);
+            drawPosterSegment(p, towerX + lw, sy, rw, 18, !hazLeft);
+          }
+
+          // Left Hero Depth Column
+          p.fillStyle = "#888888";
+          p.font = '700 20px "Space Mono", monospace';
+          p.textAlign = "left";
+          p.textBaseline = "alphabetic";
+          p.fillText("DEPTH REACHED // 突破深度", 72, 206);
+
+          p.fillStyle = "#0A0A0A";
+          p.font = '700 168px "Space Mono", monospace';
+          p.fillText(String(state.depth).padStart(2, "0"), 64, 368);
+
+          p.font = '700 32px "Noto Sans SC", sans-serif';
+          p.fillStyle = "#555555";
+          p.fillText("层", 72, 424);
+
+          // Inverted Rank Badge
+          p.fillStyle = "#0A0A0A";
+          p.fillRect(72, 456, 290, 62);
+          p.fillStyle = "#FFFFFF";
+          p.font = '700 30px "Noto Sans SC", sans-serif';
+          p.textAlign = "center";
+          p.textBaseline = "middle";
+          p.fillText(rank, 72 + 145, 487);
+
+          // Percentile Line
+          p.fillStyle = "#0A0A0A";
+          p.font = '700 24px "Space Mono", "Noto Sans SC", monospace';
+          p.textAlign = "left";
+          p.textBaseline = "alphabetic";
+          p.fillText(`超越今日 ${pct}% 挑战者`, 72, 566);
+
+          // Horizontal divider
+          p.strokeStyle = "#0A0A0A";
+          p.lineWidth = 2;
+          p.beginPath();
+          p.moveTo(72, 608);
+          p.lineTo(W - 72, 608);
+          p.stroke();
+
+          // 3-Column Metrics Box
+          const boxY = 648;
+          const boxH = 148;
+          const boxW = W - 144;
+          const colW = boxW / 3;
+          p.strokeStyle = "#0A0A0A";
+          p.lineWidth = 3;
+          p.strokeRect(72, boxY, boxW, boxH);
+
+          const metrics = [
+            { label: "MAX COMBO / 最高连击", val: String(state.maxCombo) },
+            { label: "NEAR MISS / 擦边次数", val: String(state.nearMissCount) },
+            { label: "SCORE / 综合得分", val: String(state.score) }
+          ];
+
+          metrics.forEach((m, idx) => {
+            const x0 = 72 + idx * colW;
+            if (idx > 0) {
+              p.beginPath();
+              p.moveTo(x0, boxY);
+              p.lineTo(x0, boxY + boxH);
+              p.stroke();
+            }
+            p.fillStyle = "#777777";
+            p.font = '700 15px "Space Mono", "Noto Sans SC", monospace';
+            p.textAlign = "center";
+            p.fillText(m.label, x0 + colW / 2, boxY + 46);
+
+            p.fillStyle = "#0A0A0A";
+            p.font = '700 54px "Space Mono", monospace';
+            p.fillText(m.val, x0 + colW / 2, boxY + 114);
+          });
+
+          // Near-milestone Dashed Callout Box
+          const hookY = 838;
+          p.save();
+          p.setLineDash([10, 8]);
+          p.lineWidth = 2.5;
+          p.strokeStyle = "#0A0A0A";
+          p.strokeRect(72, hookY, boxW, 82);
+          p.restore();
+
+          p.fillStyle = "#0A0A0A";
+          p.font = '700 26px "Noto Sans SC", sans-serif';
+          p.textAlign = "center";
+          p.textBaseline = "middle";
+          p.fillText(hook.text, W / 2, hookY + 41);
+
+          // Decorative deterministic barcode strip representing the seed
+          const barY = 964;
+          const barH = 44;
+          const barRng = createPRNG(state.runSeed);
+          let bx = 72;
+          p.fillStyle = "#0A0A0A";
+          while (bx < W - 72) {
+            const bw = 3 + Math.floor(barRng() * 11);
+            const gap = 3 + Math.floor(barRng() * 8);
+            if (bx + bw <= W - 72) {
+              p.fillRect(bx, barY, bw, barH);
+            }
+            bx += bw + gap;
+          }
+
+          // Editorial footer
+          p.fillStyle = "#0A0A0A";
+          p.font = '700 22px "Noto Sans SC", sans-serif';
+          p.textAlign = "left";
+          p.textBaseline = "alphabetic";
+          p.fillText("按住砸穿黑块 / 松手避开斜纹 / 连续六层反色穿透", 72, 1086);
+
+          p.fillStyle = "#888888";
+          p.font = '400 18px "Space Mono", monospace';
+          p.fillText(`SEED: ${state.runSeed.toString(16).toUpperCase().padStart(8, "0")}  //  DATE: ${today.iso}`, 72, 1122);
+
+          // Trigger PNG download
+          const dataUrl = off.toDataURL("image/png");
+          const link = document.createElement("a");
+          link.download = `breach-${today.code}-${state.depth}.png`;
+          link.href = dataUrl;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+
+          showToast("战报图已导出 PNG");
+        } catch (err) {
+          showToast("导出受限，请截屏保存");
+        }
+      }
+
+      function drawPosterSegment(p, x, y, w, h, isHazard) {
+        p.save();
+        p.beginPath();
+        p.rect(x, y, w, h);
+        p.clip();
+
+        if (!isHazard) {
+          p.fillStyle = "#0A0A0A";
+          p.fillRect(x, y, w, h);
+        } else {
+          p.fillStyle = "#FFFFFF";
+          p.fillRect(x, y, w, h);
+          p.strokeStyle = "#0A0A0A";
+          p.lineWidth = 2;
+          for (let dx = -h; dx < w + h; dx += 9) {
+            p.beginPath();
+            p.moveTo(x + dx, y + h);
+            p.lineTo(x + dx + h, y);
+            p.stroke();
+          }
+        }
+        p.restore();
+        p.strokeStyle = "#0A0A0A";
+        p.lineWidth = 2;
+        p.strokeRect(x, y, w, h);
+      }
+
+      /* ========================================================================
+         7. RESPONSIVE CANVAS GEOMETRY & 2.5D CYLINDER RENDERING
+         ======================================================================== */
+      function resizeCanvas() {
+        state.vw = window.innerWidth;
+        state.vh = window.innerHeight;
+        state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(state.vw * state.dpr);
+        canvas.height = Math.floor(state.vh * state.dpr);
+        canvas.style.width = `${state.vw}px`;
+        canvas.style.height = `${state.vh}px`;
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      }
+
+      function getTowerWidth() {
+        return Math.min(Math.max(state.vw * 0.56, 200), 296);
+      }
+
+      function getSurfaceScreenY() {
+        // Place top active slab comfortably in upper-middle third
+        return Math.max(185, state.vh * 0.36);
+      }
+
+      /**
+       * Renders a single horizontal ring slab projected onto a 2.5D cylinder front arc [-PI/2, +PI/2].
+       * Uses sin(theta) projection so segments compress smoothly at the left/right cylinder edges.
+       */
+      function drawCylindricalSlab(slab, cx, halfW, y, fgColor, bgColor, isTopActive) {
+        const h = SLAB_HEIGHT;
+
+        // Subtle cylindrical silhouette outline box
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(cx - halfW, y, halfW * 2, h);
+
+        // Project each angular segment onto the visible front arc [-PI/2, +PI/2]
+        for (let i = 0; i < slab.segments.length; i++) {
+          const seg = slab.segments[i];
+          const baseStart = seg.start + slab.angle;
+          const baseEnd = seg.end + slab.angle;
+
+          // Check wrapped copies that might overlap [-HALF_PI, +HALF_PI]
+          const kMin = Math.floor((-HALF_PI - baseEnd) / TWO_PI);
+          const kMax = Math.ceil((HALF_PI - baseStart) / TWO_PI);
+
+          for (let k = kMin; k <= kMax; k++) {
+            const s0 = baseStart + k * TWO_PI;
+            const s1 = baseEnd + k * TWO_PI;
+            const c0 = Math.max(-HALF_PI, s0);
+            const c1 = Math.min(HALF_PI, s1);
+            if (c1 <= c0 + 0.001) continue;
+
+            const x0 = cx + halfW * Math.sin(c0);
+            const x1 = cx + halfW * Math.sin(c1);
+            const segW = x1 - x0;
+            if (segW < 0.5) continue;
+
+            if (seg.type === "safe") {
+              // Solid breakable segment (Black normally, White in Overdrive)
+              ctx.fillStyle = fgColor;
+              ctx.fillRect(x0, y, segW + 0.5, h);
+            } else {
+              // Lethal Hatched / Diagonal-Striped segment with crisp border
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(x0, y, segW, h);
+              ctx.clip();
+
+              ctx.fillStyle = bgColor;
+              ctx.fillRect(x0, y, segW, h);
+
+              // Draw diagonal hatch lines mapped in cylinder angular space so hatching rotates physically!
+              ctx.strokeStyle = fgColor;
+              ctx.lineWidth = 1.65;
+              const hatchStep = 0.145; // radians between stripes
+              const localStart = c0 - slab.angle;
+              const localEnd = c1 - slab.angle;
+              const firstIdx = Math.floor(localStart / hatchStep) - 1;
+              const lastIdx = Math.ceil(localEnd / hatchStep) + 1;
+
+              ctx.beginPath();
+              for (let hi = firstIdx; hi <= lastIdx; hi++) {
+                const thetaBottom = hi * hatchStep + slab.angle;
+                const thetaTop = thetaBottom + 0.12;
+                // Only draw lines near visible front face
+                if (thetaTop < -HALF_PI - 0.15 || thetaBottom > HALF_PI + 0.15) continue;
+                const xb = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, thetaBottom)));
+                const xt = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, thetaTop)));
+                ctx.moveTo(xb, y + h + 1);
+                ctx.lineTo(xt, y - 1);
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Crisp seam separator lines at segment boundaries
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = 1.6;
+            if (s0 > -HALF_PI + 0.01 && s0 < HALF_PI - 0.01) {
+              ctx.beginPath();
+              ctx.moveTo(x0, y);
+              ctx.lineTo(x0, y + h);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Crisp 2px outer frame for active top slab, 1.5px for lower slabs
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = isTopActive ? 2 : 1.4;
+        ctx.strokeRect(cx - halfW, y, halfW * 2, h);
+
+        // Subtle cylindrical edge ticks (left & right curvature cues)
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW + 5, y);
+        ctx.lineTo(cx - halfW + 5, y + h);
+        ctx.moveTo(cx + halfW - 5, y);
+        ctx.lineTo(cx + halfW - 5, y + h);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      /** Main render pass */
+      function render() {
+        const vw = state.vw;
+        const vh = state.vh;
+        const inv = state.isOverdrive;
+        const bgColor = inv ? "#0A0A0A" : "#FFFFFF";
+        const fgColor = inv ? "#FFFFFF" : "#0A0A0A";
+        const mutedColor = inv ? "#999999" : "#888888";
+
+        ctx.save();
+
+        // Clear full viewport
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, vw, vh);
+
+        // Apply micro screen shake
+        if (state.shakeTime > 0 && state.shakeMag > 0.1) {
+          const sx = (Math.random() * 2 - 1) * state.shakeMag;
+          const sy = (Math.random() * 2 - 1) * state.shakeMag;
+          ctx.translate(sx, sy);
+        }
+
+        const cx = vw * 0.5;
+        const towerW = getTowerWidth();
+        const halfW = towerW * 0.5;
+        const surfaceY = getSurfaceScreenY();
+
+        // 1. Giant Ultra-Clean Background Depth Watermark
+        ctx.save();
+        const pulseScale = 1 + state.watermarkPulse * 0.075;
+        const wmSize = Math.min(vw * 0.42, 230);
+        ctx.translate(cx, surfaceY - 12);
+        ctx.scale(pulseScale, pulseScale);
+        ctx.fillStyle = inv ? "rgba(255, 255, 255, 0.10)" : "rgba(10, 10, 10, 0.065)";
+        ctx.font = `300 ${wmSize}px "Space Mono", "Inter", monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(state.depth).padStart(3, "0"), 0, 0);
+        ctx.restore();
+
+        // 2. Central Architectural Tower Core Spine (runs vertically behind slabs)
+        const coreHalfW = 11;
+        const spineTopY = surfaceY + (state.activeIndex * SLAB_PITCH - state.camY) + 4;
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(cx - coreHalfW, spineTopY, coreHalfW * 2, vh - spineTopY + 60);
+        ctx.strokeStyle = inv ? "rgba(255,255,255,0.35)" : "rgba(10,10,10,0.28)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - coreHalfW, spineTopY);
+        ctx.lineTo(cx - coreHalfW, vh + 60);
+        ctx.moveTo(cx + coreHalfW, spineTopY);
+        ctx.lineTo(cx + coreHalfW, vh + 60);
+        ctx.stroke();
+
+        // 3. Draw Visible Tower Slabs from bottom to top
+        const maxVisibleCount = Math.ceil((vh - surfaceY + 80) / SLAB_PITCH) + 3;
+        const endIdx = Math.min(state.slabs.length - 1, state.activeIndex + maxVisibleCount);
+
+        for (let idx = endIdx; idx >= state.activeIndex; idx--) {
+          const slab = state.slabs[idx];
+          const y = surfaceY + (slab.index * SLAB_PITCH - state.camY);
+          if (y > vh + 40 || y < -50) continue;
+
+          // Subtle depth fade for very distant bottom slabs
+          const depthOffset = idx - state.activeIndex;
+          const alpha = depthOffset > 14 ? Math.max(0.18, 1 - (depthOffset - 14) * 0.12) : 1;
+          ctx.globalAlpha = alpha;
+          drawCylindricalSlab(slab, cx, halfW, y, fgColor, bgColor, idx === state.activeIndex);
+        }
+        ctx.globalAlpha = 1;
+
+        // 4. Personal Best Ghost Line inside the tower ("历史纪录 / BEST")
+        if (state.prevBestAtRunStart > 0) {
+          const bestWorldY = state.prevBestAtRunStart * SLAB_PITCH;
+          const bestScreenY = surfaceY + (bestWorldY - state.camY) - 4;
+          if (bestScreenY > 74 && bestScreenY < vh - 20) {
+            ctx.save();
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 5]);
+            ctx.beginPath();
+            ctx.moveTo(cx - halfW - 26, bestScreenY);
+            ctx.lineTo(cx + halfW + 26, bestScreenY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Minimal label tag
+            const tagText = `历史纪录 / BEST ${String(state.prevBestAtRunStart).padStart(3, "0")}`;
+            ctx.font = '700 10px "Space Mono", "Noto Sans SC", monospace';
+            const tw = ctx.measureText(tagText).width + 12;
+            const tagX = Math.min(cx + halfW + 28, vw - tw - 10);
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(tagX, bestScreenY - 10, tw, 20);
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(tagX, bestScreenY - 10, tw, 20);
+            ctx.fillStyle = fgColor;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(tagText, tagX + tw / 2, bestScreenY);
+            ctx.restore();
+          }
+        }
+
+        // 5. Center Impact Alignment Hairline (subtle targeting tick directly beneath orb)
+        const topSlabY = surfaceY + (state.activeIndex * SLAB_PITCH - state.camY);
+        ctx.save();
+        ctx.strokeStyle = inv ? "rgba(255,255,255,0.4)" : "rgba(10,10,10,0.28)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, topSlabY - 4);
+        ctx.lineTo(cx, topSlabY + 4);
+        ctx.stroke();
+        ctx.restore();
+
+        // 6. Impact Ripples
+        for (let i = 0; i < state.ripples.length; i++) {
+          const rp = state.ripples[i];
+          const progress = rp.life / rp.maxLife;
+          const ry = surfaceY + (rp.worldY - state.camY);
+          ctx.save();
+          ctx.strokeStyle = fgColor;
+          ctx.globalAlpha = (1 - progress) * 0.7;
+          ctx.lineWidth = rp.strokeWidth;
+          ctx.beginPath();
+          ctx.ellipse(cx, ry, rp.r, rp.r * 0.34, 0, 0, TWO_PI);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 7. Player Orb + Overdrive Circular Progress Ring
+        if (state.orbAlive) {
+          const orbScreenY = surfaceY + (state.orbY - state.camY);
+
+          // Razor-sharp circular Overdrive Ring around the orb
+          const ringProgress = state.isOverdrive
+            ? Math.max(0, state.overdriveTimer / OVERDRIVE_DURATION)
+            : state.overdriveCharge;
+
+          if (ringProgress > 0.01) {
+            const ringR = ORB_RADIUS + 9;
+            ctx.save();
+            // Subtle track
+            ctx.strokeStyle = inv ? "rgba(255,255,255,0.22)" : "rgba(10,10,10,0.14)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(cx, orbScreenY, ringR, 0, TWO_PI);
+            ctx.stroke();
+
+            // Active progress arc
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = state.isOverdrive ? 3 : 2.5;
+            ctx.beginPath();
+            ctx.arc(cx, orbScreenY, ringR, -HALF_PI, -HALF_PI + TWO_PI * ringProgress);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Motion speed-lines when actively slamming downward
+          if (state.isHolding && state.phase === "PLAYING") {
+            ctx.save();
+            ctx.strokeStyle = fgColor;
+            ctx.globalAlpha = 0.45;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(cx - ORB_RADIUS * 0.65, orbScreenY - ORB_RADIUS - 4);
+            ctx.lineTo(cx - ORB_RADIUS * 0.65, orbScreenY - ORB_RADIUS - 22);
+            ctx.moveTo(cx + ORB_RADIUS * 0.65, orbScreenY - ORB_RADIUS - 4);
+            ctx.lineTo(cx + ORB_RADIUS * 0.65, orbScreenY - ORB_RADIUS - 22);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Dense solid orb with crisp squash/stretch
+          ctx.save();
+          ctx.translate(cx, orbScreenY);
+          ctx.scale(state.orbScaleX, state.orbScaleY);
+          ctx.fillStyle = fgColor;
+          ctx.beginPath();
+          ctx.arc(0, 0, ORB_RADIUS, 0, TWO_PI);
+          ctx.fill();
+
+          // Sharp geometric specular dot (pure high-contrast accent)
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(-5, -6, 3.5, 3.5);
+          ctx.restore();
+
+          // Hitstop impact crack star on lethal collision
+          if (state.phase === "HITSTOP") {
+            ctx.save();
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = 2;
+            for (let k = 0; k < 8; k++) {
+              const a = (k / 8) * TWO_PI + 0.2;
+              ctx.beginPath();
+              ctx.moveTo(cx + Math.cos(a) * (ORB_RADIUS + 3), orbScreenY + Math.sin(a) * (ORB_RADIUS + 3));
+              ctx.lineTo(cx + Math.cos(a) * (ORB_RADIUS + 18), orbScreenY + Math.sin(a) * (ORB_RADIUS + 18));
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          // Combo Counter floating crisply next to the orb
+          if (state.combo >= 2 && state.phase === "PLAYING") {
+            ctx.save();
+            ctx.fillStyle = fgColor;
+            ctx.font = '700 13px "Space Mono", monospace';
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(`x${String(state.combo).padStart(2, "0")}`, cx + ORB_RADIUS + 20, orbScreenY);
+            ctx.restore();
+          }
+        }
+
+        // 8. Flying Geometric Shards (Slab debris & Orb shatter)
+        for (let i = 0; i < state.shards.length; i++) {
+          const s = state.shards[i];
+          const alpha = Math.max(0, 1 - s.life / s.maxLife);
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.angle);
+          ctx.globalAlpha = alpha;
+
+          if (s.hatched) {
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+            ctx.strokeStyle = fgColor;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(-s.w / 2, -s.h / 2, s.w, s.h);
+            ctx.beginPath();
+            ctx.moveTo(-s.w / 2, s.h / 2);
+            ctx.lineTo(s.w / 2, -s.h / 2);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = fgColor;
+            ctx.fillRect(-s.w / 2, -s.h / 2, s.w, s.h);
+          }
+          ctx.restore();
+        }
+
+        // 9. Crisp Floating Feedback Texts ("+2 擦边", "OVERDRIVE", "新纪录")
+        for (let i = 0; i < state.floatTexts.length; i++) {
+          const ft = state.floatTexts[i];
+          const p = ft.life / ft.maxLife;
+          const alpha = p < 0.7 ? 1 : Math.max(0, 1 - (p - 0.7) / 0.3);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = ft.large
+            ? '700 15px "Space Mono", "Noto Sans SC", monospace'
+            : '700 13px "Space Mono", "Noto Sans SC", monospace';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+
+          // Crisp pill backdrop for instant legibility over slabs
+          const tw = ctx.measureText(ft.text).width + 14;
+          const th = ft.large ? 26 : 22;
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(ft.x - tw / 2, ft.y - th / 2, tw, th);
+          ctx.fillStyle = bgColor;
+          ctx.fillText(ft.text, ft.x, ft.y + 0.5);
+          ctx.restore();
+        }
+
+        // 10. First-Run Instruction Overlay right on the canvas (vanishes immediately on first press)
+        if (!state.hasInteractedOnce && state.phase === "PLAYING") {
+          const cardW = Math.min(vw - 32, 390);
+          const cardH = 68;
+          const cardX = cx - cardW / 2;
+          const cardY = vh - Math.max(106, vh * 0.14);
+
+          ctx.save();
+          // Crisp offset shadow
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(cardX + 4, cardY + 4, cardW, cardH);
+
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(cardX, cardY, cardW, cardH);
+          ctx.strokeStyle = fgColor;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+          ctx.fillStyle = fgColor;
+          ctx.font = '700 13px "Noto Sans SC", "Inter", sans-serif';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("按住鼠标 / 空格 / 屏幕向下砸穿黑块，松手避开斜纹块", cx, cardY + 25);
+
+          ctx.fillStyle = mutedColor;
+          ctx.font = '400 11px "Space Mono", "Noto Sans SC", monospace';
+          ctx.fillText("连续砸穿 6 层触发狂热反色穿透  //  松手擦边 +2 分", cx, cardY + 47);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /* ========================================================================
+         8. FIXED-SAFE DELTA-TIME SIMULATION LOOP
+         ======================================================================== */
+      function update(dt) {
+        // Decay screen shake & watermark pulse
+        if (state.shakeTime > 0) {
+          state.shakeTime = Math.max(0, state.shakeTime - dt);
+          if (state.shakeTime <= 0) state.shakeMag = 0;
+        }
+        if (state.watermarkPulse > 0) {
+          state.watermarkPulse = Math.max(0, state.watermarkPulse - dt * 7.5);
+        }
+        if (state.nearMissCooldown > 0) {
+          state.nearMissCooldown = Math.max(0, state.nearMissCooldown - dt);
+        }
+        if (state.modalReadyTimer > 0) {
+          state.modalReadyTimer = Math.max(0, state.modalReadyTimer - dt);
+        }
+
+        // Hitstop dramatic freeze before shattering the orb
+        if (state.phase === "HITSTOP") {
+          state.hitstopTimer -= dt;
+          if (state.hitstopTimer <= 0) {
+            state.phase = "SHATTERING";
+            state.shatterDelayTimer = 0.44;
+            state.orbAlive = false;
+            spawnOrbShards();
+            sound.playDeath();
+            addScreenShake(13, 0.24);
+          }
+          return;
+        }
+
+        // Update particles, ripples & floating texts
+        for (let i = state.shards.length - 1; i >= 0; i--) {
+          const s = state.shards[i];
+          s.life += dt;
+          if (s.life >= s.maxLife) {
+            state.shards.splice(i, 1);
+            continue;
+          }
+          s.vy += 1280 * dt;
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.angle += s.vAngle * dt;
+        }
+
+        for (let i = state.ripples.length - 1; i >= 0; i--) {
+          const rp = state.ripples[i];
+          rp.life += dt;
+          if (rp.life >= rp.maxLife) {
+            state.ripples.splice(i, 1);
+            continue;
+          }
+          rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-12 * dt));
+        }
+
+        for (let i = state.floatTexts.length - 1; i >= 0; i--) {
+          const ft = state.floatTexts[i];
+          ft.life += dt;
+          if (ft.life >= ft.maxLife) {
+            state.floatTexts.splice(i, 1);
+            continue;
+          }
+          ft.y += ft.vy * dt;
+          ft.vy *= Math.exp(-2.8 * dt);
+        }
+
+        if (state.phase === "SHATTERING") {
+          state.shatterDelayTimer -= dt;
+          if (state.shatterDelayTimer <= 0) {
+            openGameOverModal();
+          }
+          return;
+        }
+
+        if (state.phase !== "PLAYING") return;
+
+        // Advance simulation clock and rotate all active + visible slabs
+        state.elapsed += dt;
+        const rotEnd = Math.min(state.slabs.length, state.activeIndex + 30);
+        for (let i = state.activeIndex; i < rotEnd; i++) {
+          const slab = state.slabs[i];
+          slab.currentVel = computeSlabVelocity(slab, state.elapsed);
+          slab.angle = normalizeAngle(slab.angle + slab.currentVel * dt);
+        }
+
+        // Overdrive countdown or smooth ring drain when released
+        if (state.isOverdrive) {
+          state.overdriveTimer -= dt;
+          if (state.overdriveTimer <= 0) {
+            state.isOverdrive = false;
+            state.overdriveTimer = 0;
+            state.overdriveCharge = 0;
+            setOverdriveVisual(false);
+            sound.stopOverdriveDrone();
+          }
+        } else if (!state.isHolding && state.overdriveCharge > 0) {
+          state.overdriveCharge = Math.max(0, state.overdriveCharge - dt * 1.15);
+        }
+
+        // Recover orb squash/stretch smoothly
+        const recover = 1 - Math.exp(-18 * dt);
+        state.orbScaleX += (1 - state.orbScaleX) * recover;
+        state.orbScaleY += (1 - state.orbScaleY) * recover;
+
+        // Orb vertical physics & slab contact resolution
+        const activeSlab = state.slabs[state.activeIndex];
+        const surfaceWorldY = activeSlab.index * SLAB_PITCH;
+
+        if (state.isHolding) {
+          // Fast initial dive from air; steady rhythmic smash-through once engaged
+          const distAbove = surfaceWorldY - (state.orbY + ORB_RADIUS);
+          const targetVy = distAbove > SLAB_PITCH * 0.9
+            ? DIVE_SPEED
+            : (state.isOverdrive ? OVERDRIVE_SPEED : SMASH_SPEED);
+
+          state.orbVy = targetVy;
+          state.orbY += state.orbVy * dt;
+
+          // Check impact with active top slab
+          if (state.orbY + ORB_RADIUS >= surfaceWorldY) {
+            if (state.isOverdrive || isImpactSafe(activeSlab)) {
+              state.orbY = surfaceWorldY - ORB_RADIUS;
+              smashActiveSlab(activeSlab);
+            } else {
+              // Lethal hazard hit!
+              state.orbY = surfaceWorldY - ORB_RADIUS;
+              triggerFatalImpact();
+              return;
+            }
+          }
+        } else {
+          // Released: Safe rhythmic bounce on top of the active slab (safe on ALL segments!)
+          state.orbVy += GRAVITY * dt;
+          state.orbY += state.orbVy * dt;
+
+          if (state.orbY + ORB_RADIUS >= surfaceWorldY) {
+            state.orbY = surfaceWorldY - ORB_RADIUS;
+            state.orbVy = -BOUNCE_IMPULSE;
+            state.orbScaleX = 1.22;
+            state.orbScaleY = 0.78;
+            sound.playBounce();
+            spawnRipple(surfaceWorldY, 34, 1.4);
+          }
+        }
+
+        // Smooth snappy camera tracking to keep active slab locked in ideal focal zone
+        const targetCamY = state.activeIndex * SLAB_PITCH;
+        state.camY += (targetCamY - state.camY) * (1 - Math.exp(-18 * dt));
+      }
+
+      /* ========================================================================
+         9. UNIFIED INPUT HANDLING (MOUSE HOLD, TOUCH HOLD, SPACEBAR HOLD)
+         ======================================================================== */
+      function beginHold() {
+        sound.ensureContext();
+        if (state.phase !== "PLAYING") return;
+        if (state.inputLockedUntilRelease) return;
+
+        if (!state.hasInteractedOnce) {
+          state.hasInteractedOnce = true;
+        }
+        if (!state.isHolding) {
+          state.isHolding = true;
+          state.smashedThisHold = 0;
+        }
+      }
+
+      function endHold() {
+        state.inputLockedUntilRelease = false;
+        if (state.isHolding) {
+          evaluateNearMissOnRelease();
+          state.isHolding = false;
+          state.combo = 0;
+          state.smashedThisHold = 0;
+          // Give gentle upward hop if released right at slab contact so visual transition feels crisp
+          const activeSlab = state.slabs[state.activeIndex];
+          if (activeSlab) {
+            const surfaceWorldY = activeSlab.index * SLAB_PITCH;
+            if (surfaceWorldY - (state.orbY + ORB_RADIUS) < 22 && state.orbVy > 0) {
+              state.orbVy = -BOUNCE_IMPULSE * 0.78;
+            }
+          }
+        }
+      }
+
+      function isInteractiveUI(target) {
+        return !!(target && target.closest && target.closest("button, .hud-bar, .modal-card"));
+      }
+
+      // Pointer events cover both desktop mouse & mobile touch seamlessly
+      canvas.addEventListener("pointerdown", (e) => {
+        if (e.button !== undefined && e.button !== 0) return; // Left button / touch only
+        e.preventDefault();
+        beginHold();
+      });
+
+      window.addEventListener("pointerup", () => {
+        endHold();
+      });
+
+      window.addEventListener("pointercancel", () => {
+        endHold();
+      });
+
+      // Prevent long-press context menu on mobile
+      canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      // Keyboard Spacebar / ArrowDown support + instant Spacebar restart on Game Over
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" || e.code === "ArrowDown") {
+          e.preventDefault();
+          if (e.repeat) return;
+
+          if (state.phase === "GAMEOVER" && state.modalReadyTimer <= 0 && !state.inputLockedUntilRelease) {
+            startRun(state.mode);
+            return;
+          }
+          beginHold();
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        if (e.code === "Space" || e.code === "ArrowDown") {
+          e.preventDefault();
+          endHold();
+        }
+      });
+
+      // Safety release on window blur / tab switch
+      window.addEventListener("blur", () => endHold());
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) endHold();
+      });
+
+      // HUD & Modal Button Listeners
+      btnModeDaily.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        if (state.mode !== "daily") {
+          startRun("daily");
+          showToast(`已切换：今日同图 #${today.code}`);
+        }
+      });
+
+      btnModeEndless.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        if (state.mode !== "endless") {
+          startRun("endless");
+          showToast("已切换：无尽随机");
+        }
+      });
+
+      btnAudio.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        sound.toggleMute();
+        syncHudUI();
+      });
+
+      btnRestart.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        startRun(state.mode);
+      });
+
+      btnCopyText.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        copyShareText();
+      });
+
+      btnExportPoster.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        exportMonochromePoster();
+      });
+
+      // Allow clicking outside card on backdrop? Keep intentional button/Space restart to avoid mis-taps.
+      window.addEventListener("resize", () => {
+        resizeCanvas();
+        render();
+      });
+
+      /* ========================================================================
+         10. MAIN ANIMATION BOOTSTRAP
+         ======================================================================== */
+      let lastTime = 0;
+      function loop(timestamp) {
+        if (!lastTime) lastTime = timestamp;
+        const dt = Math.min((timestamp - lastTime) / 1000, 0.045);
+        lastTime = timestamp;
+
+        update(dt);
+        render();
+        requestAnimationFrame(loop);
+      }
+
+      window.onload = function () {
+        resizeCanvas();
+        startRun("daily");
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>

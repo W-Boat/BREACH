@@ -1,0 +1,550 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-subtle: #f5f5f5;
+  --fg: #0a0a0a;
+  --muted: #6e6e6e;
+  --hairline: rgba(10, 10, 10, 0.14);
+  --border: #0a0a0a;
+  --inv-bg: #0a0a0a;
+  --inv-fg: #ffffff;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Noto Sans SC", monospace;
+}
+
+body.overdrive-active {
+  --bg: #0a0a0a;
+  --surface: #0a0a0a;
+  --surface-subtle: #171717;
+  --fg: #ffffff;
+  --muted: #a3a3a3;
+  --hairline: rgba(255, 255, 255, 0.2);
+  --border: #ffffff;
+  --inv-bg: #ffffff;
+  --inv-fg: #0a0a0a;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 120ms linear, color 120ms linear;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* Crisp custom scrollbars for drawers */
+.mono-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.mono-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mono-scroll::-webkit-scrollbar-thumb {
+  background: rgba(10, 10, 10, 0.24);
+  border-radius: 2px;
+}
+
+/* 二级全屏 Tab 面板与方向切换动画 */
+@keyframes hubBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hubSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tabSlideFromRight {
+  from {
+    opacity: 0;
+    transform: translateX(30px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes tabSlideFromLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-30px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes subtabFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 结束弹窗弹性入场与阶梯渐显 */
+@keyframes gameoverBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gameoverCardIn {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes staggerFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 悬浮底栏、提示条、强化说明卡与状态胶囊微动效 */
+@keyframes dockSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toastSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes statusPillPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 进度条微光泽流动画 */
+@keyframes progressShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+/* 难度滑杆自动收窄 / 自动隐藏倒计时细线 */
+@keyframes rulerCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* 新手两步引导按压脉冲光环与得分跳动 */
+@keyframes tutorialPulseRing {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes scorePop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* 顶部模式条首次亮相弹性入场 + 扫光存在感 + 收起归位微脉冲 */
+@keyframes modeBarFirstReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modeBarSweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(340%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes modeTriggerCue {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(10, 10, 10, 0);
+    transform: scale(1);
+  }
+  45% {
+    box-shadow: 0 0 0 4px rgba(10, 10, 10, 0.14);
+    transform: scale(1.04);
+  }
+}
+
+.animate-hub-backdrop {
+  animation: hubBackdropIn 180ms ease-out both;
+}
+
+.animate-hub-sheet {
+  animation: hubSheetIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tab-right {
+  animation: tabSlideFromRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tab-left {
+  animation: tabSlideFromLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-subtab-in {
+  animation: subtabFadeIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-gameover-backdrop {
+  animation: gameoverBackdropIn 220ms ease-out both;
+}
+
+.animate-gameover-card {
+  animation: gameoverCardIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-stagger-1 {
+  animation: staggerFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.animate-stagger-2 {
+  animation: staggerFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.animate-stagger-3 {
+  animation: staggerFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.animate-stagger-4 {
+  animation: staggerFadeUp 300ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
+.animate-dock-up {
+  animation: dockSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast-in {
+  animation: toastSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-status-pop {
+  animation: statusPillPop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tutorial-pulse {
+  animation: tutorialPulseRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.animate-score-pop {
+  animation: scorePop 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 通用高级平滑进度条填充层 */
+.progress-bar-fill {
+  position: relative;
+  overflow: hidden;
+  transition: width 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.progress-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 100%
+  );
+  animation: progressShimmer 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.progress-bar-fill-inv::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(10, 10, 10, 0.18) 50%,
+    transparent 100%
+  );
+}
+
+/* 剪辑风格黑白斜纹填充 */
+.editor-hatch-fill {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    var(--fg) 0px,
+    var(--fg) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+}
+
+/* 新纪录专属金色闪烁光效与高张力排印动效 */
+@keyframes goldShimmerFlow {
+  0% {
+    background-position: 120% 50%;
+  }
+  100% {
+    background-position: -120% 50%;
+  }
+}
+
+@keyframes goldSheenSweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  55%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+@keyframes goldHaloPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(212, 175, 55, 0.55),
+      0 6px 20px rgba(212, 175, 55, 0.24),
+      0 0 28px rgba(246, 211, 101, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1.5px rgba(245, 208, 97, 0.92),
+      0 10px 30px rgba(212, 175, 55, 0.42),
+      0 0 42px rgba(252, 227, 138, 0.44);
+  }
+}
+
+@keyframes goldSparkleTwinkle {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.72) rotate(0deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.18) rotate(22deg);
+  }
+}
+
+@keyframes newBestImpact {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.88);
+    letter-spacing: 0.04em;
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    letter-spacing: -0.055em;
+  }
+}
+
+.new-best-ribbon {
+  background: linear-gradient(
+    90deg,
+    #8c6614 0%,
+    #e5bc4b 22%,
+    #fff3bf 50%,
+    #d4af37 78%,
+    #8c6614 100%
+  );
+  background-size: 220% 100%;
+  animation: goldShimmerFlow 2.6s linear infinite;
+}
+
+.new-best-badge {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #1a1406 0%, #3a2a07 48%, #161105 100%);
+  color: #fce38a;
+  border: 1px solid rgba(236, 196, 86, 0.72);
+  animation: goldHaloPulse 2.2s ease-in-out infinite;
+}
+
+.new-best-badge::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -20%;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 245, 200, 0.78) 50%,
+    transparent 100%
+  );
+  animation: goldSheenSweep 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+.new-best-numeral {
+  background-image: linear-gradient(
+    112deg,
+    #0a0a0a 0%,
+    #2b2007 26%,
+    #c69624 43%,
+    #fff0a8 50%,
+    #c69624 57%,
+    #2b2007 74%,
+    #0a0a0a 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation:
+    newBestImpact 520ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    goldShimmerFlow 3.2s linear 360ms infinite;
+}
+
+.new-best-score-value {
+  background-image: linear-gradient(
+    108deg,
+    #8b6412 0%,
+    #d4a62a 38%,
+    #fae28c 50%,
+    #c69520 64%,
+    #78540d 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: goldShimmerFlow 3s linear infinite;
+}
+
+.new-best-sparkle {
+  animation: goldSparkleTwinkle 2.1s ease-in-out infinite;
+}
+
+.new-best-sparkle-delay {
+  animation: goldSparkleTwinkle 2.1s ease-in-out 0.85s infinite;
+}
+
+.new-best-bar {
+  background: linear-gradient(90deg, #9a7116 0%, #e1b744 45%, #f7dd84 68%, #b9891d 100%);
+  background-size: 200% 100%;
+  animation: goldShimmerFlow 2.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

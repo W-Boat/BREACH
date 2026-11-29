@@ -1,0 +1,626 @@
+import { getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, TWO_PI } from '../config';
+import { createPRNG, normalizeAngle } from '../prng';
+import type { GameMode, RotationMod, Slab, SlabSegment } from '../types';
+
+type SetPieceKind =
+  | 'phase-wall'       // 错位断层墙：上下层安全区错开 145°~215°，长按必撞斜纹！
+  | 'counter-scissors' // 反向剪刀门：相邻层方向相反，必须卡窗口对齐！
+  | 'needle-gate'      // 穿针窄门：极窄高回报通道，四周大面积斜纹
+  | 'gear-flip'        // 齿轮转向阵：穿插转向齿轮，打乱常规惯性
+  | 'armor-trap'       // 铁甲诱饵：铁甲后紧接斜纹，考验二次起跳或高点重砸
+  | 'breathing-ring'   // 呼吸伸缩禁区：斜纹扇区随节拍张合
+  | 'burst-spiral';    // 顺势连砸爽段，紧接相位反制墙！
+
+const WAVE_TITLES = [
+  '第一波 · 错位断层',
+  '第二波 · 剪刀对旋',
+  '第三波 · 铁甲急停',
+  '第四波 · 呼吸禁区',
+  '第五波 · 深渊混编',
+];
+
+/**
+ * 战术机关塔层生成器（支持 0–100 剪辑难度动态曲线）
+ * - 简单档位（0–44）：开局自动铺设一大段宽裕顺滑的「长按直穿爽道」，让上手极具连破爽感，随后平稳切入机关博弈
+ * - 高难档位（45–100）：零缓冲直接切入错位断层、剪刀门、穿针窄门、呼吸禁区与高速变速，极高操作上限
+ */
+export class TowerGenerator {
+  private readonly rng: () => number;
+  private readonly mode: GameMode;
+  private readonly stageNumber: number;
+  private readonly isTutorial: boolean;
+  private readonly difficulty: number;
+
+  private nextIndex = 0;
+  private prevSafeMid = 0;
+  private setPieceQueue: SetPieceKind[] = [];
+  private activeSetPiece: SetPieceKind = 'burst-spiral';
+  private pieceRemaining = 0;
+  private pieceDir = 1;
+  private pieceSpeed = 1.85;
+  private pieceMod: RotationMod = 'steady';
+
+  constructor(
+    seed: number,
+    mode: GameMode,
+    stageNumber = 1,
+    isTutorial = false,
+    difficulty = 25
+  ) {
+    this.rng = createPRNG(seed);
+    this.mode = mode;
+    this.stageNumber = stageNumber;
+    this.isTutorial = isTutorial;
+    this.difficulty = Math.max(0, Math.min(100, Math.round(difficulty)));
+    this.prevSafeMid = this.rng() * TWO_PI;
+  }
+
+  public nextSlab(): Slab {
+    const i = this.nextIndex++;
+    if (this.isTutorial) {
+      return this.buildTutorialSlab(i);
+    }
+
+    // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
+    if (this.mode === 'endless' && PERK_TRIGGER_DEPTHS.includes(i)) {
+      const third = TWO_PI / 3;
+      const startOffset = normalizeAngle(this.rng() * TWO_PI);
+      return {
+        index: i,
+        angle: startOffset,
+        baseSpeed: 0.82,
+        currentVel: 0.82,
+        modType: 'steady',
+        modPhase: 0,
+        breatheAmp: 0,
+        breatheSpeed: 0,
+        segments: [
+          { start: 0, end: third, type: 'perk_1' },
+          { start: third, end: third * 2, type: 'perk_2' },
+          { start: third * 2, end: TWO_PI, type: 'perk_3' },
+        ],
+        waveTag: '破层强化 · 长按刺破 1 / 2 / 3',
+      };
+    }
+
+    const diff = getDifficultyProfile(this.difficulty);
+    const runwayLayers = this.mode === 'stage'
+      ? Math.min(diff.easyRunwayLayers, 6)
+      : diff.easyRunwayLayers;
+
+    // 畅爽 / 简单 / 进阶起步：根据档位安排体感差异极大的速度与直穿宽裕度
+    if (runwayLayers > 0 && i < runwayLayers) {
+      const safeRatio =
+        diff.tierIndex === 1
+          ? 0.86
+          : diff.tierIndex === 2
+          ? 0.74
+          : 0.56;
+      const safeSpan = safeRatio * TWO_PI;
+      const baseSpeed =
+        (diff.tierIndex === 1 ? 0.62 : diff.tierIndex === 2 ? 1.15 : 1.72) *
+        (this.mode === 'blitz' ? 1.12 : 1);
+      // 紧贴正前方对齐并伴随轻盈顺势螺旋，长按即可一口气连破
+      const drift = i * (diff.tierIndex === 1 ? 0.025 : diff.tierIndex === 2 ? 0.048 : 0.08);
+      const angle = normalizeAngle(-safeSpan * 0.52 + drift);
+      this.prevSafeMid = normalizeAngle(angle + safeSpan * 0.5);
+
+      let segments: SlabSegment[] = [
+        { start: 0, end: safeSpan, type: 'safe' },
+        { start: safeSpan, end: TWO_PI, type: 'hazard' },
+      ];
+
+      if (i > 2 && i === Math.floor(runwayLayers * 0.55)) {
+        segments = this.injectSegment(segments, 'star', 0.26);
+      }
+
+      return {
+        index: i,
+        angle,
+        baseSpeed,
+        currentVel: baseSpeed,
+        modType: 'steady',
+        modPhase: 0,
+        breatheAmp: 0,
+        breatheSpeed: 0,
+        segments,
+      };
+    }
+
+    // 极难 / 地狱零热身首层：第一眼即以高速双/三斜纹与呼吸禁区建立极强压迫感！
+    if (i === 0) {
+      const hRatio = Math.max(0.28, Math.min(0.74, 0.36 + diff.hazardDelta));
+      const hSpan = hRatio * TWO_PI;
+      const safeSpan = TWO_PI - hSpan;
+      this.prevSafeMid = safeSpan * 0.5;
+      const spd = 1.65 * diff.speedMult;
+      const segments =
+        diff.tierIndex === 5
+          ? this.buildTripleHazard(Math.min(0.25, hRatio * 0.34) * TWO_PI)
+          : diff.tierIndex === 4
+          ? this.buildDualHazard(hSpan * 0.5)
+          : [
+              { start: 0, end: safeSpan, type: 'safe' as const },
+              { start: safeSpan, end: TWO_PI, type: 'hazard' as const },
+            ];
+      return {
+        index: 0,
+        angle: normalizeAngle(-(segments[0].end - segments[0].start) * 0.5),
+        baseSpeed: spd,
+        currentVel: spd,
+        modType: diff.tierIndex === 5 ? 'pulse' : 'steady',
+        modPhase: 0,
+        breatheAmp: diff.tierIndex === 5 ? 0.22 : diff.tierIndex === 4 ? 0.12 : 0,
+        breatheSpeed: diff.tierIndex === 5 ? 3.8 : diff.tierIndex === 4 ? 2.6 : 0,
+        segments,
+      };
+    }
+
+    if (this.pieceRemaining <= 0) {
+      this.pickNextSetPiece(i);
+    }
+    this.pieceRemaining--;
+
+    return this.buildSetPieceSlab(i);
+  }
+
+  private buildTutorialSlab(i: number): Slab {
+    // 第一步（0~11层）：12 层宽裕顺滑黑块爽道，让玩家按住屏幕畅快连破、累积可观目标分！
+    if (i < 12) {
+      const safeSpan = TWO_PI * 0.78;
+      const angle = normalizeAngle(-safeSpan * 0.52 + i * 0.042);
+      let segments: SlabSegment[] = [
+        { start: 0, end: safeSpan, type: 'safe' },
+        { start: safeSpan, end: TWO_PI, type: 'hazard' },
+      ];
+      if (i === 4 || i === 8) {
+        segments = this.injectSegment(segments, 'star', 0.28);
+      }
+      return {
+        index: i,
+        angle,
+        baseSpeed: 1.06,
+        currentVel: 1.06,
+        modType: 'steady',
+        modPhase: 0,
+        breatheAmp: 0,
+        breatheSpeed: 0,
+        segments,
+      };
+    }
+
+    // 第二步（第 12 层起）：正前方迎面转来清晰斜纹，引导松手弹跳躲避
+    return {
+      index: i,
+      angle: normalizeAngle(TWO_PI * 0.36),
+      baseSpeed: 1.42,
+      currentVel: 1.42,
+      modType: 'steady',
+      modPhase: 0,
+      breatheAmp: 0,
+      breatheSpeed: 0,
+      segments: [
+        { start: 0, end: TWO_PI * 0.44, type: 'safe' },
+        { start: TWO_PI * 0.44, end: TWO_PI, type: 'hazard' },
+      ],
+    };
+  }
+
+  private pickNextSetPiece(depth: number): void {
+    const r = this.rng;
+    const diff = getDifficultyProfile(this.difficulty);
+    const tier = diff.tierIndex;
+
+    if (this.setPieceQueue.length === 0) {
+      let bag: SetPieceKind[];
+      if (tier === 5) {
+        // LV.5 地狱：全程高压机关，零缓冲直穿段
+        bag = [
+          'phase-wall',
+          'counter-scissors',
+          'needle-gate',
+          'breathing-ring',
+          'gear-flip',
+          'armor-trap',
+          'counter-scissors',
+          'needle-gate',
+        ];
+      } else if (tier === 4) {
+        // LV.4 极难：高密度双/三斜纹与窄门
+        bag = [
+          'phase-wall',
+          'counter-scissors',
+          'needle-gate',
+          'breathing-ring',
+          'gear-flip',
+          'armor-trap',
+          'phase-wall',
+        ];
+      } else if (tier === 1) {
+        // LV.1 畅爽：以大段顺势连破为主，点缀温和错位与铁甲
+        bag = [
+          'burst-spiral',
+          'burst-spiral',
+          'burst-spiral',
+          'phase-wall',
+          'armor-trap',
+        ];
+      } else if (tier === 2) {
+        // LV.2 简单：爽快连破与基础机关均衡交替
+        bag = [
+          'burst-spiral',
+          'burst-spiral',
+          'phase-wall',
+          'counter-scissors',
+          'armor-trap',
+          'gear-flip',
+        ];
+      } else {
+        // LV.3 进阶：标准高博弈全机关池
+        bag = [
+          'phase-wall',
+          'counter-scissors',
+          'needle-gate',
+          'gear-flip',
+          'armor-trap',
+          'breathing-ring',
+          'burst-spiral',
+        ];
+      }
+
+      for (let k = bag.length - 1; k > 0; k--) {
+        const j = Math.floor(r() * (k + 1));
+        [bag[k], bag[j]] = [bag[j], bag[k]];
+      }
+      this.setPieceQueue = bag;
+    }
+
+    this.activeSetPiece = this.setPieceQueue.pop()!;
+
+    if (this.activeSetPiece === 'needle-gate') {
+      this.pieceRemaining = 1 + (r() < (tier >= 4 ? 0.72 : 0.35) ? 1 : 0);
+    } else if (this.activeSetPiece === 'burst-spiral') {
+      this.pieceRemaining =
+        tier === 1
+          ? 5 + Math.floor(r() * 3)
+          : tier === 2
+          ? 3 + Math.floor(r() * 3)
+          : 2 + Math.floor(r() * 2);
+    } else {
+      this.pieceRemaining = tier >= 4 ? 2 + Math.floor(r() * 3) : 2 + Math.floor(r() * 2);
+    }
+
+    this.pieceDir = r() < 0.5 ? 1 : -1;
+
+    const stageMult = this.mode === 'stage' ? getStageConfig(this.stageNumber).speedMult : 1;
+    const blitzBoost = this.mode === 'blitz' ? 1.14 : 1;
+    const depthSlope = tier === 1 ? 0.014 : tier === 2 ? 0.02 : tier === 3 ? 0.026 : 0.032;
+    const depthSpeed = 1.62 + Math.min(2.1, depth * depthSlope) + (r() * 0.45 - 0.12);
+    this.pieceSpeed = depthSpeed * stageMult * blitzBoost * diff.speedMult;
+
+    if (this.mode === 'stage') {
+      const cfg = getStageConfig(this.stageNumber);
+      if (cfg.preferredMod === 'mixed') {
+        const mods: RotationMod[] = ['steady', 'pulse', 'pause', 'oscillate'];
+        this.pieceMod = mods[Math.floor(r() * mods.length)];
+      } else {
+        this.pieceMod = depth < 3 ? 'steady' : cfg.preferredMod;
+      }
+    } else if (tier === 5) {
+      const mRoll = r();
+      if (mRoll < 0.1) this.pieceMod = 'steady';
+      else if (mRoll < 0.36) this.pieceMod = 'pulse';
+      else if (mRoll < 0.68) this.pieceMod = 'pause';
+      else this.pieceMod = 'oscillate';
+    } else if (tier === 4) {
+      const mRoll = r();
+      if (mRoll < 0.2) this.pieceMod = 'steady';
+      else if (mRoll < 0.5) this.pieceMod = 'pulse';
+      else if (mRoll < 0.78) this.pieceMod = 'pause';
+      else this.pieceMod = 'oscillate';
+    } else if (tier === 1) {
+      this.pieceMod = r() < 0.9 ? 'steady' : 'pulse';
+    } else if (tier === 2) {
+      const mRoll = r();
+      this.pieceMod = mRoll < 0.68 ? 'steady' : mRoll < 0.92 ? 'pulse' : 'pause';
+    } else {
+      const mRoll = r();
+      if (mRoll < 0.32) this.pieceMod = 'steady';
+      else if (mRoll < 0.62) this.pieceMod = 'pulse';
+      else if (mRoll < 0.84) this.pieceMod = 'pause';
+      else this.pieceMod = 'oscillate';
+    }
+  }
+
+  private buildSetPieceSlab(i: number): Slab {
+    const r = this.rng;
+    const diff = getDifficultyProfile(this.difficulty);
+    const tier = diff.tierIndex;
+    const tierHaz = Math.max(
+      0.13,
+      Math.min(0.76, 0.32 + i * (tier <= 2 ? 0.003 : 0.0052) + diff.hazardDelta + (r() * 0.06 - 0.02))
+    );
+
+    let dir = this.pieceDir;
+    let speed = this.pieceSpeed;
+    let mod: RotationMod = this.pieceMod;
+    let breatheAmp = 0;
+    let breatheSpeed = 0;
+    let segments: SlabSegment[] = [];
+    let angle = 0;
+
+    switch (this.activeSetPiece) {
+      case 'phase-wall': {
+        const jump =
+          tier === 1
+            ? Math.PI * (0.45 + r() * 0.3)
+            : Math.PI * (0.85 + r() * 0.4);
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + jump);
+        const hRatio = Math.min(0.76, tierHaz + (tier >= 4 ? 0.07 : 0.04));
+        segments =
+          tier >= 5 && r() < 0.62
+            ? this.buildTripleHazard(Math.min(0.25, hRatio * 0.34) * TWO_PI)
+            : tier >= 4 && r() < 0.35
+            ? this.buildTripleHazard(Math.min(0.23, hRatio * 0.33) * TWO_PI)
+            : r() < (tier >= 4 ? 0.2 : tier <= 2 ? 0.72 : 0.45)
+            ? this.buildSingleHazard(hRatio * TWO_PI)
+            : this.buildDualHazard(hRatio * 0.52 * TWO_PI);
+        angle = normalizeAngle(this.prevSafeMid - (segments[0].end - segments[0].start) * 0.5);
+        break;
+      }
+
+      case 'counter-scissors': {
+        dir = i % 2 === 0 ? 1 : -1;
+        speed *= (tier >= 4 ? 1.06 : 0.9) + (i % 2) * (tier >= 4 ? 0.32 : 0.2);
+        mod = tier === 5 ? 'pulse' : 'steady';
+        const hEach = Math.min(0.35, tierHaz * 0.56 + (tier >= 4 ? 0.04 : 0.02)) * TWO_PI;
+        segments =
+          tier === 5 && r() < 0.45
+            ? this.buildTripleHazard(Math.min(0.24, tierHaz * 0.34) * TWO_PI)
+            : this.buildDualHazard(hEach);
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + (r() * 2.2 - 1.1));
+        angle = this.prevSafeMid;
+        break;
+      }
+
+      case 'needle-gate': {
+        const gateTighten = (this.difficulty / 100) * 0.32;
+        const gateSpan = Math.max(0.32, 0.9 - gateTighten - i * 0.0038) * (0.92 + r() * 0.16);
+        segments = [
+          { start: 0, end: gateSpan, type: 'gate' },
+          { start: gateSpan, end: TWO_PI, type: 'hazard' },
+        ];
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + Math.PI * (0.65 + r() * 0.7));
+        angle = normalizeAngle(this.prevSafeMid - gateSpan * 0.5);
+        speed *= tier >= 4 ? 0.92 : 0.76;
+        mod = 'steady';
+        break;
+      }
+
+      case 'gear-flip': {
+        const hRatio = Math.min(0.64, tierHaz);
+        segments =
+          tier >= 4
+            ? this.buildDualHazard(hRatio * 0.5 * TWO_PI)
+            : this.buildSingleHazard(hRatio * TWO_PI);
+        segments = this.injectSegment(segments, 'gear', 0.45);
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + (r() * 1.9 - 0.95));
+        angle = normalizeAngle(this.prevSafeMid - 0.8);
+        break;
+      }
+
+      case 'armor-trap': {
+        const hRatio = Math.min(0.64, tierHaz);
+        segments =
+          r() < (tier >= 4 ? 0.28 : 0.55)
+            ? this.buildSingleHazard(hRatio * TWO_PI)
+            : this.buildDualHazard(hRatio * 0.5 * TWO_PI);
+        segments[0] = { ...segments[0], type: 'armor', hp: 2 };
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + Math.PI * (0.5 + r() * 0.8));
+        angle = this.prevSafeMid;
+        break;
+      }
+
+      case 'breathing-ring': {
+        const hRatio = Math.min(0.6, tierHaz);
+        segments =
+          tier === 5 && r() < 0.4
+            ? this.buildTripleHazard(Math.min(0.22, hRatio * 0.33) * TWO_PI)
+            : this.buildDualHazard(hRatio * 0.5 * TWO_PI);
+        breatheAmp = 0.22 + (this.difficulty / 100) * 0.16 + r() * 0.1;
+        breatheSpeed = 2.6 + (this.difficulty / 100) * 1.8 + r() * 1.1;
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + r() * TWO_PI);
+        angle = this.prevSafeMid;
+        speed *= tier >= 4 ? 0.96 : 0.82;
+        break;
+      }
+
+      case 'burst-spiral':
+      default: {
+        const hRatio = Math.min(0.5, tierHaz * (tier === 1 ? 0.72 : 0.84));
+        segments =
+          tier >= 3 && i >= 14 && r() < 0.38
+            ? this.buildTripleHazard(Math.min(0.18, hRatio * 0.36) * TWO_PI)
+            : this.buildSingleHazard(hRatio * TWO_PI);
+        const stepShift = tier === 1 ? 0.08 : tier === 2 ? 0.14 : 0.26;
+        this.prevSafeMid = normalizeAngle(this.prevSafeMid + stepShift * dir);
+        angle = normalizeAngle(this.prevSafeMid - (segments[0].end - segments[0].start) * 0.5);
+        break;
+      }
+    }
+
+    if (
+      this.activeSetPiece !== 'needle-gate' &&
+      this.activeSetPiece !== 'gear-flip' &&
+      r() < 0.24
+    ) {
+      segments = this.injectEdgeStar(segments);
+    }
+
+    let waveTag: string | undefined;
+    if (this.mode === 'endless' && i > 0 && i % 25 === 0) {
+      waveTag = WAVE_TITLES[Math.min(WAVE_TITLES.length - 1, Math.floor(i / 25))];
+    }
+
+    return {
+      index: i,
+      angle,
+      baseSpeed: speed * dir,
+      currentVel: speed * dir,
+      modType: mod,
+      modPhase: r() * TWO_PI,
+      breatheAmp,
+      breatheSpeed,
+      segments,
+      waveTag,
+    };
+  }
+
+  private injectEdgeStar(segments: SlabSegment[]): SlabSegment[] {
+    const idx = segments.findIndex((s) => s.type === 'safe' && s.end - s.start > 0.85);
+    if (idx === -1) return segments;
+    const seg = segments[idx];
+    const starW = 0.42;
+    const next = [...segments];
+    const splitAt = seg.end - starW;
+    next.splice(
+      idx,
+      1,
+      { start: seg.start, end: splitAt, type: 'safe' },
+      { start: splitAt, end: seg.end, type: 'star' }
+    );
+    return next;
+  }
+
+  private injectSegment(
+    segments: SlabSegment[],
+    type: 'gear' | 'star',
+    widthRatio: number
+  ): SlabSegment[] {
+    const idx = segments.findIndex((s) => s.type === 'safe' && s.end - s.start > 0.78);
+    if (idx === -1) return segments;
+    const seg = segments[idx];
+    const span = seg.end - seg.start;
+    const patchW = Math.min(span * widthRatio, 0.72);
+    const mid = (seg.start + seg.end) * 0.5;
+    const pStart = mid - patchW * 0.5;
+    const pEnd = mid + patchW * 0.5;
+
+    const rep: SlabSegment[] = [];
+    if (pStart > seg.start + 0.05) rep.push({ start: seg.start, end: pStart, type: 'safe' });
+    rep.push({ start: pStart, end: pEnd, type });
+    if (seg.end > pEnd + 0.05) rep.push({ start: pEnd, end: seg.end, type: 'safe' });
+
+    const next = [...segments];
+    next.splice(idx, 1, ...rep);
+    return next;
+  }
+
+  private buildSingleHazard(hSpan: number): SlabSegment[] {
+    const safeSpan = TWO_PI - hSpan;
+    return [
+      { start: 0, end: safeSpan, type: 'safe' },
+      { start: safeSpan, end: TWO_PI, type: 'hazard' },
+    ];
+  }
+
+  private buildDualHazard(hEach: number): SlabSegment[] {
+    const safeEach = (TWO_PI - hEach * 2) / 2;
+    return [
+      { start: 0, end: safeEach, type: 'safe' },
+      { start: safeEach, end: safeEach + hEach, type: 'hazard' },
+      { start: safeEach + hEach, end: safeEach * 2 + hEach, type: 'safe' },
+      { start: safeEach * 2 + hEach, end: TWO_PI, type: 'hazard' },
+    ];
+  }
+
+  private buildTripleHazard(hEach: number): SlabSegment[] {
+    const safeEach = (TWO_PI - hEach * 3) / 3;
+    const segs: SlabSegment[] = [];
+    let cursor = 0;
+    for (let k = 0; k < 3; k++) {
+      segs.push({ start: cursor, end: cursor + safeEach, type: 'safe' });
+      cursor += safeEach;
+      const endH = k === 2 ? TWO_PI : cursor + hEach;
+      segs.push({ start: cursor, end: endH, type: 'hazard' });
+      cursor = endH;
+    }
+    return segs;
+  }
+}
+
+export function computeSlabVelocity(
+  slab: Slab,
+  t: number,
+  slowFactor = 1,
+  globalDir = 1
+): number {
+  const phase = t * 2.5 + slab.modPhase;
+  let vel = slab.baseSpeed * globalDir;
+  if (slab.modType === 'pulse') {
+    vel *= 0.65 + 0.68 * Math.sin(phase);
+  } else if (slab.modType === 'pause') {
+    const cycle = (t * 0.72 + slab.modPhase / TWO_PI) % 1;
+    vel = cycle > 0.68 && cycle < 0.88 ? vel * 0.04 : vel * 1.22;
+  } else if (slab.modType === 'oscillate') {
+    vel *= 1.25 * Math.sin(t * 1.7 + slab.modPhase);
+  }
+  return vel * slowFactor;
+}
+
+export function getEffectiveSegments(slab: Slab, elapsed: number): SlabSegment[] {
+  if (slab.breatheAmp <= 0) return slab.segments;
+
+  const delta = Math.sin(elapsed * slab.breatheSpeed + slab.modPhase) * slab.breatheAmp;
+  const out: SlabSegment[] = slab.segments.map((s) => ({ ...s }));
+
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].type === 'hazard') {
+      const prev = out[(i - 1 + out.length) % out.length];
+      const next = out[(i + 1) % out.length];
+      const expand = Math.max(-0.18, Math.min(0.24, delta));
+      const newStart = out[i].start - expand * 0.5;
+      const newEnd = out[i].end + expand * 0.5;
+
+      if (i > 0 && prev.type !== 'hazard' && newStart > prev.start + 0.28) {
+        out[i].start = newStart;
+        prev.end = newStart;
+      }
+      if (i < out.length - 1 && next.type !== 'hazard' && newEnd < next.end - 0.28) {
+        out[i].end = newEnd;
+        next.start = newEnd;
+      }
+    }
+  }
+  return out;
+}
+
+export function getSegmentAt(
+  slab: Slab,
+  worldAngle: number,
+  elapsed: number
+): SlabSegment {
+  const segs = getEffectiveSegments(slab, elapsed);
+  const local = normalizeAngle(worldAngle - slab.angle);
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (local >= seg.start && local < seg.end) {
+      return seg;
+    }
+  }
+  return segs[0];
+}
+
+export function resolveImpactSegment(
+  slab: Slab,
+  elapsed: number,
+  forgiveness = 0.032
+): SlabSegment {
+  const center = getSegmentAt(slab, 0, elapsed);
+  if (center.type !== 'hazard' || forgiveness <= 0) return center;
+  const right = getSegmentAt(slab, forgiveness, elapsed);
+  if (right.type !== 'hazard') return right;
+  const left = getSegmentAt(slab, -forgiveness, elapsed);
+  if (left.type !== 'hazard') return left;
+  return center;
+}

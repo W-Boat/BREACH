@@ -1,0 +1,1980 @@
+import { DEFAULT_THEME, HALF_PI, PHYSICS, TWO_PI } from '../config';
+import type {
+  CustomThemeConfig,
+  EquippedLoadout,
+  FxStyleId,
+  GameMode,
+  GamePhase,
+  OrbSkinId,
+  SegmentType,
+  Slab,
+  TowerStyleId,
+} from '../types';
+import { getEffectiveSegments } from './TowerGenerator';
+
+export interface ShardParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  angle: number;
+  vAngle: number;
+  life: number;
+  maxLife: number;
+  hatched: boolean;
+  shape:
+    | 'rect'
+    | 'tri'
+    | 'dot'
+    | 'line'
+    | 'ring'
+    | 'glitch'
+    | 'confetti'
+    | 'cross'
+    | 'hex'
+    | 'lightning';
+}
+
+export interface RippleEffect {
+  worldY: number;
+  r: number;
+  maxR: number;
+  life: number;
+  maxLife: number;
+  strokeWidth: number;
+  kind: 'bounce' | 'smash' | 'crit' | 'star' | 'shield' | 'overdrive';
+}
+
+export interface FloatTextEffect {
+  text: string;
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  large: boolean;
+}
+
+export interface RenderState {
+  vw: number;
+  vh: number;
+  mode: GameMode;
+  phase: GamePhase;
+  elapsed: number;
+  depth: number;
+  combo: number;
+  stageNumber: number;
+  stageTarget: number;
+  stageName: string;
+  blitzTimeLeft: number;
+  perkChargeProgress: number;
+  prevBestAtRunStart: number;
+  isHolding: boolean;
+  isOverdrive: boolean;
+  overdriveCharge: number;
+  overdriveTimer: number;
+  overdriveCooldown: number;
+  shieldCharges: number;
+  slowMoTimer: number;
+  invulnTimer: number;
+  peakReady: number;
+  nearMissFlash: number;
+  impactFlash: number;
+  surfaceHitType: SegmentType;
+  globalDir: number;
+  activeIndex: number;
+  slabs: Slab[];
+  camY: number;
+  orbY: number;
+  orbVy: number;
+  orbScaleX: number;
+  orbScaleY: number;
+  orbAlive: boolean;
+  orbTrail: number[];
+  shakeTime: number;
+  shakeMag: number;
+  depthPulse: number;
+  shards: ShardParticle[];
+  ripples: RippleEffect[];
+  floatTexts: FloatTextEffect[];
+  loadout: EquippedLoadout;
+  towerLength: number;
+  towerWidth: number;
+}
+
+/**
+ * 圆柱塔横向宽度计算：
+ * - 自动适配横屏设备（横屏下不再局促在 308px，自然拓展出更具建筑张力的圆柱比例）
+ * - 支持玩家在偏好设置中自由调节横向塔宽（0–100，默认 50）
+ */
+export function getTowerWidth(vw: number, vh = 667, widthSetting = 50): number {
+  const isLandscape = vw > vh * 1.15;
+  const base = isLandscape
+    ? Math.min(Math.max(vw * 0.34, 286), Math.min(460, vw * 0.58))
+    : Math.min(Math.max(vw * 0.56, 210), 308);
+  const scale = 0.76 + (Math.max(0, Math.min(100, widthSetting)) / 100) * 0.56;
+  return Math.round(Math.max(176, Math.min(vw - 44, base * scale)));
+}
+
+/**
+ * 顶层板面纵坐标计算（决定整根塔柱在屏幕上的可见纵向长度）：
+ * - 横屏设备（如平板/电脑/横屏手机）自动将落点上移，使塔身向下延展显著加长、不再短促
+ * - 支持玩家自由调节纵向塔长（0–100，默认 55，数值越大塔柱越修长）
+ */
+export function getSurfaceScreenY(vh: number, vw = 375, lengthSetting = 55): number {
+  const isLandscape = vw > vh * 1.15;
+  const clamped = Math.max(0, Math.min(100, lengthSetting));
+  // lengthSetting 越大 -> surfaceY 越小 -> 塔身在屏幕内越修长
+  const baseRatio = isLandscape ? 0.26 : 0.38;
+  const offsetRatio = ((55 - clamped) / 100) * (isLandscape ? 0.2 : 0.22);
+  const minSafeTop = isLandscape ? Math.max(88, vh * 0.17) : Math.max(154, vh * 0.24);
+  const maxSafeTop = vh * (isLandscape ? 0.44 : 0.52);
+  return Math.round(Math.max(minSafeTop, Math.min(maxSafeTop, vh * (baseRatio + offsetRatio))));
+}
+
+// 简易图片缓存，避免每帧重新解码用户上传的球体图片
+const imageCache = new Map<string, HTMLImageElement>();
+
+function getCachedOrbImage(dataUrl: string | null): HTMLImageElement | null {
+  if (!dataUrl) return null;
+  let img = imageCache.get(dataUrl);
+  if (!img) {
+    img = new Image();
+    img.src = dataUrl;
+    imageCache.set(dataUrl, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** 根据主题和狂热反色状态解析渲染色板 */
+function resolvePalette(theme: CustomThemeConfig | undefined, isOverdrive: boolean) {
+  const t = theme || DEFAULT_THEME;
+  if (isOverdrive) {
+    return {
+      bg: t.fg,
+      fg: t.bg,
+      hazard: t.bg,
+    };
+  }
+  return {
+    bg: t.bg,
+    fg: t.fg,
+    hazard: t.hazard || t.fg,
+  };
+}
+
+/**
+ * 2.5D 圆柱塔身与可扩展自定义渲染器
+ * 支持自定义配色、自定义上传球体图片、10 款几何球体、6 款碎裂特效与 5 款塔身纹理
+ */
+export class CanvasRenderer {
+  public render(ctx: CanvasRenderingContext2D, s: RenderState): void {
+    const { vw, vh } = s;
+    const palette = resolvePalette(s.loadout.theme, s.isOverdrive);
+    const bgColor = palette.bg;
+    const fgColor = palette.fg;
+    const hazardColor = palette.hazard;
+
+    ctx.save();
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, vw, vh);
+
+    // 擦边触发时的锐利横向闪光切线
+    if (s.nearMissFlash > 0.02) {
+      const surfaceY = getSurfaceScreenY(vh, vw, s.towerLength);
+      ctx.save();
+      ctx.strokeStyle = fgColor;
+      ctx.globalAlpha = s.nearMissFlash * 0.55;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, surfaceY);
+      ctx.lineTo(vw, surfaceY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 子弹时间（慢动作）极简四边脉冲框
+    if (s.slowMoTimer > 0 && s.phase === 'PLAYING') {
+      ctx.save();
+      ctx.strokeStyle = fgColor;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 12]);
+      ctx.strokeRect(10, 10, vw - 20, vh - 20);
+      ctx.restore();
+    }
+
+    // 屏幕微震动
+    if (s.shakeTime > 0 && s.shakeMag > 0.1) {
+      const sx = (Math.random() * 2 - 1) * s.shakeMag;
+      const sy = (Math.random() * 2 - 1) * s.shakeMag;
+      ctx.translate(sx, sy);
+    }
+
+    const cx = vw * 0.5;
+    const towerW = getTowerWidth(vw, vh, s.towerWidth);
+    const halfW = towerW * 0.5;
+    const surfaceY = getSurfaceScreenY(vh, vw, s.towerLength);
+    const compactTop = surfaceY < 168;
+
+    // 1. 居中巨幅视觉主表盘：极速模式为大号像素秒表，试炼模式为清晰关卡号+进度条，无尽/每日为脉冲层数
+    if (s.mode === 'blitz') {
+      const clampedSec = Math.max(0, s.blitzTimeLeft);
+      const urgent = clampedSec <= 10;
+      const wholeSec = Math.floor(clampedSec);
+      const fracPart = clampedSec - wholeSec;
+      const tickPulse = urgent ? Math.pow(1 - fracPart, 3) * 0.08 : 0;
+      const timeStr = clampedSec.toFixed(2).padStart(5, '0'); // e.g. "59.42"
+      const pixelSize = Math.max(
+        4.6,
+        Math.min(vw * 0.024, compactTop ? 7.4 : 11.5)
+      );
+
+      ctx.save();
+      ctx.translate(cx, Math.max(58, surfaceY - (compactTop ? 40 : 56)));
+      ctx.scale(1 + tickPulse, 1 + tickPulse);
+      drawPixelMatrixText(
+        ctx,
+        timeStr,
+        0,
+        0,
+        pixelSize,
+        fgColor,
+        s.isOverdrive ? 0.24 : urgent ? 0.22 : 0.14
+      );
+
+      // 像素秒表下方分段像素进度条
+      const totalCells = 24;
+      const filledCells = Math.ceil((clampedSec / PHYSICS.BLITZ_DURATION) * totalCells);
+      const cellW = Math.max(4, Math.min(8, vw * 0.017));
+      const cellGap = 3;
+      const barW = totalCells * (cellW + cellGap) - cellGap;
+      const barY = pixelSize * 4.5 + 8;
+      ctx.fillStyle = fgColor;
+      for (let c = 0; c < totalCells; c++) {
+        ctx.globalAlpha = c < filledCells ? (urgent ? 0.34 : 0.2) : 0.06;
+        ctx.fillRect(-barW / 2 + c * (cellW + cellGap), barY, cellW, 4);
+      }
+
+      // 极速模式当前已破层数微标
+      ctx.globalAlpha = s.isOverdrive ? 0.38 : 0.28;
+      ctx.font = '700 12px "JetBrains Mono", "Noto Sans SC", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`已破 ${String(s.depth).padStart(3, '0')} 层`, 0, barY + 8);
+      ctx.restore();
+    } else if (s.mode === 'stage') {
+      ctx.save();
+      const pulseScale = 1 + s.depthPulse * 0.075;
+      const stageCode = String(s.stageNumber).padStart(2, '0');
+      const shortStageTitle = s.stageName.includes('·')
+        ? s.stageName.split('·')[1].trim()
+        : '';
+
+      // 顶置清晰关卡标识（第 01 关 · 匀速启航）
+      ctx.fillStyle = fgColor;
+      ctx.globalAlpha = s.isOverdrive ? 0.36 : 0.26;
+      ctx.font = '800 13px "JetBrains Mono", "Noto Sans SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        shortStageTitle ? `第 ${stageCode} 关 · ${shortStageTitle}` : `第 ${stageCode} 关`,
+        cx,
+        Math.max(46, surfaceY - (compactTop ? 62 : 96))
+      );
+
+      // 中央大号当前层数 / 目标层数
+      const wmSize = Math.min(vw * 0.26, compactTop ? 88 : 138);
+      ctx.translate(cx, Math.max(66, surfaceY - (compactTop ? 24 : 36)));
+      ctx.scale(pulseScale, pulseScale);
+      ctx.globalAlpha = s.isOverdrive ? 0.14 : 0.085;
+      ctx.font = `600 ${wmSize}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const curStr = String(s.depth).padStart(2, '0');
+      const tgtStr = `/${String(s.stageTarget).padStart(2, '0')}`;
+      ctx.fillText(curStr, -wmSize * 0.24, 0);
+      ctx.font = `500 ${Math.round(wmSize * 0.42)}px "JetBrains Mono", monospace`;
+      ctx.fillText(tgtStr, wmSize * 0.62, wmSize * 0.18);
+
+      // 关卡推进进度条
+      const pct = s.stageTarget > 0 ? Math.min(1, s.depth / s.stageTarget) : 0;
+      const trackW = Math.min(vw * 0.46, 180);
+      const trackY = wmSize * 0.46;
+      ctx.globalAlpha = 0.12;
+      ctx.fillRect(-trackW / 2, trackY, trackW, 3);
+      ctx.globalAlpha = 0.34;
+      ctx.fillRect(-trackW / 2, trackY, trackW * pct, 3);
+      ctx.restore();
+    } else {
+      ctx.save();
+      const pulseScale = 1 + s.depthPulse * 0.085;
+      const wmSize = Math.min(vw * 0.4, vh * 0.3, compactTop ? 132 : 220);
+      ctx.translate(cx, Math.max(68, surfaceY - (compactTop ? 10 : 18)));
+      ctx.scale(pulseScale, pulseScale);
+      ctx.fillStyle = fgColor;
+      ctx.globalAlpha = s.isOverdrive ? 0.12 : 0.075;
+      ctx.font = `400 ${wmSize}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const bigText = String(s.depth).padStart(3, '0');
+      ctx.fillText(bigText, 0, 0);
+      ctx.restore();
+    }
+
+    // 2. 建筑中轴立柱
+    const coreHalfW = 11;
+    const spineTopY = surfaceY + (s.activeIndex * PHYSICS.SLAB_PITCH - s.camY) + 4;
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(cx - coreHalfW, spineTopY, coreHalfW * 2, vh - spineTopY + 60);
+    ctx.save();
+    ctx.strokeStyle = fgColor;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - coreHalfW, spineTopY);
+    ctx.lineTo(cx - coreHalfW, vh + 60);
+    ctx.moveTo(cx + coreHalfW, spineTopY);
+    ctx.lineTo(cx + coreHalfW, vh + 60);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. 逐层渲染 2.5D 圆柱环板（自下而上）
+    const maxVisible = Math.ceil((vh - surfaceY + 80) / PHYSICS.SLAB_PITCH) + 3;
+    const endIdx = Math.min(s.slabs.length - 1, s.activeIndex + maxVisible);
+
+    for (let idx = endIdx; idx >= s.activeIndex; idx--) {
+      const slab = s.slabs[idx];
+      const y = surfaceY + (slab.index * PHYSICS.SLAB_PITCH - s.camY);
+      if (y > vh + 40 || y < -50) continue;
+
+      const depthOffset = idx - s.activeIndex;
+      const alpha = depthOffset > 14 ? Math.max(0.16, 1 - (depthOffset - 14) * 0.12) : 1;
+      ctx.globalAlpha = alpha;
+      this.drawCylindricalSlab(
+        ctx,
+        slab,
+        cx,
+        halfW,
+        y,
+        fgColor,
+        bgColor,
+        hazardColor,
+        idx === s.activeIndex,
+        s.loadout.tower,
+        s.elapsed
+      );
+    }
+    ctx.globalAlpha = 1;
+
+    // 4. 历史最高纪录虚线 / 试炼终点线
+    const markerDepth =
+      s.mode === 'stage'
+        ? s.stageTarget
+        : s.prevBestAtRunStart > 0
+        ? s.prevBestAtRunStart
+        : 0;
+    if (markerDepth > 0) {
+      const markerWorldY = markerDepth * PHYSICS.SLAB_PITCH;
+      const markerScreenY = surfaceY + (markerWorldY - s.camY) - 4;
+      if (markerScreenY > 74 && markerScreenY < vh - 20) {
+        ctx.save();
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW - 22, markerScreenY);
+        ctx.lineTo(cx + halfW + 22, markerScreenY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const tagText =
+          s.mode === 'stage'
+            ? `通关终点 ${markerDepth} 层`
+            : `个人纪录 ${markerDepth} 层`;
+        ctx.font = '700 11px "Noto Sans SC", "JetBrains Mono", sans-serif';
+        const tw = ctx.measureText(tagText).width + 18;
+        const tagX = Math.min(cx + halfW + 24, vw - tw - 10);
+        roundRectPath(ctx, tagX, markerScreenY - 12, tw, 24, 8);
+        ctx.fillStyle = bgColor;
+        ctx.fill();
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = fgColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tagText, tagX + tw / 2, markerScreenY);
+        ctx.restore();
+      }
+    }
+
+    // 5. 升级版落点系统：高度联动接地阴影 + 实时危险/安全准星括号 + 下落引导线 + 旋转方向箭头
+    const topSlab = s.slabs[s.activeIndex];
+    const topSlabWorldY = s.activeIndex * PHYSICS.SLAB_PITCH;
+    const topSlabY = surfaceY + (topSlabWorldY - s.camY);
+    if (topSlab) {
+      const distAbove = Math.max(0, topSlabWorldY - (s.orbY + PHYSICS.ORB_RADIUS));
+      const prox = Math.max(0, Math.min(1, 1 - distAbove / 72));
+      const orbScreenY = surfaceY + (s.orbY - s.camY);
+      const isDangerBelow = s.surfaceHitType === 'hazard' && !s.isOverdrive && s.invulnTimer <= 0;
+
+      ctx.save();
+
+      // 5a. 下落垂直微光引导线（下砸或高点窗口时浮现，一眼锁定落点）
+      if (s.orbAlive && distAbove > 6 && (s.isHolding || s.peakReady > 0.12 || prox > 0.35)) {
+        const lineStartY = orbScreenY + PHYSICS.ORB_RADIUS + 2;
+        const lineEndY = topSlabY - 2;
+        if (lineEndY > lineStartY) {
+          ctx.strokeStyle = isDangerBelow ? hazardColor : fgColor;
+          ctx.globalAlpha = s.isHolding ? 0.32 : 0.1 + prox * 0.18;
+          ctx.lineWidth = s.isHolding ? 1.5 : 1;
+          ctx.setLineDash(isDangerBelow ? [3, 4] : []);
+          ctx.beginPath();
+          ctx.moveTo(cx, lineStartY);
+          ctx.lineTo(cx, lineEndY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // 5b. 动态高度联动接地投影（越靠近板面越紧致清晰）
+      if (s.orbAlive) {
+        const shadowRx = 18.5 - prox * 5.2;
+        const shadowRy = 4.4 - prox * 1.3;
+        ctx.fillStyle = fgColor;
+        ctx.globalAlpha = 0.08 + prox * 0.28;
+        ctx.beginPath();
+        ctx.ellipse(cx, topSlabY + 1.5, shadowRx, shadowRy, 0, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // 5c. 落点精确锁定括号与安全/危险微标（位于顶层板面上沿中央）
+      const bracketSpread = 16.5 - prox * 6.5;
+      const bracketH = 4.5 + prox * 1.5;
+      ctx.strokeStyle = isDangerBelow ? hazardColor : bgColor;
+      ctx.globalAlpha = isDangerBelow ? 0.85 : 0.65 + prox * 0.3;
+      ctx.lineWidth = 1.6;
+      // 左括号
+      ctx.beginPath();
+      ctx.moveTo(cx - bracketSpread + 3, topSlabY + 2);
+      ctx.lineTo(cx - bracketSpread, topSlabY + 2);
+      ctx.lineTo(cx - bracketSpread, topSlabY + 2 + bracketH);
+      // 右括号
+      ctx.moveTo(cx + bracketSpread - 3, topSlabY + 2);
+      ctx.lineTo(cx + bracketSpread, topSlabY + 2);
+      ctx.lineTo(cx + bracketSpread, topSlabY + 2 + bracketH);
+      ctx.stroke();
+
+      // 中央精准落点芯：安全为清晰白点，斜纹危险为锐利微叉
+      if (isDangerBelow) {
+        ctx.strokeStyle = hazardColor;
+        ctx.globalAlpha = 0.72 + Math.sin(s.elapsed * 22) * 0.22;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 3.5, topSlabY - 6.5);
+        ctx.lineTo(cx + 3.5, topSlabY - 0.5);
+        ctx.moveTo(cx + 3.5, topSlabY - 6.5);
+        ctx.lineTo(cx - 3.5, topSlabY - 0.5);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = bgColor;
+        ctx.globalAlpha = 0.7 + prox * 0.3;
+        ctx.beginPath();
+        ctx.arc(cx, topSlabY + 5, 1.8 + prox * 1.1, 0, TWO_PI);
+        ctx.fill();
+      }
+
+      // 5d. 瞬时破层板面高光切线（impactFlash）
+      if (s.impactFlash > 0.02) {
+        const flashW = halfW * (0.42 + (1 - s.impactFlash) * 0.72);
+        ctx.strokeStyle = fgColor;
+        ctx.globalAlpha = s.impactFlash * 0.78;
+        ctx.lineWidth = 2.6 * s.impactFlash + 0.8;
+        ctx.beginPath();
+        ctx.moveTo(cx - flashW, topSlabY);
+        ctx.lineTo(cx + flashW, topSlabY);
+        ctx.stroke();
+      }
+
+      // 5e. 旋转方向指示箭头
+      const dirSign = topSlab.currentVel >= 0 ? 1 : -1;
+      const arrowX = cx + dirSign * (halfW + 14);
+      const arrowY = topSlabY + PHYSICS.SLAB_HEIGHT * 0.5;
+      ctx.strokeStyle = fgColor;
+      ctx.globalAlpha = 0.58;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(arrowX - dirSign * 4, arrowY - 4);
+      ctx.lineTo(arrowX + dirSign * 3, arrowY);
+      ctx.lineTo(arrowX - dirSign * 4, arrowY + 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. 多层次 2.5D 建筑涟漪与冲击波动画
+    for (let i = 0; i < s.ripples.length; i++) {
+      const rp = s.ripples[i];
+      const p = Math.max(0, Math.min(1, rp.life / rp.maxLife));
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      const curR = PHYSICS.ORB_RADIUS * 0.65 + (rp.maxR - PHYSICS.ORB_RADIUS * 0.65) * easeOut;
+      const ry = surfaceY + (rp.worldY - s.camY);
+      const aspect = 0.27;
+      const fade = Math.pow(1 - p, 1.45);
+
+      ctx.save();
+      ctx.strokeStyle = fgColor;
+
+      // 主波纹环（随扩散平滑渐细）
+      ctx.globalAlpha = fade * (rp.kind === 'bounce' ? 0.52 : 0.82);
+      ctx.lineWidth = Math.max(0.6, rp.strokeWidth * (1 - p * 0.72));
+      ctx.beginPath();
+      ctx.ellipse(cx, ry, curR, curR * aspect, 0, 0, TWO_PI);
+      ctx.stroke();
+
+      // 内层回响波纹（延迟追随，呈现立体水波/建筑共振感）
+      if (p > 0.08) {
+        const p2 = Math.min(1, (p - 0.08) / 0.92);
+        const ease2 = 1 - Math.pow(1 - p2, 2.4);
+        const r2 = PHYSICS.ORB_RADIUS * 0.45 + (rp.maxR * 0.68 - PHYSICS.ORB_RADIUS * 0.45) * ease2;
+        ctx.globalAlpha = (1 - p2) * (rp.kind === 'bounce' ? 0.28 : 0.48);
+        ctx.lineWidth = Math.max(0.5, rp.strokeWidth * 0.55 * (1 - p2 * 0.6));
+        ctx.beginPath();
+        ctx.ellipse(cx, ry, r2, r2 * aspect, 0, 0, TWO_PI);
+        ctx.stroke();
+      }
+
+      // 破层/暴击/星标/狂热：水平翼尖冲击刻度线
+      if (rp.kind !== 'bounce') {
+        const tickLen = 5 + easeOut * (rp.kind === 'crit' || rp.kind === 'overdrive' ? 12 : 6);
+        ctx.globalAlpha = fade * 0.72;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - curR - tickLen, ry);
+        ctx.lineTo(cx - curR + 2, ry);
+        ctx.moveTo(cx + curR - 2, ry);
+        ctx.lineTo(cx + curR + tickLen, ry);
+        ctx.stroke();
+      }
+
+      // 重砸/狂热/护盾：外圈动力学虚线冲击波
+      if (rp.kind === 'crit' || rp.kind === 'overdrive' || rp.kind === 'shield' || rp.kind === 'star') {
+        const r3 = curR * 1.18;
+        ctx.globalAlpha = fade * 0.48;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.ellipse(cx, ry, r3, r3 * aspect, 0, 0, TWO_PI);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.restore();
+    }
+
+    // 7. 玩家球体 + 高点重砸脉冲环 + 狂热进度环 + 护盾环
+    if (s.orbAlive) {
+      const orbScreenY = surfaceY + (s.orbY - s.camY);
+
+      if ((s.loadout.orb === 'comet' || s.isOverdrive || s.isHolding) && s.orbTrail.length > 1) {
+        for (let i = 0; i < s.orbTrail.length; i++) {
+          const ty = surfaceY + (s.orbTrail[i] - s.camY);
+          const frac = (i + 1) / (s.orbTrail.length + 1);
+          ctx.save();
+          ctx.globalAlpha = frac * (s.isOverdrive ? 0.28 : 0.16);
+          ctx.fillStyle = fgColor;
+          ctx.beginPath();
+          ctx.arc(cx, ty, PHYSICS.ORB_RADIUS * (0.4 + frac * 0.45), 0, TWO_PI);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (!s.isHolding && s.peakReady > 0.05 && s.phase === 'PLAYING') {
+        const pr = PHYSICS.ORB_RADIUS + 4 + (1 - s.peakReady) * 14;
+        ctx.save();
+        ctx.strokeStyle = fgColor;
+        ctx.globalAlpha = s.peakReady * 0.85;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY, pr, 0, TWO_PI);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const ringProgress = s.isOverdrive
+        ? Math.max(0, s.overdriveTimer / PHYSICS.OVERDRIVE_DURATION)
+        : s.overdriveCharge;
+
+      if (ringProgress > 0.01) {
+        const ringR = PHYSICS.ORB_RADIUS + 9;
+        ctx.save();
+        ctx.strokeStyle = fgColor;
+        ctx.globalAlpha = 0.16;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY, ringR, 0, TWO_PI);
+        ctx.stroke();
+
+        ctx.globalAlpha = s.overdriveCooldown > 0 && !s.isOverdrive ? 0.35 : 1;
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = s.isOverdrive ? 3 : 2.5;
+        if (s.overdriveCooldown > 0 && !s.isOverdrive) {
+          ctx.setLineDash([4, 4]);
+        }
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY, ringR, -HALF_PI, -HALF_PI + TWO_PI * ringProgress);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (s.shieldCharges > 0) {
+        const shieldR = PHYSICS.ORB_RADIUS + 15;
+        ctx.save();
+        ctx.translate(cx, orbScreenY);
+        ctx.rotate(s.elapsed * 1.6);
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, shieldR, 0, TWO_PI);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const blinkHidden = s.invulnTimer > 0 && Math.floor(s.elapsed * 16) % 2 === 0;
+
+      if (s.isHolding && s.phase === 'PLAYING') {
+        ctx.save();
+        ctx.strokeStyle = fgColor;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
+        ctx.lineTo(cx - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
+        ctx.moveTo(cx + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
+        ctx.lineTo(cx + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (!blinkHidden) {
+        ctx.save();
+        ctx.translate(cx, orbScreenY);
+        ctx.scale(s.orbScaleX, s.orbScaleY);
+        drawOrbSkin(
+          ctx,
+          s.loadout.orb,
+          PHYSICS.ORB_RADIUS,
+          fgColor,
+          bgColor,
+          s.elapsed,
+          s.loadout.customOrbImage,
+          topSlab ? Math.sign(topSlab.currentVel) : 1
+        );
+        ctx.restore();
+      }
+
+      if (s.phase === 'HITSTOP') {
+        ctx.save();
+        ctx.strokeStyle = hazardColor;
+        ctx.lineWidth = 2.2;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * TWO_PI + 0.2;
+          ctx.beginPath();
+          ctx.moveTo(
+            cx + Math.cos(a) * (PHYSICS.ORB_RADIUS + 3),
+            orbScreenY + Math.sin(a) * (PHYSICS.ORB_RADIUS + 3)
+          );
+          ctx.lineTo(
+            cx + Math.cos(a) * (PHYSICS.ORB_RADIUS + 18),
+            orbScreenY + Math.sin(a) * (PHYSICS.ORB_RADIUS + 18)
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 强化层长按刺破蓄力环（直观显示刺破进度，不暂停游戏）
+      if (s.perkChargeProgress > 0.01 && s.phase === 'PLAYING') {
+        const pr = PHYSICS.ORB_RADIUS + 13;
+        ctx.save();
+        ctx.strokeStyle = fgColor;
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY, pr, 0, TWO_PI);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY, pr, -HALF_PI, -HALF_PI + TWO_PI * s.perkChargeProgress);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (s.combo >= 2 && s.phase === 'PLAYING') {
+        ctx.save();
+        ctx.fillStyle = fgColor;
+        ctx.font = '700 13px "JetBrains Mono", "Noto Sans SC", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`×${String(s.combo).padStart(2, '0')}`, cx + PHYSICS.ORB_RADIUS + 20, orbScreenY);
+        ctx.restore();
+      }
+    }
+
+    // 8. 飞溅几何碎片（支持 6 种特效形态）
+    for (let i = 0; i < s.shards.length; i++) {
+      const p = s.shards[i];
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      ctx.globalAlpha = alpha;
+
+      if (p.shape === 'tri') {
+        ctx.beginPath();
+        ctx.moveTo(0, -p.h * 0.7);
+        ctx.lineTo(p.w * 0.65, p.h * 0.6);
+        ctx.lineTo(-p.w * 0.65, p.h * 0.6);
+        ctx.closePath();
+        if (p.hatched) {
+          ctx.fillStyle = bgColor;
+          ctx.fill();
+          ctx.strokeStyle = hazardColor;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fgColor;
+          ctx.fill();
+        }
+      } else if (p.shape === 'dot') {
+        ctx.fillStyle = fgColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2.5, p.w * 0.34), 0, TWO_PI);
+        ctx.fill();
+      } else if (p.shape === 'line') {
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-p.w * 0.75, 0);
+        ctx.lineTo(p.w * 0.75, 0);
+        ctx.stroke();
+      } else if (p.shape === 'ring') {
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(3, p.w * 0.42), 0, TWO_PI);
+        ctx.stroke();
+      } else if (p.shape === 'glitch') {
+        ctx.fillStyle = p.hatched ? hazardColor : fgColor;
+        ctx.fillRect(-p.w * 1.15, -p.h * 0.22, p.w * 2.3, Math.max(2.5, p.h * 0.44));
+      } else if (p.shape === 'confetti') {
+        ctx.fillStyle = p.hatched ? bgColor : fgColor;
+        ctx.fillRect(-p.w * 0.85, -2, p.w * 1.7, 4);
+        if (p.hatched) {
+          ctx.strokeStyle = fgColor;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(-p.w * 0.85, -2, p.w * 1.7, 4);
+        }
+      } else if (p.shape === 'cross') {
+        const arm = Math.max(4, p.w * 0.46);
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-arm, 0);
+        ctx.lineTo(arm, 0);
+        ctx.moveTo(0, -arm);
+        ctx.lineTo(0, arm);
+        ctx.stroke();
+      } else if (p.shape === 'hex') {
+        const hr = Math.max(4, p.w * 0.42);
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * TWO_PI;
+          const hx = Math.cos(a) * hr;
+          const hy = Math.sin(a) * hr;
+          if (k === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        if (p.hatched) {
+          ctx.fillStyle = bgColor;
+          ctx.fill();
+          ctx.strokeStyle = fgColor;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fgColor;
+          ctx.fill();
+        }
+      } else if (p.shape === 'lightning') {
+        const lw = Math.max(8, p.w * 0.9);
+        ctx.strokeStyle = p.hatched ? hazardColor : fgColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-lw * 0.6, -4);
+        ctx.lineTo(-lw * 0.1, 1);
+        ctx.lineTo(lw * 0.15, -3);
+        ctx.lineTo(lw * 0.65, 4);
+        ctx.stroke();
+      } else {
+        if (p.hatched) {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.strokeStyle = hazardColor;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.beginPath();
+          ctx.moveTo(-p.w / 2, p.h / 2);
+          ctx.lineTo(p.w / 2, -p.h / 2);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 9. 圆角反色浮动提示（含弹性缩放弹出动画）
+    for (let i = 0; i < s.floatTexts.length; i++) {
+      const ft = s.floatTexts[i];
+      const p = ft.life / ft.maxLife;
+      const alpha = p < 0.72 ? 1 : Math.max(0, 1 - (p - 0.72) / 0.28);
+      // 弹性弹出曲线：前 16% 快速放大至 1.09 倍再回落至 1.0
+      let popScale = 1;
+      if (p < 0.1) {
+        popScale = 0.72 + (p / 0.1) * 0.37;
+      } else if (p < 0.22) {
+        popScale = 1.09 - ((p - 0.1) / 0.12) * 0.09;
+      } else if (p > 0.78) {
+        popScale = 1 - ((p - 0.78) / 0.22) * 0.08;
+      }
+      ctx.save();
+      ctx.translate(ft.x, ft.y);
+      ctx.scale(popScale, popScale);
+      ctx.globalAlpha = alpha;
+      ctx.font = ft.large
+        ? '700 14px "Noto Sans SC", "Plus Jakarta Sans", sans-serif'
+        : '700 12px "Noto Sans SC", "JetBrains Mono", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const tw = ctx.measureText(ft.text).width + 20;
+      const th = ft.large ? 30 : 25;
+      roundRectPath(ctx, -tw / 2, -th / 2, tw, th, 9);
+      ctx.fillStyle = fgColor;
+      ctx.fill();
+      ctx.fillStyle = bgColor;
+      ctx.fillText(ft.text, 0, 0.5);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private drawCylindricalSlab(
+    ctx: CanvasRenderingContext2D,
+    slab: Slab,
+    cx: number,
+    halfW: number,
+    y: number,
+    fgColor: string,
+    bgColor: string,
+    hazardColor: string,
+    isTopActive: boolean,
+    towerStyle: TowerStyleId,
+    elapsed: number
+  ): void {
+    const h = PHYSICS.SLAB_HEIGHT;
+    const segments = getEffectiveSegments(slab, elapsed);
+
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(cx - halfW, y, halfW * 2, h);
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const baseStart = seg.start + slab.angle;
+      const baseEnd = seg.end + slab.angle;
+
+      const kMin = Math.floor((-HALF_PI - baseEnd) / TWO_PI);
+      const kMax = Math.ceil((HALF_PI - baseStart) / TWO_PI);
+
+      for (let k = kMin; k <= kMax; k++) {
+        const s0 = baseStart + k * TWO_PI;
+        const s1 = baseEnd + k * TWO_PI;
+        const c0 = Math.max(-HALF_PI, s0);
+        const c1 = Math.min(HALF_PI, s1);
+        if (c1 <= c0 + 0.001) continue;
+
+        const x0 = cx + halfW * Math.sin(c0);
+        const x1 = cx + halfW * Math.sin(c1);
+        const segW = x1 - x0;
+        if (segW < 0.5) continue;
+
+        if (seg.type === 'safe') {
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+        } else if (seg.type === 'armor') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x0, y, segW, h);
+          ctx.clip();
+
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+
+          ctx.strokeStyle = bgColor;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x0 + 2, y + 3, Math.max(0, segW - 4), h - 6);
+
+          if ((seg.hp ?? 2) <= 1) {
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            const midX = (x0 + x1) * 0.5;
+            ctx.moveTo(midX - 8, y);
+            ctx.lineTo(midX - 2, y + h * 0.45);
+            ctx.lineTo(midX + 4, y + h * 0.6);
+            ctx.lineTo(midX + 1, y + h);
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(x0, y + h * 0.5);
+            ctx.lineTo(x1, y + h * 0.5);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (seg.type === 'star') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x0, y, segW, h);
+          ctx.clip();
+
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+
+          const midX = (x0 + x1) * 0.5;
+          const midY = y + h * 0.5;
+          const pulse = 1 + 0.16 * Math.sin(elapsed * 9);
+          const rx = Math.min(segW * 0.34, 7.2) * pulse;
+          const ry = 5.4 * pulse;
+          if (segW > 8) {
+            ctx.fillStyle = bgColor;
+            ctx.beginPath();
+            ctx.moveTo(midX, midY - ry);
+            ctx.lineTo(midX + rx, midY);
+            ctx.lineTo(midX, midY + ry);
+            ctx.lineTo(midX - rx, midY);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (seg.type === 'gear') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x0, y, segW, h);
+          ctx.clip();
+
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+
+          const midX = (x0 + x1) * 0.5;
+          const midY = y + h * 0.5;
+          ctx.strokeStyle = bgColor;
+          ctx.lineWidth = 1.6;
+          if (segW > 14) {
+            ctx.beginPath();
+            ctx.moveTo(midX - 6, midY - 2.5);
+            ctx.lineTo(midX + 6, midY - 2.5);
+            ctx.lineTo(midX + 2.5, midY - 5.5);
+            ctx.moveTo(midX + 6, midY + 2.5);
+            ctx.lineTo(midX - 6, midY + 2.5);
+            ctx.lineTo(midX - 2.5, midY + 5.5);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (seg.type === 'gate') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x0, y, segW, h);
+          ctx.clip();
+
+          ctx.fillStyle = fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+
+          ctx.strokeStyle = bgColor;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x0 + 2, y + 2, Math.max(0, segW - 4), h - 4);
+
+          const midX = (x0 + x1) * 0.5;
+          const midY = y + h * 0.5;
+          if (segW > 10) {
+            ctx.fillStyle = bgColor;
+            ctx.beginPath();
+            ctx.arc(midX, midY, 2.8, 0, TWO_PI);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (seg.type === 'perk_1' || seg.type === 'perk_2' || seg.type === 'perk_3') {
+          drawPerkSlabSegment(
+            ctx,
+            seg.type,
+            x0,
+            y,
+            segW,
+            h,
+            fgColor,
+            bgColor,
+            isTopActive
+          );
+        } else {
+          drawHazardTexture(
+            ctx,
+            towerStyle,
+            cx,
+            halfW,
+            slab.angle,
+            c0,
+            c1,
+            x0,
+            y,
+            segW,
+            h,
+            hazardColor,
+            bgColor
+          );
+
+          if (slab.breatheAmp > 0) {
+            ctx.strokeStyle = hazardColor;
+            ctx.lineWidth = 3;
+            if (s0 > -HALF_PI + 0.02 && s0 < HALF_PI - 0.02) {
+              ctx.beginPath();
+              ctx.moveTo(x0, y);
+              ctx.lineTo(x0, y + h);
+              ctx.stroke();
+            }
+            if (s1 > -HALF_PI + 0.02 && s1 < HALF_PI - 0.02) {
+              ctx.beginPath();
+              ctx.moveTo(x1, y);
+              ctx.lineTo(x1, y + h);
+              ctx.stroke();
+            }
+          }
+        }
+
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 1.6;
+        if (s0 > -HALF_PI + 0.01 && s0 < HALF_PI - 0.01) {
+          ctx.beginPath();
+          ctx.moveTo(x0, y);
+          ctx.lineTo(x0, y + h);
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.strokeStyle = fgColor;
+    ctx.lineWidth = isTopActive ? 2 : 1.4;
+    ctx.strokeRect(cx - halfW, y, halfW * 2, h);
+
+    ctx.globalAlpha = 0.24;
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW + 5, y);
+    ctx.lineTo(cx - halfW + 5, y + h);
+    ctx.moveTo(cx + halfW - 5, y);
+    ctx.lineTo(cx + halfW - 5, y + h);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+export function drawHazardTexture(
+  ctx: CanvasRenderingContext2D,
+  style: TowerStyleId,
+  cx: number,
+  halfW: number,
+  slabAngle: number,
+  c0: number,
+  c1: number,
+  x0: number,
+  y: number,
+  segW: number,
+  h: number,
+  fgColor: string,
+  bgColor: string
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y, segW, h);
+  ctx.clip();
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(x0, y, segW, h);
+
+  ctx.strokeStyle = fgColor;
+  const localStart = c0 - slabAngle;
+  const localEnd = c1 - slabAngle;
+
+  if (style === 'bars') {
+    ctx.lineWidth = 2.2;
+    const step = 0.13;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const th = hi * step + slabAngle;
+      if (th < -HALF_PI - 0.1 || th > HALF_PI + 0.1) continue;
+      const x = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, th)));
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + h);
+    }
+    ctx.stroke();
+  } else if (style === 'grid') {
+    ctx.lineWidth = 1.3;
+    const step = 0.16;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const th = hi * step + slabAngle;
+      if (th < -HALF_PI - 0.1 || th > HALF_PI + 0.1) continue;
+      const x = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, th)));
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + h);
+    }
+    ctx.moveTo(x0, y + h * 0.35);
+    ctx.lineTo(x0 + segW, y + h * 0.35);
+    ctx.moveTo(x0, y + h * 0.7);
+    ctx.lineTo(x0 + segW, y + h * 0.7);
+    ctx.stroke();
+  } else if (style === 'double') {
+    const step = 0.19;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    for (let hi = first; hi <= last; hi++) {
+      const tb = hi * step + slabAngle;
+      const tt = tb + 0.12;
+      if (tt < -HALF_PI - 0.15 || tb > HALF_PI + 0.15) continue;
+      const xb = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, tb)));
+      const xt = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, tt)));
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(xb, y + h + 1);
+      ctx.lineTo(xt, y - 1);
+      ctx.stroke();
+
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(xb + 4.5, y + h + 1);
+      ctx.lineTo(xt + 4.5, y - 1);
+      ctx.stroke();
+    }
+  } else if (style === 'chevron') {
+    ctx.lineWidth = 1.8;
+    const step = 0.17;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const th = hi * step + slabAngle;
+      const thMid = th + 0.08;
+      if (thMid < -HALF_PI - 0.15 || th > HALF_PI + 0.15) continue;
+      const xa = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, th)));
+      const xm = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, thMid)));
+      ctx.moveTo(xa, y);
+      ctx.lineTo(xm, y + h * 0.5);
+      ctx.lineTo(xa, y + h);
+    }
+    ctx.stroke();
+  } else if (style === 'dots') {
+    ctx.fillStyle = fgColor;
+    const step = 0.15;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    for (let hi = first; hi <= last; hi++) {
+      const th = hi * step + slabAngle;
+      if (th < -HALF_PI - 0.1 || th > HALF_PI + 0.1) continue;
+      const x = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, th)));
+      const dotR = Math.max(1.2, 2.2 * Math.cos(Math.max(-HALF_PI, Math.min(HALF_PI, th))));
+      const rowOffset = hi % 2 === 0 ? 0.3 : 0.7;
+      ctx.beginPath();
+      ctx.arc(x, y + h * rowOffset, dotR, 0, TWO_PI);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y + h * (1 - rowOffset), dotR * 0.72, 0, TWO_PI);
+      ctx.fill();
+    }
+  } else if (style === 'zigzag') {
+    ctx.lineWidth = 1.8;
+    const step = 0.16;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const t0 = hi * step + slabAngle;
+      const t1 = t0 + step * 0.5;
+      const t2 = t0 + step;
+      if (t2 < -HALF_PI - 0.15 || t0 > HALF_PI + 0.15) continue;
+      const xA = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t0)));
+      const xB = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t1)));
+      const xC = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t2)));
+      ctx.moveTo(xA, y + h * 0.25);
+      ctx.lineTo(xB, y + h * 0.78);
+      ctx.lineTo(xC, y + h * 0.25);
+    }
+    ctx.stroke();
+  } else if (style === 'bricks') {
+    ctx.lineWidth = 1.4;
+    const step = 0.22;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y + h * 0.5);
+    ctx.lineTo(x0 + segW, y + h * 0.5);
+    for (let hi = first; hi <= last; hi++) {
+      const thTop = hi * step + slabAngle;
+      const thBot = (hi + 0.5) * step + slabAngle;
+      if (thTop >= -HALF_PI - 0.1 && thTop <= HALF_PI + 0.1) {
+        const xt = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, thTop)));
+        ctx.moveTo(xt, y);
+        ctx.lineTo(xt, y + h * 0.5);
+      }
+      if (thBot >= -HALF_PI - 0.1 && thBot <= HALF_PI + 0.1) {
+        const xb = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, thBot)));
+        ctx.moveTo(xb, y + h * 0.5);
+        ctx.lineTo(xb, y + h);
+      }
+    }
+    ctx.stroke();
+  } else if (style === 'pulse_wave') {
+    ctx.lineWidth = 1.9;
+    const step = 0.18;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const t0 = hi * step + slabAngle;
+      const t1 = t0 + step * 0.3;
+      const t2 = t0 + step * 0.55;
+      const t3 = t0 + step * 0.8;
+      if (t3 < -HALF_PI - 0.15 || t0 > HALF_PI + 0.15) continue;
+      const xA = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t0)));
+      const xB = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t1)));
+      const xC = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t2)));
+      const xD = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, t3)));
+      ctx.moveTo(xA, y + h * 0.55);
+      ctx.lineTo(xB, y + h * 0.16);
+      ctx.lineTo(xC, y + h * 0.86);
+      ctx.lineTo(xD, y + h * 0.55);
+    }
+    ctx.stroke();
+  } else {
+    ctx.lineWidth = 1.65;
+    const step = 0.145;
+    const first = Math.floor(localStart / step) - 1;
+    const last = Math.ceil(localEnd / step) + 1;
+    ctx.beginPath();
+    for (let hi = first; hi <= last; hi++) {
+      const tb = hi * step + slabAngle;
+      const tt = tb + 0.12;
+      if (tt < -HALF_PI - 0.15 || tb > HALF_PI + 0.15) continue;
+      const xb = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, tb)));
+      const xt = cx + halfW * Math.sin(Math.max(-HALF_PI, Math.min(HALF_PI, tt)));
+      ctx.moveTo(xb, y + h + 1);
+      ctx.lineTo(xt, y - 1);
+    }
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function drawOrbSkin(
+  ctx: CanvasRenderingContext2D,
+  skin: OrbSkinId,
+  r: number,
+  fg: string,
+  bg: string,
+  elapsed: number,
+  customImage: string | null = null,
+  lookDir = 1
+): void {
+  if (skin === 'custom_image') {
+    const img = getCachedOrbImage(customImage);
+    if (img) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.clip();
+      ctx.drawImage(img, -r, -r, r * 2, r * 2);
+      ctx.restore();
+
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.stroke();
+      return;
+    }
+  }
+
+  switch (skin) {
+    case 'hollow': {
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+    case 'diamond': {
+      ctx.save();
+      ctx.rotate(Math.sin(elapsed * 2.5) * 0.15);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.16);
+      ctx.lineTo(r * 1.05, 0);
+      ctx.lineTo(0, r * 1.16);
+      ctx.lineTo(-r * 1.05, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.62);
+      ctx.lineTo(r * 0.52, 0);
+      ctx.lineTo(0, r * 0.62);
+      ctx.lineTo(-r * 0.52, 0);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'crosshair': {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.88, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.55, 0);
+      ctx.lineTo(r * 0.55, 0);
+      ctx.moveTo(0, -r * 0.55);
+      ctx.lineTo(0, r * 0.55);
+      ctx.stroke();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.28, 0);
+      ctx.lineTo(-r * 0.95, 0);
+      ctx.moveTo(r * 0.95, 0);
+      ctx.lineTo(r * 1.28, 0);
+      ctx.moveTo(0, -r * 1.28);
+      ctx.lineTo(0, -r * 0.95);
+      ctx.moveTo(0, r * 0.95);
+      ctx.lineTo(0, r * 1.28);
+      ctx.stroke();
+      break;
+    }
+    case 'sawblade': {
+      ctx.save();
+      ctx.rotate(elapsed * 5.2);
+      const teeth = 10;
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      for (let i = 0; i < teeth * 2; i++) {
+        const ang = (i / (teeth * 2)) * TWO_PI;
+        const rad = i % 2 === 0 ? r * 1.15 : r * 0.78;
+        const x = Math.cos(ang) * rad;
+        const y = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.34, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'prism_eye': {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 0.72, r * 0.44, 0, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(lookDir * r * 0.2, 0, r * 0.26, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+    case 'pixel': {
+      const s = r * 1.68;
+      ctx.fillStyle = fg;
+      ctx.fillRect(-s / 2, -s / 2, s, s);
+      ctx.fillStyle = bg;
+      ctx.fillRect(-s * 0.28, -s * 0.28, s * 0.24, s * 0.24);
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-s / 2 + 2.5, -s / 2 + 2.5, s - 5, s - 5);
+      break;
+    }
+    case 'orbit': {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.72, 0, TWO_PI);
+      ctx.fill();
+      const a1 = elapsed * 4.2;
+      const a2 = a1 + Math.PI;
+      const or = r * 1.15;
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a1) * or, Math.sin(a1) * or * 0.55, 3.2, 0, TWO_PI);
+      ctx.arc(Math.cos(a2) * or, Math.sin(a2) * or * 0.55, 3.2, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.globalAlpha = 0.38;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, or, or * 0.55, 0, 0, TWO_PI);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'taiji': {
+      ctx.save();
+      ctx.rotate(elapsed * 2.2);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r - 1.2, -HALF_PI, HALF_PI);
+      ctx.fill();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.48, r * 0.48, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.48, r * 0.48, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.48, r * 0.16, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.48, r * 0.16, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'comet': {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.55, -HALF_PI * 1.4, HALF_PI * 0.4);
+      ctx.stroke();
+      break;
+    }
+    case 'hex_core': {
+      ctx.save();
+      ctx.rotate(elapsed * 0.7);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TWO_PI - HALF_PI;
+        const x = Math.cos(a) * r * 1.08;
+        const y = Math.sin(a) * r * 1.08;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      const pulse = 0.34 + 0.08 * Math.sin(elapsed * 6);
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * pulse, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TWO_PI - HALF_PI;
+        const x = Math.cos(a) * r * 0.7;
+        const y = Math.sin(a) * r * 0.7;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'shuriken': {
+      ctx.save();
+      ctx.rotate(elapsed * 6.4);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TWO_PI;
+        const rad = i % 2 === 0 ? r * 1.24 : r * 0.42;
+        const x = Math.cos(a) * rad;
+        const y = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.24, 0, TWO_PI);
+      ctx.fill();
+      ctx.restore();
+      break;
+    }
+    case 'eclipse': {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.94, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(r * 0.26, -r * 0.14, r * 0.64, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.12, 0, TWO_PI);
+      ctx.stroke();
+      break;
+    }
+    case 'radar': {
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.save();
+      ctx.rotate(elapsed * 3.8);
+      ctx.fillStyle = fg;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r * 0.92, -0.7, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(r * 0.92, 0);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.22, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
+    case 'cube_wire': {
+      ctx.save();
+      ctx.rotate(elapsed * 1.8);
+      const s1 = r * 1.45;
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(-s1 / 2, -s1 / 2, s1, s1);
+      ctx.rotate(-elapsed * 3.2 + Math.PI / 4);
+      const s2 = r * 0.95;
+      ctx.fillStyle = fg;
+      ctx.fillRect(-s2 / 2, -s2 / 2, s2, s2);
+      ctx.fillStyle = bg;
+      ctx.fillRect(-s2 * 0.22, -s2 * 0.22, s2 * 0.44, s2 * 0.44);
+      ctx.restore();
+      break;
+    }
+    case 'singularity': {
+      ctx.save();
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.66, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.26, 0, TWO_PI);
+      ctx.fill();
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 1.6;
+      ctx.rotate(elapsed * 2.4);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.24, r * 0.44, 0, 0, TWO_PI);
+      ctx.stroke();
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.24, r * 0.44, 0, 0, TWO_PI);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'classic':
+    default: {
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.fillRect(-5, -6, 3.6, 3.6);
+      break;
+    }
+  }
+}
+
+export function renderSkinPreviewCanvas(
+  canvas: HTMLCanvasElement,
+  category: 'orb' | 'fx' | 'tower',
+  skinId: string,
+  theme: CustomThemeConfig = DEFAULT_THEME,
+  customImage: string | null = null
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = 88;
+  const h = 56;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, w, h);
+
+  if (category === 'orb') {
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    drawOrbSkin(ctx, skinId as OrbSkinId, 15, theme.fg, theme.bg, 0.9, customImage, 1);
+    ctx.restore();
+  } else if (category === 'tower') {
+    const segW = 68;
+    const x0 = (w - segW) / 2;
+    const y0 = (h - 20) / 2;
+    drawHazardTexture(
+      ctx,
+      skinId as TowerStyleId,
+      w / 2,
+      segW / 2,
+      0.2,
+      -HALF_PI,
+      HALF_PI,
+      x0,
+      y0,
+      segW,
+      20,
+      theme.hazard || theme.fg,
+      theme.bg
+    );
+    ctx.strokeStyle = theme.fg;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(x0, y0, segW, 20);
+  } else {
+    const fx = skinId as FxStyleId;
+    ctx.fillStyle = theme.fg;
+    ctx.strokeStyle = theme.fg;
+    const pts = [
+      { x: 24, y: 20, s: 8, a: 0.3 },
+      { x: 44, y: 14, s: 10, a: -0.4 },
+      { x: 64, y: 22, s: 7, a: 0.6 },
+      { x: 32, y: 38, s: 9, a: -0.2 },
+      { x: 56, y: 37, s: 8, a: 0.5 },
+    ];
+    for (const p of pts) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.a);
+      if (fx === 'shards') {
+        ctx.beginPath();
+        ctx.moveTo(0, -p.s * 0.7);
+        ctx.lineTo(p.s * 0.65, p.s * 0.6);
+        ctx.lineTo(-p.s * 0.65, p.s * 0.6);
+        ctx.closePath();
+        ctx.fill();
+      } else if (fx === 'ink') {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.s * 0.42, 0, TWO_PI);
+        ctx.fill();
+      } else if (fx === 'sparks') {
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-p.s * 0.7, 0);
+        ctx.lineTo(p.s * 0.7, 0);
+        ctx.stroke();
+      } else if (fx === 'rings') {
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.s * 0.48, 0, TWO_PI);
+        ctx.stroke();
+      } else if (fx === 'glitch') {
+        ctx.fillRect(-p.s * 1.1, -2, p.s * 2.2, 3.5);
+      } else if (fx === 'confetti') {
+        ctx.fillRect(-p.s * 0.85, -1.8, p.s * 1.7, 3.6);
+      } else if (fx === 'cross') {
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(-p.s * 0.5, 0);
+        ctx.lineTo(p.s * 0.5, 0);
+        ctx.moveTo(0, -p.s * 0.5);
+        ctx.lineTo(0, p.s * 0.5);
+        ctx.stroke();
+      } else if (fx === 'hex') {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * TWO_PI;
+          const hx = Math.cos(a) * p.s * 0.5;
+          const hy = Math.sin(a) * p.s * 0.5;
+          if (k === 0) ctx.moveTo(hx, hy);
+          else ctx.lineTo(hx, hy);
+        }
+        ctx.closePath();
+        ctx.fill();
+      } else if (fx === 'lightning') {
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(-p.s * 0.65, -3);
+        ctx.lineTo(-p.s * 0.1, 1);
+        ctx.lineTo(p.s * 0.15, -2.5);
+        ctx.lineTo(p.s * 0.65, 3.5);
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.7);
+      }
+      ctx.restore();
+    }
+    if (fx === 'ink') {
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, 20, 0, TWO_PI);
+      ctx.stroke();
+    }
+  }
+}
+
+/**
+ * 5x7 建筑风像素点阵字体表（用于极速六十秒大号秒表像素数字，零模糊、绝对锐利）
+ */
+const PIXEL_FONT_5X7: Record<string, string[]> = {
+  '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
+  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  '5': ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
+  '6': ['01110', '10000', '11110', '10001', '10001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
+  '.': ['00', '00', '00', '00', '00', '11', '11'],
+  ':': ['00', '11', '11', '00', '11', '11', '00'],
+};
+
+function drawPixelMatrixText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  pixelSize: number,
+  color: string,
+  alpha: number
+): void {
+  const gap = Math.max(1.2, pixelSize * 0.18);
+  const step = pixelSize + gap;
+  const charGap = step * 1.15;
+
+  let totalCols = 0;
+  const glyphs: string[][] = [];
+  for (let i = 0; i < text.length; i++) {
+    const g = PIXEL_FONT_5X7[text[i]] || PIXEL_FONT_5X7['0'];
+    glyphs.push(g);
+    totalCols += g[0].length;
+  }
+
+  const totalW = totalCols * step + Math.max(0, glyphs.length - 1) * charGap - gap;
+  const totalH = 7 * step - gap;
+
+  let cursorX = centerX - totalW * 0.5;
+  const startY = centerY - totalH * 0.5;
+
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha;
+
+  for (let gi = 0; gi < glyphs.length; gi++) {
+    const g = glyphs[gi];
+    const cols = g[0].length;
+    for (let r = 0; r < g.length; r++) {
+      const row = g[r];
+      for (let c = 0; c < cols; c++) {
+        if (row[c] === '1') {
+          ctx.fillRect(cursorX + c * step, startY + r * step, pixelSize, pixelSize);
+        }
+      }
+    }
+    cursorX += cols * step + charGap;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * 渲染无尽模式「破层强化层」三等分独立视觉样式（1 / 2 / 3）
+ * - perk_1: 黑曜实心块 + 上下细白轨道 + 反色白底黑字「1」方标
+ * - perk_2: 纯白双框块 + 粗黑嵌套描边 + 醒目黑字「2」菱标
+ * - perk_3: 建筑横纹条码块 + 实心黑圆徽 + 醒目白字「3」圆标
+ */
+function drawPerkSlabSegment(
+  ctx: CanvasRenderingContext2D,
+  type: 'perk_1' | 'perk_2' | 'perk_3',
+  x0: number,
+  y: number,
+  segW: number,
+  h: number,
+  fgColor: string,
+  bgColor: string,
+  isTopActive: boolean
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y, segW, h);
+  ctx.clip();
+
+  const midX = x0 + segW * 0.5;
+  const midY = y + h * 0.5;
+
+  if (type === 'perk_1') {
+    // 样式 1：实心黑底 + 细白双轨道 + 醒目白标「1」
+    ctx.fillStyle = fgColor;
+    ctx.fillRect(x0, y, segW + 0.5, h);
+
+    ctx.strokeStyle = bgColor;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x0, y + 3);
+    ctx.lineTo(x0 + segW, y + 3);
+    ctx.moveTo(x0, y + h - 3);
+    ctx.lineTo(x0 + segW, y + h - 3);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    if (segW > 18) {
+      const badgeW = 14;
+      const badgeH = 12;
+      ctx.fillStyle = bgColor;
+      roundRectPath(ctx, midX - badgeW / 2, midY - badgeH / 2, badgeW, badgeH, 3);
+      ctx.fill();
+      ctx.fillStyle = fgColor;
+      ctx.font = '900 10px "JetBrains Mono", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('1', midX, midY + 0.5);
+    }
+  } else if (type === 'perk_2') {
+    // 样式 2：留白底 + 双层粗黑框 + 居中黑字「2」
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(x0, y, segW + 0.5, h);
+
+    ctx.strokeStyle = fgColor;
+    ctx.lineWidth = isTopActive ? 2.2 : 1.6;
+    ctx.strokeRect(x0 + 1.5, y + 2, Math.max(0, segW - 3), h - 4);
+
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 4.5, y + 4.5, Math.max(0, segW - 9), h - 9);
+    ctx.globalAlpha = 1;
+
+    if (segW > 18) {
+      ctx.fillStyle = fgColor;
+      ctx.font = '900 11px "JetBrains Mono", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('2', midX, midY + 0.5);
+    }
+  } else {
+    // 样式 3：建筑水平条纹底 + 实心黑圆徽「3」
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(x0, y, segW + 0.5, h);
+
+    ctx.strokeStyle = fgColor;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let ly = y + 3; ly <= y + h - 2; ly += 4) {
+      ctx.moveTo(x0, ly);
+      ctx.lineTo(x0 + segW, ly);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    if (segW > 18) {
+      ctx.fillStyle = fgColor;
+      ctx.beginPath();
+      ctx.arc(midX, midY, 6.8, 0, TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = bgColor;
+      ctx.font = '900 10px "JetBrains Mono", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('3', midX, midY + 0.5);
+    }
+  }
+
+  ctx.restore();
+}
+
