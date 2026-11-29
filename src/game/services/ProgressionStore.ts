@@ -8,6 +8,7 @@ import {
   getStageConfig,
   PHYSICS,
 } from '../config';
+import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRenderer';
 import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
   AchievementDef,
@@ -16,6 +17,7 @@ import type {
   EquippedLoadout,
   GameMode,
   HapticMode,
+  PerkClaimMode,
   PlatformBridge,
   PlayerProfile,
   RunRecord,
@@ -37,8 +39,9 @@ function createInitialProfile(): PlayerProfile {
     tutorialGoalScore: 0,
     hapticMode: 'strong',
     difficulty: 25,
-    towerLength: 55,
-    towerWidth: 50,
+    towerLength: DEFAULT_TOWER_LENGTH,
+    towerWidth: DEFAULT_TOWER_WIDTH,
+    perkClaimMode: 'manual',
     equipped: {
       orb: 'classic',
       fx: 'blocks',
@@ -124,11 +127,12 @@ export class ProgressionStore {
         towerLength:
           typeof parsed.towerLength === 'number'
             ? Math.max(0, Math.min(100, Math.round(parsed.towerLength)))
-            : 55,
+            : DEFAULT_TOWER_LENGTH,
         towerWidth:
           typeof parsed.towerWidth === 'number'
             ? Math.max(0, Math.min(100, Math.round(parsed.towerWidth)))
-            : 50,
+            : DEFAULT_TOWER_WIDTH,
+        perkClaimMode: parsed.perkClaimMode === 'auto' ? 'auto' : 'manual',
         equipped: {
           ...fallback.equipped,
           ...(parsed.equipped || {}),
@@ -254,6 +258,12 @@ export class ProgressionStore {
     const clamped = Math.max(0, Math.min(100, Math.round(val)));
     if (this.profile.towerWidth === clamped) return;
     this.profile.towerWidth = clamped;
+    this.save();
+  }
+
+  public setPerkClaimMode(mode: PerkClaimMode): void {
+    if (this.profile.perkClaimMode === mode) return;
+    this.profile.perkClaimMode = mode;
     this.save();
   }
 
@@ -486,11 +496,49 @@ export class ProgressionStore {
     perkCount: number;
     prevBest: number;
     reviveUsed: boolean;
+    isTutorialRun?: boolean;
   }): RunSummary {
     this.ensureDailyRollover();
     const prevUnlock = computeProgressiveUnlock(this.profile);
     const today = getTodayInfo();
     const s = this.profile.stats;
+
+    // 首次热身简易无尽模式：以最终停止分数设定将来目标，不触发成就系统、不污染正式纪录与生涯统计
+    if (input.isTutorialRun) {
+      const finalGoal = Math.max(15, Math.round(input.score));
+      this.profile.tutorialGoalScore = finalGoal;
+      let crystalsEarned = 0;
+      if (!this.profile.tutorialDone) {
+        this.profile.tutorialDone = true;
+        this.profile.crystals += 20;
+        crystalsEarned = 20;
+      }
+      this.save();
+      return {
+        mode: input.mode,
+        stageNumber: input.stageNumber,
+        stageTarget: input.stageTarget,
+        stageCleared: false,
+        runSeed: input.runSeed,
+        depth: input.depth,
+        score: input.score,
+        maxCombo: input.maxCombo,
+        nearMissCount: input.nearMissCount,
+        overdriveCount: input.overdriveCount,
+        starCount: input.starCount,
+        critCount: input.critCount,
+        shieldSaves: input.shieldSaves,
+        gateCount: input.gateCount,
+        gearCount: input.gearCount,
+        perkCount: input.perkCount,
+        prevBest: 0,
+        isNewBest: false,
+        canRevive: false,
+        reviveCost: PHYSICS.REVIVE_COST,
+        crystalsEarned,
+        newlyUnlockedAchievements: [],
+      };
+    }
 
     const diffProfile = getDifficultyProfile(this.profile.difficulty);
     let crystalsEarned = Math.round(

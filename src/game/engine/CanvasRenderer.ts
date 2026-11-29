@@ -104,34 +104,51 @@ export interface RenderState {
   towerWidth: number;
 }
 
+export const DEFAULT_TOWER_LENGTH = 65;
+export const DEFAULT_TOWER_WIDTH = 50;
+
 /**
  * 圆柱塔横向宽度计算：
- * - 自动适配横屏设备（横屏下不再局促在 308px，自然拓展出更具建筑张力的圆柱比例）
- * - 支持玩家在偏好设置中自由调节横向塔宽（0–100，默认 50）
+ * - 移动端竖屏：默认占屏宽约 66%，兼顾建筑体量感、分区可读性与两侧留白
+ * - PC/横屏：结合视口宽高比例收敛在修长优雅的建筑柱宽，避免宽屏过胖扁平
+ * - 支持玩家在偏好设置中自由调节横向塔宽（0–100，默认 50 对应 1.0x 基准比例）
  */
-export function getTowerWidth(vw: number, vh = 667, widthSetting = 50): number {
+export function getTowerWidth(
+  vw: number,
+  vh = 667,
+  widthSetting = DEFAULT_TOWER_WIDTH
+): number {
   const isLandscape = vw > vh * 1.15;
   const base = isLandscape
-    ? Math.min(Math.max(vw * 0.34, 286), Math.min(460, vw * 0.58))
-    : Math.min(Math.max(vw * 0.56, 210), 308);
-  const scale = 0.76 + (Math.max(0, Math.min(100, widthSetting)) / 100) * 0.56;
-  return Math.round(Math.max(176, Math.min(vw - 44, base * scale)));
+    ? Math.min(Math.max(Math.min(vw * 0.27, vh * 0.43), 248), Math.min(356, vw * 0.48))
+    : Math.min(Math.max(vw * 0.66, 224), Math.min(332, vw - 64));
+  const clamped = Math.max(0, Math.min(100, widthSetting));
+  const scale =
+    clamped <= 50
+      ? 0.74 + (clamped / 50) * 0.26
+      : 1.0 + ((clamped - 50) / 50) * 0.34;
+  return Math.round(Math.max(176, Math.min(vw - 36, base * scale)));
 }
 
 /**
  * 顶层板面纵坐标计算（决定整根塔柱在屏幕上的可见纵向长度）：
- * - 横屏设备（如平板/电脑/横屏手机）自动将落点上移，使塔身向下延展显著加长、不再短促
- * - 支持玩家自由调节纵向塔长（0–100，默认 55，数值越大塔柱越修长）
+ * - 默认整体更修长，竖屏与横屏均可一眼预判更多下方层数
+ * - 支持玩家自由调节纵向塔长（0–100，默认 65，数值越大塔柱越修长）
  */
-export function getSurfaceScreenY(vh: number, vw = 375, lengthSetting = 55): number {
+export function getSurfaceScreenY(
+  vh: number,
+  vw = 375,
+  lengthSetting = DEFAULT_TOWER_LENGTH
+): number {
   const isLandscape = vw > vh * 1.15;
   const clamped = Math.max(0, Math.min(100, lengthSetting));
   // lengthSetting 越大 -> surfaceY 越小 -> 塔身在屏幕内越修长
-  const baseRatio = isLandscape ? 0.26 : 0.38;
-  const offsetRatio = ((55 - clamped) / 100) * (isLandscape ? 0.2 : 0.22);
-  const minSafeTop = isLandscape ? Math.max(88, vh * 0.17) : Math.max(154, vh * 0.24);
-  const maxSafeTop = vh * (isLandscape ? 0.44 : 0.52);
-  return Math.round(Math.max(minSafeTop, Math.min(maxSafeTop, vh * (baseRatio + offsetRatio))));
+  const ratio = isLandscape
+    ? 0.34 - (clamped / 100) * 0.19
+    : 0.44 - (clamped / 100) * 0.25;
+  const minSafeTop = isLandscape ? Math.max(126, vh * 0.175) : Math.max(142, vh * 0.215);
+  const maxSafeTop = vh * (isLandscape ? 0.4 : 0.48);
+  return Math.round(Math.max(minSafeTop, Math.min(maxSafeTop, vh * ratio)));
 }
 
 // 简易图片缓存，避免每帧重新解码用户上传的球体图片

@@ -7,12 +7,14 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../game/engine/CanvasRenderer';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type {
   BackendAdapter,
   CustomThemeConfig,
   GameMode,
   HapticMode,
+  PerkClaimMode,
   PlayerProfile,
   ProgressiveUnlockState,
 } from '../game/types';
@@ -51,6 +53,7 @@ interface SecondaryHubProps {
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
+  onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onReplayTutorial: () => void;
 }
 
@@ -97,6 +100,7 @@ export function SecondaryHub({
   onChangeHaptic,
   onChangeTowerLength,
   onChangeTowerWidth,
+  onChangePerkClaimMode,
   onReplayTutorial,
 }: SecondaryHubProps) {
   const visibleTabs = HUB_TABS.filter((tab) => {
@@ -134,20 +138,60 @@ export function SecondaryHub({
     onChangeTab(next);
   };
 
+  const isSwipeBlockedTarget = (
+    target: EventTarget | null,
+    boundary: HTMLElement
+  ): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    if (
+      target.closest(
+        'input, textarea, select, [role="slider"], [data-no-tab-swipe]'
+      )
+    ) {
+      return true;
+    }
+    let node: HTMLElement | null = target;
+    while (node && node !== boundary) {
+      if (node.scrollWidth > node.clientWidth + 2) {
+        const style = window.getComputedStyle(node);
+        if (
+          style.overflowX === 'auto' ||
+          style.overflowX === 'scroll'
+        ) {
+          return true;
+        }
+      }
+      node = node.parentElement;
+    }
+    return false;
+  };
+
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    if (isSwipeBlockedTarget(e.target, e.currentTarget)) {
+      touchStartRef.current = null;
+      return;
+    }
     const t = e.touches[0];
     touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     const start = touchStartRef.current;
     touchStartRef.current = null;
     if (!start || e.changedTouches.length !== 1) return;
+    if (isSwipeBlockedTarget(e.target, e.currentTarget)) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
-    if (Math.abs(dx) >= 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
       if (dx < 0 && activeIdx < visibleTabs.length - 1) {
         handleSelectTab(visibleTabs[activeIdx + 1].id);
       } else if (dx > 0 && activeIdx > 0) {
@@ -185,6 +229,7 @@ export function SecondaryHub({
           ref={scrollRef}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
           className="mono-scroll flex-1 overflow-x-hidden overflow-y-auto px-5 py-5 sm:px-6 sm:py-6"
         >
           <div
@@ -244,12 +289,14 @@ export function SecondaryHub({
                 embedded
                 muted={muted}
                 hapticMode={profile.hapticMode}
-                towerLength={profile.towerLength ?? 55}
-                towerWidth={profile.towerWidth ?? 50}
+                towerLength={profile.towerLength ?? DEFAULT_TOWER_LENGTH}
+                towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
+                perkClaimMode={profile.perkClaimMode || 'manual'}
                 onToggleMute={onToggleMute}
                 onChangeHaptic={onChangeHaptic}
                 onChangeTowerLength={onChangeTowerLength}
                 onChangeTowerWidth={onChangeTowerWidth}
+                onChangePerkClaimMode={onChangePerkClaimMode}
                 onReplayTutorial={onReplayTutorial}
                 onClose={onClose}
               />

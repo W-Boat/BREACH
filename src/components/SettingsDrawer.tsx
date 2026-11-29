@@ -6,15 +6,21 @@ import {
   Smartphone,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PHYSICS } from '../game/config';
-import { getSurfaceScreenY, getTowerWidth } from '../game/engine/CanvasRenderer';
+import {
+  DEFAULT_TOWER_LENGTH,
+  DEFAULT_TOWER_WIDTH,
+  getSurfaceScreenY,
+  getTowerWidth,
+} from '../game/engine/CanvasRenderer';
 import {
   defaultPlatformBridge,
   getHapticCapabilityInfo,
 } from '../game/services/PlatformBridge';
-import type { HapticMode } from '../game/types';
+import type { HapticMode, PerkClaimMode } from '../game/types';
 import { DrawerShell } from './DrawerShell';
 
 interface SettingsDrawerProps {
@@ -22,11 +28,13 @@ interface SettingsDrawerProps {
   hapticMode: HapticMode;
   towerLength: number;
   towerWidth: number;
+  perkClaimMode: PerkClaimMode;
   embedded?: boolean;
   onToggleMute: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
+  onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onReplayTutorial: () => void;
   onClose: () => void;
 }
@@ -34,16 +42,16 @@ interface SettingsDrawerProps {
 type PreviewOrientation = 'auto' | 'portrait' | 'landscape';
 
 function getLengthLabel(val: number): string {
-  if (val < 25) return '紧凑';
-  if (val < 64) return '标准';
-  if (val < 88) return '修长';
+  if (val < 28) return '紧凑';
+  if (val < 54) return '适中';
+  if (val < 84) return '修长';
   return '满屏';
 }
 
 function getWidthLabel(val: number): string {
   if (val < 25) return '纤细';
-  if (val < 58) return '标准';
-  if (val < 82) return '宽幅';
+  if (val < 62) return '标准';
+  if (val < 84) return '宽幅';
   return '巨柱';
 }
 
@@ -220,11 +228,13 @@ export function SettingsDrawer({
   hapticMode,
   towerLength,
   towerWidth,
+  perkClaimMode,
   embedded = false,
   onToggleMute,
   onChangeHaptic,
   onChangeTowerLength,
   onChangeTowerWidth,
+  onChangePerkClaimMode,
   onReplayTutorial,
   onClose,
 }: SettingsDrawerProps) {
@@ -243,12 +253,12 @@ export function SettingsDrawer({
               <Maximize2 className="h-4 w-4 text-[#0A0A0A]" />
               <h3 className="text-sm font-extrabold text-[#0A0A0A]">塔身长度与横屏比例</h3>
             </div>
-            {(towerLength !== 55 || towerWidth !== 50) && (
+            {(towerLength !== DEFAULT_TOWER_LENGTH || towerWidth !== DEFAULT_TOWER_WIDTH) && (
               <button
                 type="button"
                 onClick={() => {
-                  onChangeTowerLength(55);
-                  onChangeTowerWidth(50);
+                  onChangeTowerLength(DEFAULT_TOWER_LENGTH);
+                  onChangeTowerWidth(DEFAULT_TOWER_WIDTH);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-neutral-500 transition-colors hover:bg-black/5 hover:text-[#0A0A0A] cursor-pointer"
               >
@@ -258,15 +268,15 @@ export function SettingsDrawer({
             )}
           </div>
           <p className="mt-1 text-xs text-neutral-500">
-            横屏下已自动拉长视野，拖动下方滑杆可直接在当前页面实时预览塔身比例
+            已按移动端与 PC 屏比例优化默认宽长，拖动滑杆可直接在当前页 1:1 实时预览
           </p>
 
           {/* 当前页面内 1:1 实时塔身比例预览 */}
           <TowerLivePreview towerLength={towerLength} towerWidth={towerWidth} />
 
-          <div className="mt-3.5 space-y-3">
+          <div className="mt-3.5 space-y-3" data-no-tab-swipe>
             {/* 纵向塔长 */}
-            <div>
+            <div data-no-tab-swipe>
               <div className="mb-1.5 flex items-center justify-between text-xs">
                 <span className="font-bold text-[#0A0A0A]">纵向塔长（可见层数）</span>
                 <span className="font-mono-num font-bold text-neutral-600">
@@ -281,14 +291,17 @@ export function SettingsDrawer({
                 aria-label="纵向塔长"
                 value={towerLength}
                 onChange={(e) => onChangeTowerLength(Number(e.target.value))}
-                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
               />
               <div className="mt-1.5 grid grid-cols-4 gap-1.5">
                 {[
                   { label: '紧凑', v: 15 },
-                  { label: '标准', v: 55 },
-                  { label: '修长', v: 78 },
-                  { label: '满屏', v: 98 },
+                  { label: '适中', v: 42 },
+                  { label: '修长', v: DEFAULT_TOWER_LENGTH },
+                  { label: '满屏', v: 96 },
                 ].map((preset) => {
                   const active = Math.abs(towerLength - preset.v) <= 8;
                   return (
@@ -310,9 +323,9 @@ export function SettingsDrawer({
             </div>
 
             {/* 横向塔宽 */}
-            <div className="pt-1">
+            <div className="pt-1" data-no-tab-swipe>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-[#0A0A0A]">横向塔宽（横屏适配）</span>
+                <span className="font-bold text-[#0A0A0A]">横向塔宽（移动端 / PC 自适应）</span>
                 <span className="font-mono-num font-bold text-neutral-600">
                   {getWidthLabel(towerWidth)} · {towerWidth}%
                 </span>
@@ -325,9 +338,56 @@ export function SettingsDrawer({
                 aria-label="横向塔宽"
                 value={towerWidth}
                 onChange={(e) => onChangeTowerWidth(Number(e.target.value))}
-                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
               />
             </div>
+          </div>
+        </div>
+
+        {/* 局内强化属性领取方式（手动自选 / 自动无感直穿） */}
+        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-[#0A0A0A]" />
+            <h3 className="text-sm font-extrabold text-[#0A0A0A]">强化属性领取方式</h3>
+          </div>
+          <p className="mt-1 text-xs text-neutral-500">
+            {perkClaimMode === 'auto'
+              ? '自动领取：连破经过强化层时直接砸穿并自动生效，零停顿彻底不打断进程'
+              : '手动自选：抵达强化层时轻弹防误触，长按刺破 1 / 2 / 3 对应分区，全程不暂停'}
+          </p>
+
+          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-black/10 bg-white p-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: 'calc((100% - 8px) / 2)',
+                transform: `translateX(${perkClaimMode === 'auto' ? 100 : 0}%)`,
+              }}
+            />
+            {(
+              [
+                { id: 'manual', label: '手动自选' },
+                { id: 'auto', label: '自动领取' },
+              ] as const
+            ).map((opt) => {
+              const active = perkClaimMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangePerkClaimMode(opt.id)}
+                  className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
+                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 

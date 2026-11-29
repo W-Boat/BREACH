@@ -1,47 +1,77 @@
-import type { RunPerkDef } from '../game/types';
+import { Hand, Zap } from 'lucide-react';
+import type { PerkClaimMode, RunPerkDef } from '../game/types';
 
 interface PerkSideLegendProps {
   choices: RunPerkDef[];
   focusedIndex: number;
   distance: number;
   chargeProgress: number;
+  claimMode: PerkClaimMode;
+  onToggleClaimMode: () => void;
 }
 
 /**
- * 局内非阻塞「破层强化」侧边说明卡（pointer-events-none，绝不打断游戏与按压操作）
- * - 移动端采用「首行：编号徽章 + 稀有标；次行：独占整宽完整技能名」布局，确保任何技能名在窄屏手机上 100% 显示完整不被截断
- * - 桌面端悬浮在塔身右侧，纵向三行展示完整技能名、定位标签与效果说明
+ * 局内非阻塞「破层强化」侧边说明卡（卡片区 pointer-events-none，仅顶部小切换钮可点，绝不打断游戏进程）
+ * - 支持局内随时一键切换「自动领取（直穿即得，彻底不断节奏）」与「手动自选（长按刺破 1/2/3 分区）」
+ * - 移动端采用「首行：编号徽章 + 稀有标；次行：独占整宽完整技能名」布局，任何技能名均完整显示
  */
 export function PerkSideLegend({
   choices,
   focusedIndex,
   distance,
   chargeProgress,
+  claimMode,
+  onToggleClaimMode,
 }: PerkSideLegendProps) {
   if (!choices || choices.length === 0) return null;
 
   const isOnSlab = distance === 0;
+  const isAuto = claimMode === 'auto';
+
+  const statusText = isAuto
+    ? isOnSlab
+      ? '自动领取 · 直接砸穿即得'
+      : `前方 ${distance} 层强化 · 自动直穿`
+    : isOnSlab
+    ? '强化层就位 · 长按刺破分区'
+    : `前方 ${distance} 层抵达强化层`;
 
   return (
     <aside
       aria-live="polite"
-      className="animate-dock-up pointer-events-none fixed inset-x-2.5 bottom-[max(14px,env(safe-area-inset-bottom))] z-20 flex flex-col items-center sm:inset-x-auto sm:top-1/2 sm:right-5 sm:bottom-auto sm:w-[244px] sm:-translate-y-1/2 sm:items-stretch"
+      className="animate-dock-up pointer-events-none fixed inset-x-2.5 bottom-[max(14px,env(safe-area-inset-bottom))] z-20 flex flex-col items-center sm:inset-x-auto sm:top-1/2 sm:right-5 sm:bottom-auto sm:w-[252px] sm:-translate-y-1/2 sm:items-stretch"
     >
-      {/* 顶部简洁提示头 */}
-      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--inv-bg)] px-3 py-1.5 text-[11px] font-bold text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.16)]">
-        <span>{isOnSlab ? '强化层就位 · 长按刺破所选分区' : `前方 ${distance} 层抵达强化层`}</span>
-        {isOnSlab && focusedIndex >= 0 && (
-          <span className="font-mono-num rounded bg-[var(--inv-fg)] px-1.5 py-0.5 text-[10px] font-black text-[var(--inv-bg)]">
-            {focusedIndex + 1}
-          </span>
-        )}
+      {/* 顶部简洁提示头 + 局内即时 自动/手动 切换胶囊 */}
+      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--inv-bg)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.16)]">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate">{statusText}</span>
+          {isOnSlab && focusedIndex >= 0 && (
+            <span className="font-mono-num shrink-0 rounded bg-[var(--inv-fg)] px-1.5 py-0.5 text-[10px] font-black text-[var(--inv-bg)]">
+              {focusedIndex + 1}
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleClaimMode();
+          }}
+          title={isAuto ? '当前自动领取，点击切换为手动自选' : '当前手动自选，点击切换为自动领取'}
+          className="pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--inv-fg)]/16 px-2 py-0.5 text-[10px] font-extrabold text-[var(--inv-fg)] transition-colors hover:bg-[var(--inv-fg)]/28 active:scale-95 cursor-pointer whitespace-nowrap"
+        >
+          {isAuto ? <Zap className="h-3 w-3" /> : <Hand className="h-3 w-3" />}
+          <span>{isAuto ? '自动' : '手动'}</span>
+        </button>
       </div>
 
       {/* 1 / 2 / 3 对应强化说明卡（移动端三列横向排布，桌面端三行纵向排布） */}
       <div className="grid w-full max-w-[520px] grid-cols-3 gap-1.5 sm:grid-cols-1 sm:gap-2">
         {choices.map((perk, idx) => {
           const isFocused = isOnSlab && focusedIndex === idx;
-          const chargingThis = isFocused && chargeProgress > 0.01;
+          const chargingThis = !isAuto && isFocused && chargeProgress > 0.01;
 
           return (
             <div
@@ -104,7 +134,7 @@ export function PerkSideLegend({
                 {perk.desc}
               </p>
 
-              {/* 长按刺破实时进度条 */}
+              {/* 手动模式长按刺破实时进度条 */}
               {chargingThis && (
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-current/20">
                   <div

@@ -137,7 +137,7 @@ export function TutorialOverlay({
         ) : (
           <>
             <div className="inline-flex items-center gap-2 rounded-full bg-[var(--inv-bg)] px-3.5 py-1 text-xs font-extrabold text-[var(--inv-fg)] shadow-[0_6px_16px_rgba(10,10,10,0.16)]">
-              <span>已锁定将来目标</span>
+              <span>当前热身得分</span>
               <span className="font-mono-num text-sm">{lockedGoal} 分</span>
             </div>
 
@@ -145,8 +145,9 @@ export function TutorialOverlay({
               遇到斜纹立刻松手！
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed font-medium text-[var(--muted)]">
-              松开手指即可在斜纹上安全弹跳；现在松手完成引导，正式冲刺超越你的{' '}
-              <strong className="font-mono-num text-[var(--fg)]">{lockedGoal} 分</strong> 目标
+              松开手指即可在斜纹上安全弹跳；松手后可继续热身冲分，满{' '}
+              <strong className="font-mono-num text-[var(--fg)]">500 分</strong>{' '}
+              自动停止并以最终得分锁定将来目标
             </p>
           </>
         )}

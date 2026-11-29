@@ -13,6 +13,7 @@ import type {
   EquippedLoadout,
   GameMode,
   GamePhase,
+  PerkClaimMode,
   PerkId,
   PlatformBridge,
   RunPerkDef,
@@ -23,6 +24,8 @@ import type {
 } from '../types';
 import {
   CanvasRenderer,
+  DEFAULT_TOWER_LENGTH,
+  DEFAULT_TOWER_WIDTH,
   getSurfaceScreenY,
   getTowerWidth,
   type FloatTextEffect,
@@ -77,6 +80,7 @@ export class GameEngine {
   private runSeed = 0;
   private phase: GamePhase = 'PLAYING';
   private tutorialStep: TutorialStep = 'OFF';
+  private isTutorialRun = false;
   private isPausedByModal = false;
 
   // Input & Rhythm
@@ -88,8 +92,9 @@ export class GameEngine {
   private peakDropWindow = 0;
   private globalDir = 1; // 转向齿轮会翻转此值
   private difficulty = 25;
-  private towerLength = 55;
-  private towerWidth = 50;
+  private towerLength = DEFAULT_TOWER_LENGTH;
+  private towerWidth = DEFAULT_TOWER_WIDTH;
+  private perkClaimMode: PerkClaimMode = 'manual';
 
   // Roguelike Perks (无尽破层局内三等分板面无缝强化)
   private activePerks: PerkId[] = [];
@@ -180,8 +185,9 @@ export class GameEngine {
     const initProfile = store.getProfile();
     this.loadout = initProfile.equipped;
     this.difficulty = initProfile.difficulty ?? 25;
-    this.towerLength = initProfile.towerLength ?? 55;
-    this.towerWidth = initProfile.towerWidth ?? 50;
+    this.towerLength = initProfile.towerLength ?? DEFAULT_TOWER_LENGTH;
+    this.towerWidth = initProfile.towerWidth ?? DEFAULT_TOWER_WIDTH;
+    this.perkClaimMode = initProfile.perkClaimMode === 'auto' ? 'auto' : 'manual';
 
     this.resize();
   }
@@ -241,6 +247,10 @@ export class GameEngine {
     this.towerWidth = Math.max(0, Math.min(100, Math.round(width)));
   }
 
+  public setPerkClaimMode(mode: PerkClaimMode): void {
+    this.perkClaimMode = mode === 'auto' ? 'auto' : 'manual';
+  }
+
   public setDifficulty(level: number): void {
     const clamped = Math.max(0, Math.min(100, Math.round(level)));
     if (this.difficulty === clamped) return;
@@ -291,6 +301,7 @@ export class GameEngine {
       this.stageName = '';
     }
 
+    this.isTutorialRun = asTutorial;
     if (!asTutorial) {
       this.tutorialStep = 'OFF';
     }
@@ -465,7 +476,11 @@ export class GameEngine {
     this.sound.ensureContext();
     if (this.isPausedByModal) return;
     if (this.phase !== 'PLAYING') return;
-    if (this.inputLockedUntilRelease) return;
+    // 仅在教学第 2 步等待松手确认时拦截重按；正式对局中每一次新的按下都必须 100% 即时响应，绝不卡死首按！
+    if (this.tutorialStep === 'RELEASE_DODGE' && this.inputLockedUntilRelease) {
+      return;
+    }
+    this.inputLockedUntilRelease = false;
 
     if (!this.hasStartedAction) {
       this.hasStartedAction = true;
@@ -477,10 +492,10 @@ export class GameEngine {
       this.pendingTapStrike = false;
       this.holdStartedAt = performance.now();
       this.smashedThisHold = 0;
-      // 第一帧瞬间给予高速下劈初速度与弹性拉伸，同时在真实手势事件内直接触发触感震动（兼容 iOS Taptic 与 Android 激活）
-      this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED * 0.92);
-      this.orbScaleX = 0.85;
-      this.orbScaleY = 1.2;
+      // 首帧全速下劈初速度 + 即时弹性压缩，极速跟手零迟滞
+      this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED);
+      this.orbScaleX = 0.84;
+      this.orbScaleY = 1.22;
       this.platform.vibrate('light');
       if (this.tutorialStep !== 'OFF') {
         this.emitHud(true);
@@ -492,7 +507,7 @@ export class GameEngine {
     const wasLocked = this.inputLockedUntilRelease;
     this.inputLockedUntilRelease = false;
 
-    // 新手教程第 2 步：从第 1 步长按连破滑出斜纹后及时松手（或试触斜纹后松手）-> 锁定目标分并进入正式挑战！
+    // 新手教程第 2 步：从第 1 步长按连破滑出斜纹后及时松手（或试触斜纹后松手）-> 进入热身简易无尽（满 500 分自动收官锁定最终目标）
     if (this.tutorialStep === 'RELEASE_DODGE' && (this.isHolding || wasLocked)) {
       this.isHolding = false;
       this.pendingTapStrike = false;
@@ -502,20 +517,22 @@ export class GameEngine {
       const goalScore = Math.max(15, this.score);
       this.tutorialStep = 'OFF';
       this.store.markTutorialDone(goalScore);
-      this.callbacks.onTutorialComplete(goalScore);
       this.sound.playNewBest();
       this.platform.vibrate('medium');
       this.spawnFloatText(
-        `目标锁定 ${goalScore} 分 · 开始挑战`,
+        '继续热身 · 500 分自动锁定目标',
         this.vw * 0.5,
         this.getSurfaceY() - 56,
         true
       );
+      this.callbacks.onToast?.('热身无尽开始：满 500 分自动停止，以最终分锁定目标');
       const activeSlab = this.slabs[this.activeIndex];
       if (activeSlab) {
         const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
-        if (surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS) < 28 && this.orbVy > 0) {
+        if (surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS) < 34 && this.orbVy > 0) {
           this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+        } else if (this.orbVy > 180) {
+          this.orbVy = 180;
         }
       }
       this.emitHud(true);
@@ -525,11 +542,12 @@ export class GameEngine {
     if (!this.isHolding) return;
 
     const holdDuration = performance.now() - this.holdStartedAt;
+    const smashedBeforeRelease = this.smashedThisHold;
 
-    // 精准单点缓冲：如果玩家快速轻点（还没来得及撞到板面就松手），自动补完这一记干脆利落的单层狙击下砸！
+    // 极短轻点缓冲（仅 95ms 内超快单点才补完单层狙击；超过 95ms 松手则立刻急停避险，跟手不滑步！）
     if (
-      this.smashedThisHold === 0 &&
-      holdDuration < 220 &&
+      smashedBeforeRelease === 0 &&
+      holdDuration < 95 &&
       this.phase === 'PLAYING' &&
       this.tutorialStep === 'OFF'
     ) {
@@ -547,12 +565,17 @@ export class GameEngine {
     this.siphonComboAwarded = false;
     this.smashedThisHold = 0;
 
+    // 松手即刻制动：刚砸过板面或贴近板面时瞬间清脆弹起，高空取消下劈则立刻刹住下坠惯性，绝不“滑多一层”
     const activeSlab = this.slabs[this.activeIndex];
-    if (activeSlab) {
-      const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
-      if (surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS) < 22 && this.orbVy > 0) {
-        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.84;
+    if (activeSlab && this.orbVy > 0) {
+      const distAbove = activeSlab.index * PHYSICS.SLAB_PITCH - (this.orbY + PHYSICS.ORB_RADIUS);
+      if (smashedBeforeRelease > 0 || distAbove < 34) {
+        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
+        this.orbScaleX = 1.16;
+        this.orbScaleY = 0.86;
         this.platform.vibrate('light');
+      } else {
+        this.orbVy = Math.min(this.orbVy, 180);
       }
     }
     this.emitHud(true);
@@ -807,13 +830,22 @@ export class GameEngine {
       this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.54, 2.4, 'overdrive');
       this.activeIndex += 1;
       this.ensureSlabsAhead();
-      if (this.tutorialStep === 'OFF' && this.mode !== 'stage' && this.depth > this.bestDepth) {
+      if (
+        !this.isTutorialRun &&
+        this.tutorialStep === 'OFF' &&
+        this.mode !== 'stage' &&
+        this.depth > this.bestDepth
+      ) {
         this.bestDepth = this.depth;
         if (this.prevBestAtRunStart > 0 && !this.passedBestLine) {
           this.passedBestLine = true;
           this.sound.playNewBest();
           this.spawnFloatText('刷新纪录', this.vw * 0.5, this.getSurfaceY() - 78, true);
         }
+      }
+      if (this.isTutorialRun && this.score >= 500) {
+        this.finishTutorialAutoStop();
+        break;
       }
       if (this.mode === 'stage' && this.stageTarget > 0 && this.depth >= this.stageTarget) {
         this.triggerStageClear();
@@ -922,7 +954,7 @@ export class GameEngine {
     return Math.round(base * diffMult * perkMult);
   }
 
-  private activatePerkFromSlab(slab: Slab, slotIdx: number): void {
+  private activatePerkFromSlab(slab: Slab, slotIdx: number, autoClaim = false): void {
     this.ensurePerkChoicesAssigned();
     const chosen = slab.perkChoices?.[slotIdx];
     if (!chosen) return;
@@ -936,7 +968,7 @@ export class GameEngine {
     this.sound.playNewBest();
     this.platform.vibrate('burst');
     this.spawnFloatText(
-      `已选 ${slotIdx + 1} · ${chosen.name}`,
+      autoClaim ? `自动强化 · ${chosen.name}` : `已选 ${slotIdx + 1} · ${chosen.name}`,
       this.vw * 0.5,
       this.getSurfaceY() - 60,
       true
@@ -1018,8 +1050,13 @@ export class GameEngine {
       this.waveBannerTimer = 2.4;
     }
 
-    // 刷新个人纪录实时提示
-    if (this.tutorialStep === 'OFF' && this.mode !== 'stage' && this.depth > this.bestDepth) {
+    // 刷新个人纪录实时提示（热身简易局不触发纪录提示）
+    if (
+      !this.isTutorialRun &&
+      this.tutorialStep === 'OFF' &&
+      this.mode !== 'stage' &&
+      this.depth > this.bestDepth
+    ) {
       this.bestDepth = this.depth;
       if (this.prevBestAtRunStart > 0 && !this.passedBestLine) {
         this.passedBestLine = true;
@@ -1109,7 +1146,7 @@ export class GameEngine {
       this.spawnFloatText('时停蓄能 · 慢动作', cx, surfaceY - 64, false);
     }
 
-    // 精简 2 步教程：一口气爽砸 12 层黑块后，弹起面对正前斜纹，锁定热身目标分并引导松手！
+    // 精简 2 步教程：一口气爽砸 12 层黑块后，弹起面对正前斜纹，引导松手！
     if (this.tutorialStep === 'HOLD_SMASH' && this.depth >= 12) {
       this.tutorialStep = 'RELEASE_DODGE';
       if (this.isOverdrive) {
@@ -1119,17 +1156,24 @@ export class GameEngine {
         this.callbacks.onOverdriveChange(false);
         this.sound.stopOverdriveDrone();
       }
+      const wasHolding = this.isHolding;
       this.isHolding = false;
       this.pendingTapStrike = false;
-      this.inputLockedUntilRelease = true;
+      this.inputLockedUntilRelease = wasHolding;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.94;
       this.spawnFloatText(
-        `已锁定目标 ${this.score} 分`,
+        '遇到斜纹 · 立刻松手',
         this.vw * 0.5,
         this.getSurfaceY() - 56,
         true
       );
       this.emitHud(true);
+      return;
+    }
+
+    // 首次特别简单的无尽热身模式：达到 500 分后自动停止，以最终停止分数锁定目标，不触发成就系统
+    if (this.isTutorialRun && this.score >= 500) {
+      this.finishTutorialAutoStop();
       return;
     }
 
@@ -1140,6 +1184,30 @@ export class GameEngine {
     }
 
     this.emitHud(true);
+  }
+
+  private finishTutorialAutoStop(): void {
+    this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.inputLockedUntilRelease = false;
+    this.isOverdrive = false;
+    this.overdriveTimer = 0;
+    this.overdriveCharge = 0;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.9;
+    this.callbacks.onOverdriveChange(false);
+    this.sound.stopOverdriveDrone();
+    this.sound.playStageClear();
+    this.platform.vibrate('burst');
+    this.addScreenShake(7, 0.2);
+    this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, this.getTowerW() * 0.82, 3.0, 'overdrive');
+    this.spawnFloatText(
+      `热身达 ${this.score} 分 · 目标锁定`,
+      this.vw * 0.5,
+      this.getSurfaceY() - 62,
+      true
+    );
+    this.callbacks.onTutorialComplete(this.score);
+    this.finishRunAsGameOver();
   }
 
   private triggerStageClear(): void {
@@ -1183,10 +1251,12 @@ export class GameEngine {
   }
 
   private triggerFatalImpact(): void {
+    const wasHolding = this.isHolding;
+
     // 教学第 2 步误触斜纹：弹起提示松手
     if (this.tutorialStep !== 'OFF') {
       this.isHolding = false;
-      this.inputLockedUntilRelease = true;
+      this.inputLockedUntilRelease = wasHolding;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
       this.sound.playPenalty();
       this.platform.vibrate('medium');
@@ -1199,7 +1269,7 @@ export class GameEngine {
       this.shieldCharges -= 1;
       this.shieldSaves += 1;
       this.isHolding = false;
-      this.inputLockedUntilRelease = true;
+      this.inputLockedUntilRelease = wasHolding;
       this.invulnTimer = 1.25;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 1.08;
       this.sound.playShieldDeflect();
@@ -1221,7 +1291,7 @@ export class GameEngine {
       this.lastStandUsed = true;
       this.shieldSaves += 1;
       this.isHolding = false;
-      this.inputLockedUntilRelease = true;
+      this.inputLockedUntilRelease = wasHolding;
       this.invulnTimer = 0.7;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.92;
       this.isOverdrive = true;
@@ -1249,7 +1319,7 @@ export class GameEngine {
       this.siphonComboAwarded = false;
       this.overdriveCharge = 0;
       this.isHolding = false;
-      this.inputLockedUntilRelease = true;
+      this.inputLockedUntilRelease = wasHolding;
       this.invulnTimer = 0.65;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
       this.sound.playPenalty();
@@ -1267,7 +1337,7 @@ export class GameEngine {
     this.phase = 'HITSTOP';
     this.hitstopTimer = PHYSICS.HITSTOP_DURATION;
     this.isHolding = false;
-    this.inputLockedUntilRelease = true;
+    this.inputLockedUntilRelease = wasHolding;
     this.callbacks.onOverdriveChange(false);
     this.sound.stopOverdriveDrone();
     this.platform.vibrate('heavy');
@@ -1278,6 +1348,8 @@ export class GameEngine {
   private finishRunAsGameOver(): void {
     this.phase = 'GAMEOVER';
     this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.inputLockedUntilRelease = false;
     this.isOverdrive = false;
     this.callbacks.onOverdriveChange(false);
     this.sound.stopOverdriveDrone();
@@ -1301,6 +1373,7 @@ export class GameEngine {
       perkCount: this.activePerks.length,
       prevBest: this.prevBestAtRunStart,
       reviveUsed: this.reviveUsed,
+      isTutorialRun: this.isTutorialRun,
     });
 
     this.emitHud(true);
@@ -1435,9 +1508,10 @@ export class GameEngine {
         this.overdriveTimer = 0;
         this.overdriveCharge = 0;
         this.overdriveCooldown = getDifficultyProfile(this.difficulty).overdriveCooldown;
+        const wasHolding = this.isHolding;
         this.isHolding = false;
         this.pendingTapStrike = false;
-        this.inputLockedUntilRelease = true; // 强制松手重新判断下一段机关！
+        this.inputLockedUntilRelease = wasHolding; // 仅在当前正按住时拦截持续连按，已松手时绝不锁死下次按下！
         this.combo = 0;
         this.siphonComboAwarded = false;
         if (this.hasPerk('phantom_step')) {
@@ -1514,15 +1588,36 @@ export class GameEngine {
           this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
         );
 
-        // 无尽模式三等分「强化层」：防误触弹起 + 长按 0.22s 刺破选定分区（1 / 2 / 3），全程不暂停游戏！
+        // 无尽模式三等分「强化层」：支持自动无感直穿领取 / 手动长按 0.22s 刺破 1/2/3 分区，全程绝不暂停游戏！
         if (onPerkSlab) {
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+          const slotIdx =
+            hitSeg.type === 'perk_1' ? 0 : hitSeg.type === 'perk_2' ? 1 : 2;
 
-          // 如果是从上一层一路按住连砸下来，先轻弹一次，避免没看清说明就误穿！
+          // 自动领取模式：彻底不打断进程！零弹起、零蓄力、零断连，一气呵成直接砸穿并自动领取当前命中分区强化
+          if (this.perkClaimMode === 'auto') {
+            this.perkChargeProgress = 0;
+            this.perkChargingSlot = -1;
+            this.peakDropWindow = 0;
+            this.activatePerkFromSlab(activeSlab, slotIdx, true);
+            this.smashActiveSlab(activeSlab, hitSeg.type, isCritDive);
+            if (wasTapStrike && this.phase === 'PLAYING') {
+              this.pendingTapStrike = false;
+              this.combo = 0;
+              this.siphonComboAwarded = false;
+              this.smashedThisHold = 0;
+              this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+              this.emitHud(true);
+            }
+            return;
+          }
+
+          // 手动自选模式：如果从上一层一路按住连砸下来，先轻弹一次防误穿，再长按 0.22s 刺破心仪分区
           if (this.smashedThisHold > 0 || wasTapStrike) {
+            const wasHolding = this.isHolding;
             this.isHolding = false;
             this.pendingTapStrike = false;
-            this.inputLockedUntilRelease = this.smashedThisHold > 0;
+            this.inputLockedUntilRelease = wasHolding && this.smashedThisHold > 0;
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
             this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
@@ -1535,8 +1630,6 @@ export class GameEngine {
             return;
           }
 
-          const slotIdx =
-            hitSeg.type === 'perk_1' ? 0 : hitSeg.type === 'perk_2' ? 1 : 2;
           if (this.perkChargingSlot !== -1 && this.perkChargingSlot !== slotIdx) {
             this.perkChargeProgress = Math.max(0, this.perkChargeProgress * 0.35);
           }
@@ -1550,7 +1643,7 @@ export class GameEngine {
           if (this.perkChargeProgress >= 1) {
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
-            this.activatePerkFromSlab(activeSlab, slotIdx);
+            this.activatePerkFromSlab(activeSlab, slotIdx, false);
             this.smashActiveSlab(activeSlab, hitSeg.type, true);
           }
           return;
@@ -1577,11 +1670,12 @@ export class GameEngine {
           for (const seg of activeSlab.segments) {
             if (seg.type === 'armor') seg.hp = 1;
           }
+          const wasHolding = this.isHolding;
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
           this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.64;
           this.isHolding = false;
           this.pendingTapStrike = false;
-          this.inputLockedUntilRelease = true;
+          this.inputLockedUntilRelease = wasHolding;
           this.orbScaleX = 1.3;
           this.orbScaleY = 0.7;
           this.sound.playArmorCrack();
@@ -1654,7 +1748,7 @@ export class GameEngine {
     }
 
     const targetCamY = this.activeIndex * PHYSICS.SLAB_PITCH;
-    this.camY += (targetCamY - this.camY) * (1 - Math.exp(-18 * dt));
+    this.camY += (targetCamY - this.camY) * (1 - Math.exp(-26 * dt));
   }
 
   private render(): void {

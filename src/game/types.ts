@@ -224,6 +224,8 @@ export interface PlayerStats {
   highestStageCleared: number;
 }
 
+export type PerkClaimMode = 'auto' | 'manual';
+
 export interface PlayerProfile {
   playerId: string;
   nickname: string;
@@ -234,6 +236,7 @@ export interface PlayerProfile {
   difficulty: number;
   towerLength: number;
   towerWidth: number;
+  perkClaimMode: PerkClaimMode;
   equipped: EquippedLoadout;
   unlockedSkins: string[];
   unlockedAchievements: string[];

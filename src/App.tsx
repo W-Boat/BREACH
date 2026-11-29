@@ -12,6 +12,7 @@ import {
   getDifficultyProfile,
   MODE_LIST,
 } from './game/config';
+import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from './game/engine/CanvasRenderer';
 import { GameEngine } from './game/engine/GameEngine';
 import { createBackendService } from './game/services/BackendService';
 import { defaultPlatformBridge } from './game/services/PlatformBridge';
@@ -21,6 +22,7 @@ import type {
   EngineHudSnapshot,
   GameMode,
   HapticMode,
+  PerkClaimMode,
   PlayerProfile,
   RunSummary,
 } from './game/types';
@@ -101,6 +103,8 @@ export default function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const activeKeysRef = useRef<Set<string>>(new Set());
   const modalReadyAtRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
   const lastDiffTierRef = useRef<number>(
@@ -138,7 +142,11 @@ export default function App() {
       services.platform.setHapticMode(next.hapticMode);
       engineRef.current?.setLoadout(next.equipped);
       engineRef.current?.setDifficulty(next.difficulty ?? 25);
-      engineRef.current?.setTowerGeometry(next.towerLength ?? 55, next.towerWidth ?? 50);
+      engineRef.current?.setTowerGeometry(
+        next.towerLength ?? DEFAULT_TOWER_LENGTH,
+        next.towerWidth ?? DEFAULT_TOWER_WIDTH
+      );
+      engineRef.current?.setPerkClaimMode(next.perkClaimMode === 'auto' ? 'auto' : 'manual');
     });
     return unsubscribe;
   }, [services.store, services.platform]);
@@ -164,7 +172,7 @@ export default function App() {
         onTutorialComplete: (goalScore) => {
           showToast(
             goalScore > 0
-              ? `引导完成 · 已锁定目标 ${goalScore} 分，奖励 +20 碎晶`
+              ? `热身达 ${goalScore} 分自动停止 · 已锁定将来目标`
               : '已跳过引导，奖励 +20 碎晶'
           );
         },
@@ -183,25 +191,37 @@ export default function App() {
     engine.startLoop();
 
     const handleResize = () => engine.resize();
-    const handlePointerUp = () => engine.endHold();
-    const handleBlur = () => engine.endHold();
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!activePointersRef.current.has(e.pointerId)) return;
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size === 0 && activeKeysRef.current.size === 0) {
+        engine.endHold();
+      }
+    };
+    const handleReleaseAll = () => {
+      activePointersRef.current.clear();
+      activeKeysRef.current.clear();
+      engine.endHold();
+    };
     const handleVisibility = () => {
-      if (document.hidden) engine.endHold();
+      if (document.hidden) handleReleaseAll();
     };
 
     window.addEventListener('resize', handleResize);
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerUp);
-    window.addEventListener('blur', handleBlur);
+    window.addEventListener('blur', handleReleaseAll);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
-      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('blur', handleReleaseAll);
       document.removeEventListener('visibilitychange', handleVisibility);
       document.body.classList.remove('overdrive-active');
+      activePointersRef.current.clear();
+      activeKeysRef.current.clear();
       engine.destroy();
       engineRef.current = null;
     };
@@ -240,6 +260,7 @@ export default function App() {
           }
           return;
         }
+        activeKeysRef.current.add(e.code);
         engineRef.current?.beginHold();
       }
     };
@@ -247,7 +268,10 @@ export default function App() {
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'ArrowDown') {
         e.preventDefault();
-        engineRef.current?.endHold();
+        activeKeysRef.current.delete(e.code);
+        if (activeKeysRef.current.size === 0 && activePointersRef.current.size === 0) {
+          engineRef.current?.endHold();
+        }
       }
     };
 
@@ -314,6 +338,23 @@ export default function App() {
     },
     [services.store]
   );
+
+  const handleChangePerkClaimMode = useCallback(
+    (mode: PerkClaimMode) => {
+      services.store.setPerkClaimMode(mode);
+      showToast(
+        mode === 'auto'
+          ? '强化已切为自动领取：砸穿即生效，不打断进程'
+          : '强化已切为手动自选：长按刺破 1 / 2 / 3 分区'
+      );
+    },
+    [services.store, showToast]
+  );
+
+  const handleTogglePerkClaimMode = useCallback(() => {
+    const next: PerkClaimMode = profile.perkClaimMode === 'auto' ? 'manual' : 'auto';
+    handleChangePerkClaimMode(next);
+  }, [profile.perkClaimMode, handleChangePerkClaimMode]);
 
   const handleReplayTutorial = useCallback(() => {
     setSummary(null);
@@ -443,9 +484,36 @@ export default function App() {
         aria-label="破层游戏主画布"
         className="game-canvas"
         onPointerDown={(e) => {
-          if (e.button !== undefined && e.button !== 0) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
           e.preventDefault();
+          activePointersRef.current.add(e.pointerId);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic or unsupported pointer capture
+          }
           engineRef.current?.beginHold();
+        }}
+        onPointerUp={(e) => {
+          if (!activePointersRef.current.has(e.pointerId)) return;
+          activePointersRef.current.delete(e.pointerId);
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+          if (activePointersRef.current.size === 0 && activeKeysRef.current.size === 0) {
+            engineRef.current?.endHold();
+          }
+        }}
+        onPointerCancel={(e) => {
+          if (!activePointersRef.current.has(e.pointerId)) return;
+          activePointersRef.current.delete(e.pointerId);
+          if (activePointersRef.current.size === 0 && activeKeysRef.current.size === 0) {
+            engineRef.current?.endHold();
+          }
         }}
         onContextMenu={(e) => e.preventDefault()}
       />
@@ -484,7 +552,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 无尽模式非阻塞三等分强化侧边说明（游戏全程不暂停，看说明直接长按刺破 1/2/3 分区） */}
+      {/* 无尽模式非阻塞三等分强化侧边说明（支持局内即时切换 自动/手动 领取，全程绝不暂停） */}
       {hud.phase === 'PLAYING' &&
         hud.tutorialStep === 'OFF' &&
         (hud.activePerkChoices?.length ?? 0) > 0 && (
@@ -493,6 +561,8 @@ export default function App() {
             focusedIndex={hud.focusedPerkIndex}
             distance={hud.perkSlabDistance}
             chargeProgress={hud.perkChargeProgress}
+            claimMode={profile.perkClaimMode || 'manual'}
+            onToggleClaimMode={handleTogglePerkClaimMode}
           />
         )}
 
@@ -552,6 +622,7 @@ export default function App() {
           onChangeHaptic={handleChangeHaptic}
           onChangeTowerLength={handleChangeTowerLength}
           onChangeTowerWidth={handleChangeTowerWidth}
+          onChangePerkClaimMode={handleChangePerkClaimMode}
           onReplayTutorial={handleReplayTutorial}
         />
       )}
