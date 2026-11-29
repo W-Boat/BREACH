@@ -225,6 +225,7 @@ export interface PlayerStats {
 }
 
 export type PerkClaimMode = 'auto' | 'manual';
+export type HudBuffLayout = 'merged' | 'split';
 
 export interface PlayerProfile {
   playerId: string;
@@ -237,6 +238,7 @@ export interface PlayerProfile {
   towerLength: number;
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
+  hudBuffLayout: HudBuffLayout;
   equipped: EquippedLoadout;
   unlockedSkins: string[];
   unlockedAchievements: string[];

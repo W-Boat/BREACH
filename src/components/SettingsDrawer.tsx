@@ -1,5 +1,6 @@
 import {
   HelpCircle,
+  LayoutGrid,
   Maximize2,
   Monitor,
   RotateCcw,
@@ -9,7 +10,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { PHYSICS } from '../game/config';
+import { APP_VERSION, PHYSICS } from '../game/config';
 import {
   DEFAULT_TOWER_LENGTH,
   DEFAULT_TOWER_WIDTH,
@@ -20,7 +21,7 @@ import {
   defaultPlatformBridge,
   getHapticCapabilityInfo,
 } from '../game/services/PlatformBridge';
-import type { HapticMode, PerkClaimMode } from '../game/types';
+import type { HapticMode, HudBuffLayout, PerkClaimMode } from '../game/types';
 import { DrawerShell } from './DrawerShell';
 
 interface SettingsDrawerProps {
@@ -29,12 +30,14 @@ interface SettingsDrawerProps {
   towerLength: number;
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
+  hudBuffLayout: HudBuffLayout;
   embedded?: boolean;
   onToggleMute: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
+  onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
   onReplayTutorial: () => void;
   onClose: () => void;
 }
@@ -229,12 +232,14 @@ export function SettingsDrawer({
   towerLength,
   towerWidth,
   perkClaimMode,
+  hudBuffLayout,
   embedded = false,
   onToggleMute,
   onChangeHaptic,
   onChangeTowerLength,
   onChangeTowerWidth,
   onChangePerkClaimMode,
+  onChangeHudBuffLayout,
   onReplayTutorial,
   onClose,
 }: SettingsDrawerProps) {
@@ -391,6 +396,50 @@ export function SettingsDrawer({
           </div>
         </div>
 
+        {/* 顶部状态与 Buff 显示方式（合并固定单行 +N 气泡 / 分离双栏） */}
+        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+          <div className="flex items-center gap-2">
+            <LayoutGrid className="h-4 w-4 text-[#0A0A0A]" />
+            <h3 className="text-sm font-extrabold text-[#0A0A0A]">顶部 Buff 显示方式</h3>
+          </div>
+          <p className="mt-1 text-xs text-neutral-500">
+            {hudBuffLayout === 'merged'
+              ? '合并固定：将动态状态与当前强化合并为顶部单行（显示最新 3 个 + 圆形 +N 气泡），不遮挡下方方形击中反馈'
+              : '分离双栏：顶部固定栏显示最新 3 个强化 +N 气泡，下方居中独立展示圆形跳动状态胶囊'}
+          </p>
+
+          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-black/10 bg-white p-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: 'calc((100% - 8px) / 2)',
+                transform: `translateX(${hudBuffLayout === 'split' ? 100 : 0}%)`,
+              }}
+            />
+            {(
+              [
+                { id: 'merged', label: '合并固定' },
+                { id: 'split', label: '分离双栏' },
+              ] as const
+            ).map((opt) => {
+              const active = hudBuffLayout === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeHudBuffLayout(opt.id)}
+                  className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
+                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* 震动反馈档位（支持强震动 + 一键实测 + 浏览器权限说明） */}
         <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
           <div className="flex items-center justify-between gap-2">
@@ -510,6 +559,14 @@ export function SettingsDrawer({
             </div>
             <span className="text-xs font-bold text-[#0A0A0A]">开始</span>
           </button>
+        </div>
+
+        {/* 极简版本信息底栏 */}
+        <div className="flex items-center justify-between rounded-2xl border border-black/8 bg-neutral-50/70 px-4 py-2.5 text-xs">
+          <span className="font-bold text-neutral-500">当前版本</span>
+          <span className="font-mono-num rounded-md bg-black/[0.06] px-2 py-0.5 font-extrabold text-[#0A0A0A]">
+            破层 {APP_VERSION}
+          </span>
         </div>
       </div>
     </DrawerShell>

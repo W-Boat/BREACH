@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomDock, type DrawerType } from './components/BottomDock';
+import { ComboFeedbackLayer } from './components/ComboFeedbackLayer';
 import { GameOverModal } from './components/GameOverModal';
 import { PerkSideLegend } from './components/PerkSideLegend';
 import { SecondaryHub } from './components/SecondaryHub';
@@ -22,6 +23,7 @@ import type {
   EngineHudSnapshot,
   GameMode,
   HapticMode,
+  HudBuffLayout,
   PerkClaimMode,
   PlayerProfile,
   RunSummary,
@@ -356,6 +358,18 @@ export default function App() {
     handleChangePerkClaimMode(next);
   }, [profile.perkClaimMode, handleChangePerkClaimMode]);
 
+  const handleChangeHudBuffLayout = useCallback(
+    (layout: HudBuffLayout) => {
+      services.store.setHudBuffLayout(layout);
+      showToast(
+        layout === 'merged'
+          ? '顶部 Buff 已合并固定（最新 3 项 +N 气泡）'
+          : '顶部 Buff 已切为分离双栏显示'
+      );
+    },
+    [services.store, showToast]
+  );
+
   const handleReplayTutorial = useCallback(() => {
     setSummary(null);
     setActiveDrawer(null);
@@ -518,6 +532,13 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
       />
 
+      {/* 高连击（>10）屏幕边缘微震动与缩放节奏光效层 */}
+      <ComboFeedbackLayer
+        combo={hud.combo}
+        isOverdrive={hud.isOverdrive}
+        active={hud.phase === 'PLAYING' && summary === null && activeDrawer === null}
+      />
+
       {/* 顶部卡片化数值栏 + 点击切换模式条 + 渐进式解锁的剪辑黑白风格难度滑杆 */}
       <TopHud
         hud={hud}
@@ -541,17 +562,6 @@ export default function App() {
         onSkip={handleSkipTutorial}
       />
 
-      {/* 微信小游戏式轻盈开局待机呼吸引导（按下首帧即退场，绝不遮挡塔身） */}
-      {showReadyPrompt && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(92px,calc(env(safe-area-inset-bottom)+84px))] z-10 flex justify-center px-4">
-          <div className="animate-pulse rounded-full bg-[var(--surface)]/82 px-3.5 py-1 text-xs font-bold tracking-[0.08em] text-[var(--fg)] backdrop-blur-sm">
-            {hud.mode === 'stage'
-              ? `按住屏幕任意处 · 挑战第 ${hud.stageNumber} 关`
-              : '按住屏幕任意处 · 砸穿黑块'}
-          </div>
-        </div>
-      )}
-
       {/* 无尽模式非阻塞三等分强化侧边说明（支持局内即时切换 自动/手动 领取，全程绝不暂停） */}
       {hud.phase === 'PLAYING' &&
         hud.tutorialStep === 'OFF' &&
@@ -566,10 +576,11 @@ export default function App() {
           />
         )}
 
-      {/* 局前渐进式纯图标底部入口栏（开砸后自动退场） */}
+      {/* 局前渐进式纯图标底部入口栏 + 带高对比度背景的开局引导与解锁提示（开砸后自动退场） */}
       <BottomDock
         hud={hud}
         unlockState={unlockState}
+        showReadyPrompt={showReadyPrompt}
         claimableAchievements={claimable.achievements}
         claimableMissions={claimable.missions}
         onOpenDrawer={(drawer) => {
@@ -623,6 +634,7 @@ export default function App() {
           onChangeTowerLength={handleChangeTowerLength}
           onChangeTowerWidth={handleChangeTowerWidth}
           onChangePerkClaimMode={handleChangePerkClaimMode}
+          onChangeHudBuffLayout={handleChangeHudBuffLayout}
           onReplayTutorial={handleReplayTutorial}
         />
       )}

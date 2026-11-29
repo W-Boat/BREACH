@@ -14,6 +14,7 @@ import type {
   CustomThemeConfig,
   GameMode,
   HapticMode,
+  HudBuffLayout,
   PerkClaimMode,
   PlayerProfile,
   ProgressiveUnlockState,
@@ -54,6 +55,7 @@ interface SecondaryHubProps {
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
+  onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
   onReplayTutorial: () => void;
 }
 
@@ -101,6 +103,7 @@ export function SecondaryHub({
   onChangeTowerLength,
   onChangeTowerWidth,
   onChangePerkClaimMode,
+  onChangeHudBuffLayout,
   onReplayTutorial,
 }: SecondaryHubProps) {
   const visibleTabs = HUB_TABS.filter((tab) => {
@@ -292,11 +295,13 @@ export function SecondaryHub({
                 towerLength={profile.towerLength ?? DEFAULT_TOWER_LENGTH}
                 towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
                 perkClaimMode={profile.perkClaimMode || 'manual'}
+                hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
                 onToggleMute={onToggleMute}
                 onChangeHaptic={onChangeHaptic}
                 onChangeTowerLength={onChangeTowerLength}
                 onChangeTowerWidth={onChangeTowerWidth}
                 onChangePerkClaimMode={onChangePerkClaimMode}
+                onChangeHudBuffLayout={onChangeHudBuffLayout}
                 onReplayTutorial={onReplayTutorial}
                 onClose={onClose}
               />

@@ -42,8 +42,10 @@ export function TopHud({
   const [modeBarIsIntro, setModeBarIsIntro] = useState(false);
   const [modeBarTimerKey, setModeBarTimerKey] = useState(0);
   const [modeCuePulse, setModeCuePulse] = useState(false);
+  const [buffPeekOpen, setBuffPeekOpen] = useState(false);
 
   const modeTimerRef = useRef<number | null>(null);
+  const buffPeekTimerRef = useRef<number | null>(null);
   const introPlayedThisSessionRef = useRef(false);
   const wasReadyForRulerRef = useRef(false);
 
@@ -136,6 +138,25 @@ export function TopHud({
     };
   }, [modeBarOpen, modeBarIsIntro, modeBarTimerKey]);
 
+  useEffect(() => {
+    return () => {
+      if (buffPeekTimerRef.current !== null) {
+        window.clearTimeout(buffPeekTimerRef.current);
+        buffPeekTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hud.phase !== 'PLAYING') {
+      if (buffPeekTimerRef.current !== null) {
+        window.clearTimeout(buffPeekTimerRef.current);
+        buffPeekTimerRef.current = null;
+      }
+      setBuffPeekOpen(false);
+    }
+  }, [hud.phase]);
+
   if (isTutorial) return null;
 
   const modeLabelShort =
@@ -184,6 +205,190 @@ export function TopHud({
     hud.phase === 'PLAYING' &&
     !hud.isOverdrive &&
     hud.overdriveCharge > 0.04;
+
+  const hudBuffLayout = profile.hudBuffLayout === 'split' ? 'split' : 'merged';
+
+  interface FixedBuffChip {
+    id: string;
+    label: string;
+    fullLabel: string;
+    detail?: string;
+    emphasis?: boolean;
+    pulseKey?: string;
+    surge?: boolean;
+    progressPct?: number;
+  }
+
+  // 合并固定模式下严格限制单个 Buff 标签的展示字数，防止长文案把末尾 +N 圆形气泡挤出屏幕
+  const clampChipText = (raw: string, maxUnits = 5.2): string => {
+    let units = 0;
+    let out = '';
+    for (const ch of raw) {
+      const w = /[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.56;
+      if (units + w > maxUnits) {
+        return `${out}…`;
+      }
+      units += w;
+      out += ch;
+    }
+    return out;
+  };
+
+  // 合并固定模式：将实时动态 Buff（连击/狂热/子弹时间/护盾/绝境/目标/波次）与最新获得的局内强化合并为一个紧凑固定位，
+  // 最多展示最新 3 项，单条严格控字数，超出部分收拢到末尾圆形 +N 气泡（支持长按展开完整列表），绝不挤掉 +N 且不遮挡下方方形击中反馈！
+  const activePerksNewestFirst = [...(hud.activePerks ?? [])].reverse();
+  const mergedBuffChips: FixedBuffChip[] = [];
+
+  if (hud.hasStartedAction) {
+    if (hud.isOverdrive) {
+      mergedBuffChips.push({
+        id: 'overdrive',
+        label: clampChipText(`狂热${hud.overdriveTimer.toFixed(1)}s`, 5.0),
+        fullLabel: `狂热穿透 · 剩余 ${hud.overdriveTimer.toFixed(2)}s`,
+        detail: '无视斜纹极速贯通并获双倍得分',
+        emphasis: true,
+      });
+    }
+    if (hud.combo >= 2) {
+      mergedBuffChips.push({
+        id: 'combo',
+        label: clampChipText(
+          hud.combo > 10 ? `高燃×${hud.combo}` : `连击×${hud.combo}`,
+          5.0
+        ),
+        fullLabel: hud.combo > 10 ? `高燃连击 ×${hud.combo}` : `当前连击 ×${hud.combo}`,
+        detail: hud.combo > 10 ? '连击已破 10，进入高燃节奏加速状态' : '保持连续破层以积累狂热能量',
+        emphasis: hud.combo > 10,
+        pulseKey: `merged-combo-${hud.combo}`,
+        surge: hud.combo > 10,
+      });
+    }
+    if (!hud.isOverdrive && hud.slowMoTimer > 0) {
+      mergedBuffChips.push({
+        id: 'slowmo',
+        label: clampChipText(`子弹${hud.slowMoTimer.toFixed(1)}s`, 5.0),
+        fullLabel: `子弹时间 · 剩余 ${hud.slowMoTimer.toFixed(2)}s`,
+        detail: '全场塔层旋转大幅减速，便于精准卡位',
+        emphasis: true,
+      });
+    }
+    if (hud.shieldCharges > 0) {
+      mergedBuffChips.push({
+        id: 'shield',
+        label: `护盾×${hud.shieldCharges}`,
+        fullLabel: `偏折护盾 ×${hud.shieldCharges}`,
+        detail: '撞击斜纹时自动弹开免死并获得短暂无敌',
+        emphasis: true,
+      });
+    }
+    if (showOverdriveMeter) {
+      const pct = Math.min(100, Math.round(hud.overdriveCharge * 100));
+      mergedBuffChips.push({
+        id: 'overdrive-meter',
+        label: '狂热',
+        fullLabel: `狂热充能 · ${pct}%`,
+        detail: '充满后自动爆发狂热穿透',
+        progressPct: pct,
+      });
+    }
+    if (hud.lastStandReady) {
+      mergedBuffChips.push({
+        id: 'last-stand',
+        label: '绝境待命',
+        fullLabel: '绝境反击 · 已就绪',
+        detail: '本局首次触碰斜纹免死弹起并触发 1.2s 狂热',
+      });
+    }
+    if (showTutorialGoalChase) {
+      mergedBuffChips.push({
+        id: 'goal',
+        label: clampChipText(
+          reachedTutorialGoalNow
+            ? `已超${tutorialGoal}分`
+            : `目标${hud.score}/${tutorialGoal}`,
+          5.2
+        ),
+        fullLabel: reachedTutorialGoalNow
+          ? `已超越目标 ${tutorialGoal} 分`
+          : `热身目标追赶 ${hud.score} / ${tutorialGoal} 分`,
+        emphasis: reachedTutorialGoalNow,
+      });
+    }
+    if (!hud.isOverdrive && hud.waveBanner) {
+      const compactWave = hud.waveBanner.includes('·')
+        ? hud.waveBanner.split('·').pop()?.trim() || hud.waveBanner
+        : hud.waveBanner;
+      mergedBuffChips.push({
+        id: 'wave',
+        label: clampChipText(compactWave, 4.2),
+        fullLabel: hud.waveBanner,
+      });
+    }
+  }
+
+  for (const id of activePerksNewestFirst) {
+    const perk = RUN_PERKS.find((p) => p.id === id);
+    if (perk) {
+      mergedBuffChips.push({
+        id: `perk-${id}`,
+        label: clampChipText(perk.name, 4.2),
+        fullLabel: perk.name,
+        detail: perk.desc,
+      });
+    }
+  }
+
+  const fixedPerkOnlyChips: FixedBuffChip[] = [];
+  for (const id of activePerksNewestFirst) {
+    const perk = RUN_PERKS.find((p) => p.id === id);
+    if (perk) {
+      fixedPerkOnlyChips.push({
+        id: `perk-${id}`,
+        label: clampChipText(perk.name, 4.2),
+        fullLabel: perk.name,
+        detail: perk.desc,
+      });
+    }
+  }
+
+  const displayedFixedChips =
+    hudBuffLayout === 'merged' ? mergedBuffChips : fixedPerkOnlyChips;
+  const visibleFixedChips = displayedFixedChips.slice(0, 3);
+  const overflowFixedCount = Math.max(0, displayedFixedChips.length - 3);
+  const showBuffPeek = buffPeekOpen && overflowFixedCount > 0;
+
+  const handleBuffPeekDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (buffPeekTimerRef.current !== null) {
+      window.clearTimeout(buffPeekTimerRef.current);
+    }
+    buffPeekTimerRef.current = window.setTimeout(() => {
+      setBuffPeekOpen(true);
+      buffPeekTimerRef.current = null;
+    }, 150);
+  };
+
+  const handleBuffPeekEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (buffPeekTimerRef.current !== null) {
+      window.clearTimeout(buffPeekTimerRef.current);
+      buffPeekTimerRef.current = null;
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    setBuffPeekOpen(false);
+  };
 
   const handleToggleModeBar = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -279,22 +484,6 @@ export function TopHud({
             )}
           </div>
 
-          {(hud.activePerks?.length ?? 0) > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 px-1">
-              {(hud.activePerks ?? []).map((id) => {
-                const perk = RUN_PERKS.find((p) => p.id === id);
-                if (!perk) return null;
-                return (
-                  <span
-                    key={id}
-                    className="rounded-lg border border-[var(--hairline)] bg-[var(--surface)]/90 px-2 py-0.5 text-[11px] font-bold text-[var(--fg)] whitespace-nowrap"
-                  >
-                    {perk.name}
-                  </span>
-                );
-              })}
-            </div>
-          )}
         </div>
 
         {/* 右侧：试炼模式在窄屏只显示紧凑关卡进度卡（不与已通卡双挤），桌面端完整展示 */}
@@ -348,6 +537,96 @@ export function TopHud({
           </div>
         </div>
       </div>
+
+      {/* 固定单行 Buff 栏（独立占满顶栏宽度；单条严格控字数与宽度，末尾 +N 圆形气泡 shrink-0 永远完整展示且支持长按展开完整列表） */}
+      {visibleFixedChips.length > 0 && (
+        <div className="relative mt-1.5 flex w-full max-w-[960px] flex-col items-start px-0.5">
+          <div className="flex w-full items-center justify-start gap-1">
+            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+              {visibleFixedChips.map((chip) => (
+                <span
+                  key={chip.pulseKey ?? chip.id}
+                  title={chip.fullLabel}
+                  className={`inline-flex min-w-0 max-w-[90px] shrink items-center gap-1 overflow-hidden rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap shadow-[0_3px_10px_rgba(10,10,10,0.06)] backdrop-blur-sm sm:max-w-[132px] ${
+                    chip.emphasis
+                      ? 'border-[var(--border)] bg-[var(--inv-bg)] text-[var(--inv-fg)]'
+                      : 'border-[var(--hairline)] bg-[var(--surface)]/92 text-[var(--fg)]'
+                  } ${
+                    chip.pulseKey
+                      ? chip.surge
+                        ? 'animate-combo-surge'
+                        : 'animate-combo-pop'
+                      : ''
+                  }`}
+                >
+                  <span className="font-mono-num truncate">{chip.label}</span>
+                  {typeof chip.progressPct === 'number' && (
+                    <span className="h-1.5 w-6 shrink-0 overflow-hidden rounded-full bg-[var(--hairline)]">
+                      <span
+                        className="block h-full rounded-full bg-[var(--fg)] transition-[width] duration-75 ease-out"
+                        style={{ width: `${chip.progressPct}%` }}
+                      />
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            {overflowFixedCount > 0 && (
+              <button
+                type="button"
+                aria-label={`还有 ${overflowFixedCount} 个强化状态，长按查看全部`}
+                title="长按查看全部 Buff"
+                onPointerDown={handleBuffPeekDown}
+                onPointerUp={handleBuffPeekEnd}
+                onPointerCancel={handleBuffPeekEnd}
+                onLostPointerCapture={handleBuffPeekEnd}
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`pointer-events-auto font-mono-num inline-flex h-[22px] min-w-[26px] shrink-0 touch-none items-center justify-center rounded-full border border-[var(--border)] px-1.5 text-[10px] leading-none font-black shadow-[0_3px_10px_rgba(10,10,10,0.14)] transition-transform select-none cursor-pointer ${
+                  showBuffPeek
+                    ? 'scale-110 bg-[var(--surface)] text-[var(--fg)]'
+                    : 'bg-[var(--inv-bg)] text-[var(--inv-fg)] active:scale-95'
+                }`}
+              >
+                +{overflowFixedCount}
+              </button>
+            )}
+          </div>
+
+          {/* 长按 +N 气泡弹出的完整 Buff / 强化详情浮层（松手即收起） */}
+          {showBuffPeek && (
+            <div className="animate-status-pop pointer-events-none mt-1.5 w-full max-w-[330px] rounded-2xl border border-[var(--border)] bg-[var(--surface)]/97 p-2.5 shadow-[0_14px_36px_rgba(10,10,10,0.2)] backdrop-blur-md">
+              <div className="mb-1.5 flex items-center justify-between border-b border-[var(--hairline)] pb-1 text-[10px] font-extrabold tracking-[0.06em] text-[var(--muted)]">
+                <span>全部生效 Buff（{displayedFixedChips.length}）</span>
+                <span>松手关闭</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {displayedFixedChips.map((chip) => (
+                  <div
+                    key={`peek-${chip.id}`}
+                    className="flex items-start justify-between gap-2 rounded-xl bg-[var(--surface-subtle)] px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-extrabold text-[var(--fg)]">
+                        {chip.fullLabel}
+                      </div>
+                      {chip.detail && (
+                        <div className="mt-0.5 text-[10px] leading-snug text-[var(--muted)]">
+                          {chip.detail}
+                        </div>
+                      )}
+                    </div>
+                    {chip.emphasis && (
+                      <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--fg)]" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 迁移至顶栏的玩法模式条（强存在感首次亮相动画 + 自动隐藏倒计时） */}
       {canSwitchModes && (
@@ -446,9 +725,27 @@ export function TopHud({
         />
       )}
 
-      {/* 局内精准状态条：狂热充能条 / 狂热反色倒计时 / 子弹时间 / 护盾 / 绝境待命 / 新手目标追赶 */}
-      {hud.hasStartedAction && (
+      {/* 局内精准状态条（仅在设置切为「分离双栏」时展示居中圆形跳动胶囊；默认「合并固定」已收拢至顶部单行，不遮挡下方方形击中反馈） */}
+      {hudBuffLayout === 'split' && hud.hasStartedAction && (
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+          {hud.combo >= 2 && (
+            <div
+              key={`hud-combo-${hud.combo}`}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-black tracking-[0.04em] backdrop-blur-sm ${
+                hud.combo > 10
+                  ? 'animate-combo-surge border-[var(--border)] bg-[var(--inv-bg)] text-[var(--inv-fg)] shadow-[0_8px_22px_rgba(0,0,0,0.22)]'
+                  : 'animate-combo-pop border-[var(--hairline)] bg-[var(--surface)]/95 text-[var(--fg)] shadow-[0_4px_14px_rgba(10,10,10,0.08)]'
+              }`}
+            >
+              <span className="text-[10px] font-bold tracking-[0.08em] opacity-75">
+                {hud.combo > 10 ? '高燃连击' : '连击'}
+              </span>
+              <span className="font-mono-num text-sm leading-none">
+                ×{hud.combo}
+              </span>
+            </div>
+          )}
+
           {hud.isOverdrive && (
             <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--inv-bg)] px-4 py-1 text-xs font-bold tracking-[0.08em] text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.2)]">
               <span>狂热穿透</span>

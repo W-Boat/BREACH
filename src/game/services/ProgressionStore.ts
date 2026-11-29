@@ -17,6 +17,7 @@ import type {
   EquippedLoadout,
   GameMode,
   HapticMode,
+  HudBuffLayout,
   PerkClaimMode,
   PlatformBridge,
   PlayerProfile,
@@ -42,6 +43,7 @@ function createInitialProfile(): PlayerProfile {
     towerLength: DEFAULT_TOWER_LENGTH,
     towerWidth: DEFAULT_TOWER_WIDTH,
     perkClaimMode: 'manual',
+    hudBuffLayout: 'merged',
     equipped: {
       orb: 'classic',
       fx: 'blocks',
@@ -133,6 +135,7 @@ export class ProgressionStore {
             ? Math.max(0, Math.min(100, Math.round(parsed.towerWidth)))
             : DEFAULT_TOWER_WIDTH,
         perkClaimMode: parsed.perkClaimMode === 'auto' ? 'auto' : 'manual',
+        hudBuffLayout: parsed.hudBuffLayout === 'split' ? 'split' : 'merged',
         equipped: {
           ...fallback.equipped,
           ...(parsed.equipped || {}),
@@ -264,6 +267,12 @@ export class ProgressionStore {
   public setPerkClaimMode(mode: PerkClaimMode): void {
     if (this.profile.perkClaimMode === mode) return;
     this.profile.perkClaimMode = mode;
+    this.save();
+  }
+
+  public setHudBuffLayout(layout: HudBuffLayout): void {
+    if (this.profile.hudBuffLayout === layout) return;
+    this.profile.hudBuffLayout = layout;
     this.save();
   }
 

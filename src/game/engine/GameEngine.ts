@@ -696,11 +696,12 @@ export class GameEngine {
   }
 
   private spawnFloatText(text: string, x: number, y: number, large = false): void {
+    const safeY = Math.max(108, y);
     this.floatTexts.push({
       text,
       x,
-      y,
-      vy: large ? -68 : -52,
+      y: safeY,
+      vy: large ? -48 : -38,
       life: 0,
       maxLife: large ? 1.05 : 0.78,
       large,
