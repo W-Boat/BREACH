@@ -477,10 +477,11 @@ export class GameEngine {
       this.pendingTapStrike = false;
       this.holdStartedAt = performance.now();
       this.smashedThisHold = 0;
-      // 第一帧瞬间给予高速下劈初速度与弹性拉伸，彻底消除“点击发钝”的延迟感！
+      // 第一帧瞬间给予高速下劈初速度与弹性拉伸，同时在真实手势事件内直接触发触感震动（兼容 iOS Taptic 与 Android 激活）
       this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED * 0.92);
       this.orbScaleX = 0.85;
       this.orbScaleY = 1.2;
+      this.platform.vibrate('light');
       if (this.tutorialStep !== 'OFF') {
         this.emitHud(true);
       }

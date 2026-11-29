@@ -1,17 +1,48 @@
 import type { HapticMode, PlatformBridge } from '../types';
 
+export interface HapticCapabilityInfo {
+  hasVibrateApi: boolean;
+  isIOS: boolean;
+  isInIframe: boolean;
+}
+
+export function getHapticCapabilityInfo(): HapticCapabilityInfo {
+  const hasVibrateApi =
+    typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isIOS =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (typeof navigator !== 'undefined' &&
+      navigator.platform === 'MacIntel' &&
+      navigator.maxTouchPoints > 1);
+  let isInIframe = false;
+  try {
+    isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    isInIframe = true;
+  }
+  return { hasVibrateApi, isIOS, isInIframe };
+}
+
 /**
- * 浏览器端平台桥接实现（支持关闭 / 标准 / 强震动多段波形反馈）
- * 迁移至微信小游戏 / 抖音小游戏时，仅需实现同名接口替换此处（wx.vibrateShort / wx.vibrateLong）
+ * 浏览器端平台桥接实现：
+ * - Android / 标准浏览器：使用电机可清晰感知的脉冲时长驱动 navigator.vibrate，并防高频互相打断
+ * - iOS 17.4+ Safari / WebKit：在无 navigator.vibrate 时自动降级至原生 <input type="checkbox" switch> 触发 Taptic Engine
+ * - 迁移至微信 / 抖音小游戏时，仅需实现同名接口替换此处（wx.vibrateShort / wx.vibrateLong）
  */
 export class WebPlatformBridge implements PlatformBridge {
   private hapticMode: HapticMode = 'strong';
+  private lastVibrateAt = 0;
+  private lastStylePriority = 0;
+  private iosSwitchLabel: HTMLLabelElement | null = null;
+  private readonly isIOS: boolean;
 
   constructor() {
     const saved = this.getStorage('breach_haptic_mode') as HapticMode | null;
     if (saved === 'off' || saved === 'normal' || saved === 'strong') {
       this.hapticMode = saved;
     }
+    this.isIOS = getHapticCapabilityInfo().isIOS;
   }
 
   public getStorage(key: string): string | null {
@@ -39,45 +70,109 @@ export class WebPlatformBridge implements PlatformBridge {
     return this.hapticMode;
   }
 
+  private ensureIosHapticSwitch(): HTMLLabelElement | null {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (this.iosSwitchLabel && this.iosSwitchLabel.isConnected) {
+      return this.iosSwitchLabel;
+    }
+
+    const id = '__breach_ios_haptic_switch__';
+    let label = document.querySelector<HTMLLabelElement>(`label[for="${id}"]`);
+    if (!label) {
+      const wrap = document.createElement('div');
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.style.position = 'fixed';
+      wrap.style.left = '-9999px';
+      wrap.style.top = '-9999px';
+      wrap.style.width = '1px';
+      wrap.style.height = '1px';
+      wrap.style.opacity = '0.01';
+      wrap.style.pointerEvents = 'none';
+      wrap.style.overflow = 'hidden';
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.id = id;
+      input.setAttribute('switch', '');
+      input.tabIndex = -1;
+
+      label = document.createElement('label');
+      label.htmlFor = id;
+
+      wrap.appendChild(input);
+      wrap.appendChild(label);
+      document.body.appendChild(wrap);
+    }
+    this.iosSwitchLabel = label;
+    return label;
+  }
+
+  private triggerIosSwitchHaptic(): void {
+    try {
+      const label = this.ensureIosHapticSwitch();
+      if (label) {
+        label.click();
+      }
+    } catch {
+      // Ignore unsupported WebKit versions
+    }
+  }
+
   public vibrate(style: 'light' | 'medium' | 'heavy' | 'burst'): void {
     if (this.hapticMode === 'off') return;
+
+    const priority =
+      style === 'heavy' ? 4 : style === 'burst' ? 3 : style === 'medium' ? 2 : 1;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 避免 28ms 内连续触发同级/更轻脉冲导致线性马达尚未起振就被截断
+    if (now - this.lastVibrateAt < 28 && priority <= this.lastStylePriority) {
+      return;
+    }
+    this.lastVibrateAt = now;
+    this.lastStylePriority = priority;
+
     try {
-      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
-        return;
-      }
-
-      if (this.hapticMode === 'strong') {
-        switch (style) {
-          case 'light':
-            navigator.vibrate(14);
-            break;
-          case 'medium':
-            navigator.vibrate(28);
-            break;
-          case 'burst':
-            navigator.vibrate([38, 14, 42]);
-            break;
-          case 'heavy':
-            navigator.vibrate([85, 28, 60, 20, 40]);
-            break;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        let pattern: number | number[];
+        if (this.hapticMode === 'strong') {
+          switch (style) {
+            case 'light':
+              pattern = 24;
+              break;
+            case 'medium':
+              pattern = 42;
+              break;
+            case 'burst':
+              pattern = [48, 18, 56];
+              break;
+            case 'heavy':
+              pattern = [95, 28, 70, 22, 50];
+              break;
+          }
+        } else {
+          switch (style) {
+            case 'light':
+              pattern = 16;
+              break;
+            case 'medium':
+              pattern = 28;
+              break;
+            case 'burst':
+              pattern = [32, 14, 34];
+              break;
+            case 'heavy':
+              pattern = [58, 20, 42];
+              break;
+          }
         }
-        return;
+
+        const ok = navigator.vibrate(pattern);
+        if (ok) return;
       }
 
-      // 标准震动
-      switch (style) {
-        case 'light':
-          navigator.vibrate(8);
-          break;
-        case 'medium':
-          navigator.vibrate(16);
-          break;
-        case 'burst':
-          navigator.vibrate([22, 12, 22]);
-          break;
-        case 'heavy':
-          navigator.vibrate([48, 20, 32]);
-          break;
+      // iOS 17.4+ Safari / WebKit Taptic Engine 兼容回退
+      if (this.isIOS) {
+        this.triggerIosSwitchHaptic();
       }
     } catch {
       // Ignore unsupported devices

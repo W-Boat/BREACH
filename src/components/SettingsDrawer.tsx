@@ -10,6 +10,10 @@ import {
 import { useEffect, useState } from 'react';
 import { PHYSICS } from '../game/config';
 import { getSurfaceScreenY, getTowerWidth } from '../game/engine/CanvasRenderer';
+import {
+  defaultPlatformBridge,
+  getHapticCapabilityInfo,
+} from '../game/services/PlatformBridge';
 import type { HapticMode } from '../game/types';
 import { DrawerShell } from './DrawerShell';
 
@@ -327,15 +331,45 @@ export function SettingsDrawer({
           </div>
         </div>
 
-        {/* 震动反馈档位（支持强震动） */}
+        {/* 震动反馈档位（支持强震动 + 一键实测 + 浏览器权限说明） */}
         <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-4 w-4 text-[#0A0A0A]" />
-            <h3 className="text-sm font-extrabold text-[#0A0A0A]">触感震动强度</h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-[#0A0A0A]" />
+              <h3 className="text-sm font-extrabold text-[#0A0A0A]">触感震动强度</h3>
+            </div>
+            {hapticMode !== 'off' && (
+              <button
+                type="button"
+                onClick={() => defaultPlatformBridge.vibrate('burst')}
+                className="rounded-lg border border-black/15 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0A0A0A] transition-colors hover:border-[#0A0A0A] active:scale-95 cursor-pointer"
+              >
+                测试震动
+              </button>
+            )}
           </div>
           <p className="mt-1 text-xs text-neutral-500">
             小球每次跳跃与每次破层均触发区分强度的触感震动反馈
           </p>
+
+          {(() => {
+            const cap = getHapticCapabilityInfo();
+            if (cap.isInIframe) {
+              return (
+                <p className="mt-2 rounded-xl bg-black/[0.04] px-3 py-2 text-[11px] leading-relaxed text-neutral-600">
+                  当前处于预览内嵌窗口，手机浏览器默认会拦截内嵌页震动；使用手机浏览器直接打开独立链接即可正常体验完整震动。
+                </p>
+              );
+            }
+            if (cap.isIOS && !cap.hasVibrateApi) {
+              return (
+                <p className="mt-2 rounded-xl bg-black/[0.04] px-3 py-2 text-[11px] leading-relaxed text-neutral-600">
+                  iOS 浏览器不支持后台连续震动接口，已自动启用 iOS 17.4+ 触摸瞬时 Taptic 反馈（需确保系统「触感反馈」已开启）。
+                </p>
+              );
+            }
+            return null;
+          })()}
 
           {(() => {
             const opts = [

@@ -291,10 +291,14 @@ export default function App() {
   const handleChangeHaptic = useCallback(
     (mode: HapticMode) => {
       services.store.setHapticMode(mode);
+      services.platform.setHapticMode(mode);
+      if (mode !== 'off') {
+        services.platform.vibrate('medium');
+      }
       const label = mode === 'strong' ? '强震动' : mode === 'normal' ? '标准震动' : '已关闭震动';
       showToast(`触感反馈：${label}`);
     },
-    [services.store, showToast]
+    [services.store, services.platform, showToast]
   );
 
   const handleChangeTowerLength = useCallback(
