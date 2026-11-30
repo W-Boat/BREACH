@@ -1,7 +1,7 @@
 import { SoundEngine } from '../audio/SoundEngine';
 import { INSCRIPTION_INTERVAL, SHARED_TOWER_DEPTH, THEME_MILESTONE, type SharedTowerSnapshot } from '../services/SharedTower';
 import { BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME } from './SpecialRules';
-import { chooseTowerEvent, eventSlab, TOWER_EVENTS, TRIAL_SAFE_EVENTS, type ActiveTowerEvent } from './TowerEvents';
+import { chooseTowerEvent, eventSlab, TOWER_EVENTS, TRIAL_SAFE_EVENTS, type ActiveTowerEvent, type TowerEventId } from './TowerEvents';
 import { BLITZ_TRACE_LENGTH } from '../services/BlitzGhost';
 import {
   BANK_DURATION,
@@ -36,6 +36,7 @@ import type {
   SegmentType,
   Slab,
   TutorialStep,
+  TowerEventNotice,
 } from '../types';
 import {
   CanvasRenderer,
@@ -57,6 +58,7 @@ import {
 export interface GameEngineCallbacks {
   onHudChange: (snapshot: EngineHudSnapshot) => void;
   onRunFinished: (summary: RunSummary) => void;
+  onReviveOffer: () => void;
   onOverdriveChange: (active: boolean) => void;
   onTutorialComplete: (goalScore: number) => void;
   onToast?: (msg: string) => void;
@@ -64,6 +66,8 @@ export interface GameEngineCallbacks {
 
 const SHORT_PRESS_WINDOW_MS = 110;
 const TAP_DIVE_SPEED = 4800;
+const MOBILE_PIXEL_SCALE = 1.25;
+const MOBILE_LOW_PIXEL_SCALE = 0.9;
 
 /**
  * 重构后的高操作性核心引擎：
@@ -84,11 +88,20 @@ export class GameEngine {
   private rafId: number | null = null;
   private lastTimestamp = 0;
   private destroyed = false;
+  private frameDirty = true;
+  private updatingFrame = false;
+  private queuedHud = false;
+  private urgentHud = false;
 
   // Viewport
   private vw = 375;
   private vh = 667;
   private dpr = 1;
+  private performanceMode: boolean;
+  private compactRendering = false;
+  private mobilePixelScale = MOBILE_PIXEL_SCALE;
+  private slowFrameTime = 0;
+  private smoothFrameTime = 0;
 
   // Mode & state
   private mode: GameMode = 'endless';
@@ -117,9 +130,11 @@ export class GameEngine {
   private trialRule: 'freeze' | 'bank' | undefined;
   private assisted = false;
   private towerEvent: ActiveTowerEvent | null = null;
+  private eventNotice: TowerEventNotice | null = null;
+  private hasTriggeredTowerEvent = false;
+  private eventSequence = 0;
   private towerEventsEnabled = true;
   private eventSlabOriginals = new Map<Slab, Pick<Slab, 'segments' | 'angle' | 'breatheAmp'>>();
-  private nextEventDepth = 0;
   private nextAutoBreachAt = 0;
   private sleepyDelay = 0;
   private sleepyBonusUntil = 0;
@@ -214,7 +229,6 @@ export class GameEngine {
 
   // Visual FX
   private hitstopTimer = 0;
-  private shatterDelayTimer = 0;
   private shakeTime = 0;
   private shakeMag = 0;
   private depthPulse = 0;
@@ -237,7 +251,7 @@ export class GameEngine {
     callbacks: GameEngineCallbacks
   ) {
     this.canvas = canvas;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
       throw new Error('无法初始化 2D 画布上下文');
     }
@@ -255,6 +269,7 @@ export class GameEngine {
     this.perkClaimMode = initProfile.perkClaimMode === 'auto' ? 'auto' : 'manual';
     this.softMode = initProfile.softMode === true;
     this.towerEventsEnabled = initProfile.towerEventsEnabled;
+    this.performanceMode = initProfile.performanceMode;
 
     this.resize();
   }
@@ -316,13 +331,28 @@ export class GameEngine {
     const tick = (ts: number) => {
       if (this.destroyed) return;
       if (!this.lastTimestamp) this.lastTimestamp = ts;
-      const dt = Math.min((ts - this.lastTimestamp) / 1000, 0.045);
+      const frameMs = ts - this.lastTimestamp;
+      const dt = Math.min(frameMs / 1000, 0.045);
       this.lastTimestamp = ts;
 
-      if (!this.isPausedByModal && this.phase !== 'PERK_SELECT') {
+      const animating = !this.isPausedByModal && this.phase !== 'PERK_SELECT' &&
+        this.phase !== 'REVIVE_OFFER' && this.phase !== 'GAMEOVER';
+      if (animating) {
+        if (this.compactRendering && this.hasStartedAction) this.adjustRenderScale(frameMs);
+        this.updatingFrame = true;
         this.update(dt);
+        this.updatingFrame = false;
+        if (this.queuedHud) {
+          const urgent = this.urgentHud;
+          this.queuedHud = false;
+          this.urgentHud = false;
+          this.emitHud(urgent);
+        }
       }
-      this.render();
+      if (animating || this.frameDirty) {
+        this.frameDirty = false;
+        this.render();
+      }
       this.rafId = window.requestAnimationFrame(tick);
     };
     this.rafId = window.requestAnimationFrame(tick);
@@ -338,6 +368,7 @@ export class GameEngine {
   }
 
   public setPausedByModal(paused: boolean): void {
+    if (this.isPausedByModal === paused) return;
     this.isPausedByModal = paused;
     if (paused) {
       this.endHold({ cancelled: true });
@@ -346,11 +377,16 @@ export class GameEngine {
 
   public setLoadout(loadout: EquippedLoadout): void {
     this.loadout = { ...loadout };
+    this.frameDirty = true;
   }
 
   public setTowerGeometry(length: number, width: number): void {
-    this.towerLength = Math.max(0, Math.min(100, Math.round(length)));
-    this.towerWidth = Math.max(0, Math.min(100, Math.round(width)));
+    const nextLength = Math.max(0, Math.min(100, Math.round(length)));
+    const nextWidth = Math.max(0, Math.min(100, Math.round(width)));
+    if (this.towerLength === nextLength && this.towerWidth === nextWidth) return;
+    this.towerLength = nextLength;
+    this.towerWidth = nextWidth;
+    this.frameDirty = true;
   }
 
   public setPerkClaimMode(mode: PerkClaimMode): void {
@@ -358,18 +394,29 @@ export class GameEngine {
   }
 
   public setSoftMode(enabled: boolean): void {
+    if (this.softMode === enabled) return;
     this.softMode = enabled;
+    this.frameDirty = true;
+  }
+
+  public setPerformanceMode(enabled: boolean): void {
+    if (enabled === this.performanceMode) return;
+    this.performanceMode = enabled;
+    this.mobilePixelScale = MOBILE_PIXEL_SCALE;
+    this.slowFrameTime = 0;
+    this.smoothFrameTime = 0;
+    this.frameDirty = true;
+    this.resize();
   }
 
   public setTowerEventsEnabled(enabled: boolean): void {
     if (this.towerEventsEnabled === enabled) return;
     this.towerEventsEnabled = enabled;
     if (enabled) return;
-    this.restoreEventSlabs();
-    this.towerEvent = null;
+    this.clearTowerEvent();
+    this.frameDirty = true;
     this.sleepyDelay = 0;
     this.sleepyBonusUntil = 0;
-    this.nextEventDepth = this.depth;
     this.emitHud(true);
   }
 
@@ -385,15 +432,43 @@ export class GameEngine {
   }
 
   public resize(): void {
-    this.vw = window.innerWidth;
-    this.vh = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const mobile = window.matchMedia('(pointer: coarse)').matches;
+    this.compactRendering = mobile && this.performanceMode;
+    const pixelBudget = mobile ? 850_000 : 2_500_000;
+    const nativeScale = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.performanceMode
+      ? Math.min(nativeScale, mobile ? this.mobilePixelScale : 2, Math.sqrt(pixelBudget / (width * height)))
+      : nativeScale;
+    if (this.vw === width && this.vh === height && this.dpr === dpr && this.canvas.width === Math.floor(width * dpr) &&
+      this.canvas.height === Math.floor(height * dpr)) return;
+    this.vw = width;
+    this.vh = height;
+    this.dpr = dpr;
 
     this.canvas.width = Math.floor(this.vw * this.dpr);
     this.canvas.height = Math.floor(this.vh * this.dpr);
     this.canvas.style.width = `${this.vw}px`;
     this.canvas.style.height = `${this.vh}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.frameDirty = true;
+  }
+
+  private adjustRenderScale(frameMs: number): void {
+    if (frameMs <= 0 || frameMs >= 250) return;
+    if (this.mobilePixelScale === MOBILE_PIXEL_SCALE) {
+      this.slowFrameTime = frameMs > 28 ? this.slowFrameTime + frameMs : Math.max(0, this.slowFrameTime - frameMs * 2);
+      if (this.slowFrameTime < 500) return;
+      this.mobilePixelScale = MOBILE_LOW_PIXEL_SCALE;
+    } else {
+      this.smoothFrameTime = frameMs < 18.5 ? this.smoothFrameTime + frameMs : 0;
+      if (this.smoothFrameTime < 6000) return;
+      this.mobilePixelScale = MOBILE_PIXEL_SCALE;
+    }
+    this.slowFrameTime = 0;
+    this.smoothFrameTime = 0;
+    this.resize();
   }
 
   public startInteractiveTutorial(): void {
@@ -402,7 +477,7 @@ export class GameEngine {
   }
 
   private get tutorialCardOpen(): boolean {
-    return this.tutorialStep === 'PERK_LAYER' || this.tutorialStep === 'TOWER_EVENT';
+    return this.tutorialStep === 'PERK_LAYER' || this.tutorialStep === 'TOWER_EVENT' || this.tutorialStep === 'PERFORMANCE';
   }
 
   public selectTutorialPerk(perk: PerkId): void {
@@ -413,8 +488,15 @@ export class GameEngine {
     this.emitHud(true);
   }
 
-  public startTutorialWarmup(): void {
+  public showTutorialPerformancePrompt(): void {
     if (this.tutorialStep !== 'TOWER_EVENT') return;
+    this.tutorialStep = 'PERFORMANCE';
+    this.emitHud(true);
+  }
+
+  public startTutorialWarmup(enablePerformanceMode: boolean): void {
+    if (this.tutorialStep !== 'PERFORMANCE') return;
+    if (enablePerformanceMode) this.store.setPerformanceMode(true);
     this.tutorialStep = 'OFF';
     this.store.markTutorialDone(Math.max(15, this.score));
     this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
@@ -429,6 +511,7 @@ export class GameEngine {
   }
 
   public startRun(mode: GameMode = this.mode, stageNumber?: number, asTutorial = false): void {
+    this.clearTowerEvent();
     this.difficulty = this.selectedDifficulty;
     this.mode = mode;
     this.trialRule = undefined;
@@ -447,9 +530,8 @@ export class GameEngine {
 
     this.isTutorialRun = asTutorial;
     this.assisted = !asTutorial && this.store.shouldAssistRun(mode, this.difficulty);
-    this.towerEvent = null;
-    this.eventSlabOriginals.clear();
-    this.nextEventDepth = mode === 'daily' ? 16 : 3;
+    this.hasTriggeredTowerEvent = false;
+    this.frameDirty = true;
     this.sleepyDelay = 0;
     this.sleepyBonusUntil = 0;
     this.fatalNearMiss = undefined;
@@ -584,7 +666,6 @@ export class GameEngine {
     this.orbTrail = [];
 
     this.hitstopTimer = 0;
-    this.shatterDelayTimer = 0;
     this.shakeTime = 0;
     this.shakeMag = 0;
     this.depthPulse = 0;
@@ -628,8 +709,16 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  public declineReviveOffer(): void {
+    if (this.phase !== 'REVIVE_OFFER') return;
+    this.orbAlive = false;
+    this.frameDirty = true;
+    this.finishRunAsGameOver();
+  }
+
   public reviveWithCrystals(): boolean {
-    if (this.phase !== 'GAMEOVER' || this.reviveUsed || !this.fatalImpact || isSpecialMode(this.mode)) return false;
+    if ((this.phase !== 'GAMEOVER' && this.phase !== 'REVIVE_OFFER') || this.isTutorialRun || !this.fatalImpact ||
+      !this.store.canReviveRun(this.mode, this.depth, this.reviveUsed)) return false;
     if (!this.store.spendCrystals(PHYSICS.REVIVE_COST)) {
       return false;
     }
@@ -949,7 +1038,7 @@ export class GameEngine {
       slowMoTimer: this.slowMoTimer,
       blitzTimeLeft: this.blitzTimeLeft,
       waveBanner: this.waveBanner,
-      towerEvent: this.towerEvent ? TOWER_EVENTS[this.towerEvent.id] : undefined,
+      towerEvent: this.eventNotice ?? undefined,
       hasStartedAction: this.hasStartedAction,
       isHolding: this.isHolding || this.pendingTapStrike,
       runSeed: this.runSeed,
@@ -978,16 +1067,19 @@ export class GameEngine {
   }
 
   private emitHud(force = false): void {
+    if (this.updatingFrame) {
+      this.queuedHud = true;
+      this.urgentHud ||= force;
+      return;
+    }
     const now = performance.now();
     const upcomingPerk = this.isPerkSlab(this.slabs[this.activeIndex]);
-    const needsHighPrecision =
-      ((this.mode === 'blitz' || isSpecialMode(this.mode)) && this.hasStartedAction) ||
-      this.tutorialStep !== 'OFF' ||
-      this.isOverdrive ||
-      this.slowMoTimer > 0 ||
-      upcomingPerk ||
-      this.perkChargeProgress > 0;
-    const minInterval = needsHighPrecision ? 24 : 50;
+    const needsHighPrecision = this.mode === 'rhythm' || upcomingPerk || this.perkChargeProgress > 0;
+    const frequentHud = ((this.mode === 'blitz' || isSpecialMode(this.mode)) && this.hasStartedAction) ||
+      this.tutorialStep !== 'OFF' || this.isOverdrive || this.slowMoTimer > 0;
+    const minInterval = this.performanceMode
+      ? (needsHighPrecision ? 32 : 66)
+      : (needsHighPrecision || frequentHud ? 24 : 50);
     if (!force && now - this.lastHudEmit < minInterval) return;
     this.lastHudEmit = now;
     this.callbacks.onHudChange(this.getHudSnapshot());
@@ -1047,8 +1139,13 @@ export class GameEngine {
     const towerW = this.getTowerW();
     const halfW = towerW * 0.5;
     const screenY = this.getSurfaceY() + (slab.index * PHYSICS.SLAB_PITCH - this.camY);
-    const count = (this.softMode ? (isOverdrive ? 6 : 4) : isOverdrive ? 14 : 9) +
+    const standardCount = (this.softMode ? (isOverdrive ? 6 : 4) : isOverdrive ? 14 : 9) +
       Math.min(this.softMode ? 3 : 9, Math.floor(this.combo / 3));
+    const lightParticles = this.compactRendering && this.mobilePixelScale === MOBILE_LOW_PIXEL_SCALE;
+    const count = lightParticles ? Math.ceil(standardCount * 0.55) : standardCount;
+    if (lightParticles && this.shards.length + count > 64) {
+      this.shards.splice(0, this.shards.length + count - 64);
+    }
 
     const fx =
       this.softMode && !isSkinAllowedInSoftMode('fx', this.loadout.fx)
@@ -1108,29 +1205,6 @@ export class GameEngine {
         maxLife: this.softMode ? 0.34 + Math.random() * 0.16 : 0.52 + Math.random() * 0.3,
         hatched: this.softMode ? false : Math.random() < 0.26,
         shape,
-      });
-    }
-  }
-
-  private spawnOrbShards(): void {
-    const cx = this.vw * 0.5;
-    const screenY = this.getSurfaceY() + (this.orbY - this.camY);
-    for (let i = 0; i < 18; i++) {
-      const ang = (i / 18) * TWO_PI + Math.random() * 0.25;
-      const spd = 160 + Math.random() * 340;
-      this.shards.push({
-        x: cx + Math.cos(ang) * 4,
-        y: screenY + Math.sin(ang) * 4,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 110,
-        w: 7 + Math.random() * 9,
-        h: 7 + Math.random() * 9,
-        angle: Math.random() * TWO_PI,
-        vAngle: (Math.random() - 0.5) * 16,
-        life: 0,
-        maxLife: 0.7 + Math.random() * 0.35,
-        hatched: i % 4 === 0,
-        shape: 'rect',
       });
     }
   }
@@ -1575,6 +1649,7 @@ export class GameEngine {
   }
 
   private triggerStageClear(): void {
+    this.clearTowerEvent();
     this.phase = 'STAGE_CLEAR';
     this.isHolding = false;
     this.inputLockedUntilRelease = true;
@@ -1644,14 +1719,17 @@ export class GameEngine {
     if (event && this.depth >= event.endDepth && event.id !== 'dayoff') {
       this.finishTowerEvent(true);
     }
-    if (this.towerEvent || this.isTutorialRun || isSpecialMode(this.mode) || this.depth < this.nextEventDepth) return;
+    if (this.hasTriggeredTowerEvent || this.isTutorialRun || isSpecialMode(this.mode) ||
+      this.depth < (this.mode === 'daily' ? 16 : 3)) return;
     const guaranteed = this.assisted && this.depth === 8;
     if (!guaranteed && (this.combo < 2 || (this.assisted && this.depth < 15))) return;
     const choice = guaranteed ? 'domino' : chooseTowerEvent(this.runSeed, this.depth, this.trialRule ? TRIAL_SAFE_EVENTS : undefined);
     if (!choice) return;
     const config: { layers: number; seconds?: number } = TOWER_EVENTS[choice];
     this.towerEvent = { id: choice, endDepth: this.depth + config.layers, time: config.seconds ?? null };
-    this.nextEventDepth = this.depth + config.layers + 2;
+    this.hasTriggeredTowerEvent = true;
+    const { title, cue } = TOWER_EVENTS[choice];
+    this.eventNotice = { id: choice, sequence: ++this.eventSequence, title, cue, progress: 1 };
 
     if (choice === 'overtime') {
       for (const slab of this.slabs.slice(this.activeIndex, this.activeIndex + 3)) {
@@ -1682,8 +1760,6 @@ export class GameEngine {
           slab.segments = slab.segments.map((part) => part === safe ? { ...part, type: 'armor', hp: 3 } : part);
         }
       }
-    } else if (choice === 'reminder') {
-      this.specialFeedback(TOWER_EVENTS.reminder.cue);
     }
     this.emitHud(true);
   }
@@ -1699,10 +1775,18 @@ export class GameEngine {
     this.eventSlabOriginals.clear();
   }
 
-  private finishTowerEvent(completed: boolean): void {
+  private clearTowerEvent(): TowerEventId | undefined {
     const id = this.towerEvent?.id;
+    if (!id) return;
     this.towerEvent = null;
+    this.eventNotice = null;
     this.restoreEventSlabs();
+    this.store.recordTowerEvent(id);
+    return id;
+  }
+
+  private finishTowerEvent(completed: boolean): void {
+    const id = this.clearTowerEvent();
     if (id === 'dayoff' || (completed && id === 'overtime')) {
       this.shieldCharges = Math.max(1, this.shieldCharges);
       if (id === 'overtime') this.triggerOverdrive();
@@ -1712,6 +1796,18 @@ export class GameEngine {
       this.specialFeedback('连击分翻倍 · 5 层');
     }
     this.emitHud(true);
+  }
+
+  private updateEventProgress(): void {
+    const event = this.towerEvent;
+    if (!event || !this.eventNotice) return;
+    const { layers, seconds }: { layers: number; seconds?: number } = TOWER_EVENTS[event.id];
+    const layersRemaining = layers > 0 ? (event.endDepth - this.depth) / layers : 1;
+    const timeRemaining = event.time !== null && seconds ? event.time / seconds : 1;
+    const progress = Math.ceil(Math.max(0, Math.min(1, layersRemaining, timeRemaining)) * 40) / 40;
+    if (this.eventNotice.progress === progress) return;
+    this.eventNotice = { ...this.eventNotice, progress };
+    this.emitHud();
   }
 
   private impactSlab(slab: Slab): Slab {
@@ -2039,7 +2135,6 @@ export class GameEngine {
       return;
     }
 
-    this.phase = 'HITSTOP';
     this.fatalImpact = true;
     const local = normalizeAngle(-slab.angle);
     const safe = getEffectiveSegments(this.impactSlab(slab), this.elapsed).filter((segment) => segment.type !== 'hazard');
@@ -2048,17 +2143,27 @@ export class GameEngine {
     if (gap < Math.PI / 18 && Math.abs(slab.currentVel) > 0.01) {
       this.fatalNearMiss = Math.max(0.01, gap / Math.abs(slab.currentVel));
     }
+    this.sound.playDeath();
+    this.platform.vibrate('heavy');
+    if (this.isTutorialRun || !this.store.shouldPromptForRevive(this.mode, this.depth, this.reviveUsed)) {
+      this.orbAlive = false;
+      this.finishRunAsGameOver();
+      return;
+    }
+
+    this.phase = 'HITSTOP';
     this.hitstopTimer = PHYSICS.HITSTOP_DURATION;
     this.isHolding = false;
     this.inputLockedUntilRelease = wasHolding;
     this.callbacks.onOverdriveChange(false);
     this.sound.stopOverdriveDrone();
-    this.platform.vibrate('heavy');
-    this.addScreenShake(11, 0.24);
+    this.shakeTime = 0;
+    this.shakeMag = 0;
     this.emitHud(true);
   }
 
   private finishRunAsGameOver(): void {
+    this.clearTowerEvent();
     this.phase = 'GAMEOVER';
     this.settleBankScore(false);
     this.isHolding = false;
@@ -2118,6 +2223,7 @@ export class GameEngine {
       this.towerEvent.time -= dt;
       if (this.towerEvent.time <= 0) this.finishTowerEvent(false);
     }
+    this.updateEventProgress();
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
       if (this.shakeTime <= 0) this.shakeMag = 0;
@@ -2153,8 +2259,10 @@ export class GameEngine {
 
     // 爽感极短顿帧（穿针引线 / 高点重砸）
     if (this.microFreezeTimer > 0) {
-      this.microFreezeTimer = Math.max(0, this.microFreezeTimer - dt);
-      return;
+      const frozen = Math.min(dt, this.microFreezeTimer);
+      this.microFreezeTimer -= frozen;
+      dt -= frozen;
+      if (dt <= 0) return;
     }
 
     // 致命撞击卡肉顿帧
@@ -2166,12 +2274,9 @@ export class GameEngine {
         slab.angle = normalizeAngle(slab.angle + slab.currentVel * dt * 0.15);
       }
       if (this.hitstopTimer <= 0) {
-        this.phase = 'SHATTERING';
-        this.shatterDelayTimer = 0.42;
-        this.orbAlive = false;
-        this.spawnOrbShards();
-        this.sound.playDeath();
-        this.addScreenShake(13, 0.24);
+        this.phase = 'REVIVE_OFFER';
+        this.emitHud(true);
+        this.callbacks.onReviveOffer();
       }
       return;
     }
@@ -2212,14 +2317,6 @@ export class GameEngine {
     }
 
     if (this.tutorialCardOpen) return;
-
-    if (this.phase === 'SHATTERING') {
-      this.shatterDelayTimer -= dt;
-      if (this.shatterDelayTimer <= 0) {
-        this.finishRunAsGameOver();
-      }
-      return;
-    }
 
     if (this.phase !== 'PLAYING') return;
 
@@ -2569,6 +2666,9 @@ export class GameEngine {
       ghostDepth: this.getBlitzGhostDepth(),
       ghostLabel: this.sharedGhost ? '好友游标' : '个人最佳游标',
       towerEventId: this.towerEvent?.id,
+      hitstopProgress: this.phase === 'HITSTOP' ? 1 - this.hitstopTimer / PHYSICS.HITSTOP_DURATION : 0,
+      compactRendering: this.compactRendering,
+      performanceMode: this.performanceMode,
       isHolding: this.isStrikeActive(),
       isOverdrive: this.isOverdrive,
       overdriveCharge: this.overdriveCharge,

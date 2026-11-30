@@ -425,7 +425,7 @@ export function TopHud({
         {/* 左侧：品牌卡片 + 可点击切换模式名 + 难度档位徽标（移动端严格防溢出） */}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
           <div className="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/92 px-2.5 py-1.5 shadow-[0_6px_20px_rgba(10,10,10,0.06)] backdrop-blur-md sm:px-3">
-            <span className="shrink-0 text-sm font-black tracking-[0.1em] whitespace-nowrap sm:text-base sm:tracking-[0.12em]">
+            <span className="breach-serif shrink-0 text-lg leading-none tracking-[0.08em] whitespace-nowrap sm:text-xl">
               破层
             </span>
             <span className="h-3.5 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
@@ -535,13 +535,6 @@ export function TopHud({
           )}
         </div>
       </div>
-
-      {hud.towerEvent && (
-        <div role="status" className="mx-auto mt-2 flex max-w-full items-center gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--inv-bg)] px-2.5 py-1 text-xs text-[var(--inv-fg)]">
-          <strong className="shrink-0">{hud.towerEvent.title}</strong>
-          <span className="min-w-0">{hud.towerEvent.cue}</span>
-        </div>
-      )}
 
       {hud.special && (
         <div className="mt-2 flex w-full max-w-[960px] justify-center">

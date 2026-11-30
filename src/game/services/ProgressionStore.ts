@@ -15,6 +15,7 @@ import {
   THEME_PRESETS,
 } from '../config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRenderer';
+import { TOWER_EVENTS, type TowerEventId } from '../engine/TowerEvents';
 import { createLocalSharedTower, getSharedTowerThemes, SHARED_TOWER_DEPTH, type SharedTowerAdapter } from './SharedTower';
 import type { GameShareConfig, ShareUnlockQuote } from './GameShare';
 import { recordRankedResult } from './RankedResults';
@@ -65,6 +66,9 @@ function createInitialProfile(): PlayerProfile {
     gameplayKeys: [...DEFAULT_KEYS],
     achievementMode: 'standard',
     towerEventsEnabled: true,
+    seenTowerEvents: [],
+    promptForRevive: true,
+    performanceMode: false,
     menuLayout: 'arcade',
     softMode: false,
     naiwaMode: false,
@@ -193,6 +197,11 @@ export class ProgressionStore {
           ? parsed.gameplayKeys : [...DEFAULT_KEYS],
         achievementMode: parsed.achievementMode === 'cheat' ? 'cheat' : 'standard',
         towerEventsEnabled: parsed.towerEventsEnabled !== false,
+        seenTowerEvents: Array.isArray(parsed.seenTowerEvents)
+          ? [...new Set(parsed.seenTowerEvents.filter((id) => typeof id === 'string' && Object.hasOwn(TOWER_EVENTS, id)))]
+          : [],
+        promptForRevive: parsed.promptForRevive !== false,
+        performanceMode: parsed.performanceMode === true,
         menuLayout: parsed.menuLayout === 'classic' ? 'classic' : 'arcade',
         softMode: parsed.softMode === true && parsed.naiwaMode !== true,
         naiwaMode: parsed.naiwaMode === true,
@@ -322,13 +331,40 @@ export class ProgressionStore {
     this.save();
   }
 
+  public recordTowerEvent(id: TowerEventId): void {
+    if (this.profile.seenTowerEvents.includes(id)) return;
+    this.profile.seenTowerEvents = [id, ...this.profile.seenTowerEvents];
+    this.save();
+  }
+
+  public setPromptForRevive(enabled: boolean): void {
+    if (this.profile.promptForRevive === enabled) return;
+    this.profile.promptForRevive = enabled;
+    this.save();
+  }
+
+  public setPerformanceMode(enabled: boolean): void {
+    if (this.profile.performanceMode === enabled) return;
+    this.profile.performanceMode = enabled;
+    this.save();
+  }
+
+  public canReviveRun(mode: GameMode, depth: number, reviveUsed: boolean): boolean {
+    return !reviveUsed && mode !== 'blitz' && !isSpecialMode(mode) && depth >= 5;
+  }
+
+  public shouldPromptForRevive(mode: GameMode, depth: number, reviveUsed: boolean): boolean {
+    return this.profile.promptForRevive && this.profile.crystals >= PHYSICS.REVIVE_COST &&
+      this.canReviveRun(mode, depth, reviveUsed);
+  }
+
   public resetSettings(): void {
     const defaults = createInitialProfile();
     const { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
-      gameplayKeys, achievementMode, towerEventsEnabled, autoNightTheme } = defaults;
+      gameplayKeys, achievementMode, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme } = defaults;
     if (this.profile.difficulty !== difficulty) this.profile.trialCleared = 0;
     Object.assign(this.profile, { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
-      gameplayKeys, achievementMode, towerEventsEnabled, autoNightTheme });
+      gameplayKeys, achievementMode, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme });
     this.save();
   }
 
@@ -1011,13 +1047,7 @@ export class ProgressionStore {
       blitzTrace: input.blitzTrace,
       nearMissSeconds: input.nearMissSeconds,
       isTutorialRun: false,
-      canRevive:
-        input.failed === true &&
-        !input.reviveUsed &&
-        !input.stageCleared &&
-        input.mode !== 'blitz' &&
-        !isSpecialMode(input.mode) &&
-        input.depth >= 5,
+      canRevive: input.failed === true && !input.stageCleared && this.canReviveRun(input.mode, input.depth, input.reviveUsed),
       reviveCost: PHYSICS.REVIVE_COST,
       crystalsEarned,
       newlyUnlockedAchievements,

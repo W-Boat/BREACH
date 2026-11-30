@@ -1,5 +1,6 @@
 import {
   Award,
+  Gauge,
   HelpCircle,
   Keyboard,
   LayoutGrid,
@@ -40,6 +41,10 @@ interface SettingsDrawerProps {
   achievementMode: PlayerProfile['achievementMode'];
   towerEventsEnabled: boolean;
   onToggleTowerEvents: () => void;
+  promptForRevive: boolean;
+  onToggleRevivePrompt: () => void;
+  performanceMode: boolean;
+  onTogglePerformanceMode: () => void;
   onChangeKeys: (keys: string[]) => void;
   onChangeAchievementMode: (mode: PlayerProfile['achievementMode']) => void;
   onResetSettings: () => void;
@@ -218,6 +223,10 @@ export function SettingsDrawer({
   achievementMode,
   towerEventsEnabled,
   onToggleTowerEvents,
+  promptForRevive,
+  onToggleRevivePrompt,
+  performanceMode,
+  onTogglePerformanceMode,
   onChangeKeys,
   onChangeAchievementMode,
   onResetSettings,
@@ -255,6 +264,8 @@ export function SettingsDrawer({
           <SettingsToggle label="合成音效" icon={muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             checked={!muted} onToggle={onToggleMute} />
           <SettingsToggle label="意外事件" icon={<Zap size={16} />} checked={towerEventsEnabled} onToggle={onToggleTowerEvents} />
+          <SettingsToggle label="死亡时询问复活" icon={<RotateCcw size={16} />} checked={promptForRevive} onToggle={onToggleRevivePrompt} />
+          <SettingsToggle label="性能模式" icon={<Gauge size={16} />} checked={performanceMode} onToggle={onTogglePerformanceMode} />
         </div>
 
         <SettingsSection title="界面布局" icon={<LayoutGrid size={16} />}>

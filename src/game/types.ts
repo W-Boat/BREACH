@@ -1,3 +1,5 @@
+import type { TowerEventId } from './engine/TowerEvents';
+
 export type SpecialMode =
   | 'bank' | 'resonance' | 'rhythm'
   | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community';
@@ -22,11 +24,11 @@ export type GamePhase =
   | 'PLAYING'
   | 'PERK_SELECT'
   | 'HITSTOP'
-  | 'SHATTERING'
+  | 'REVIVE_OFFER'
   | 'STAGE_CLEAR'
   | 'GAMEOVER';
 
-export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' | 'TOWER_EVENT';
+export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' | 'TOWER_EVENT' | 'PERFORMANCE';
 
 export type HapticMode = 'off' | 'normal' | 'strong';
 
@@ -281,6 +283,9 @@ export interface PlayerProfile {
   gameplayKeys: string[];
   achievementMode: 'standard' | 'cheat';
   towerEventsEnabled: boolean;
+  seenTowerEvents: TowerEventId[];
+  promptForRevive: boolean;
+  performanceMode: boolean;
   menuLayout: MenuLayout;
   softMode: boolean;
   naiwaMode: boolean;
@@ -389,7 +394,7 @@ export interface EngineHudSnapshot {
   slowMoTimer: number;
   blitzTimeLeft: number;
   waveBanner: string | null;
-  towerEvent?: { title: string; cue: string };
+  towerEvent?: TowerEventNotice;
   hasStartedAction: boolean;
   isHolding: boolean;
   runSeed: number;
@@ -401,6 +406,14 @@ export interface EngineHudSnapshot {
   perkSlabDistance: number;
   perkChargeProgress: number;
   lastStandReady: boolean;
+}
+
+export interface TowerEventNotice {
+  id: TowerEventId;
+  sequence: number;
+  title: string;
+  cue: string;
+  progress: number;
 }
 
 export interface PlatformBridge {

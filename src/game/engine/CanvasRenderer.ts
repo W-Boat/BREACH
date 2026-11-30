@@ -87,6 +87,9 @@ export interface RenderState {
   ghostDepth?: number;
   ghostLabel?: string;
   towerEventId?: TowerEventId;
+  hitstopProgress?: number;
+  compactRendering?: boolean;
+  performanceMode?: boolean;
   isHolding: boolean;
   isOverdrive: boolean;
   overdriveCharge: number;
@@ -415,7 +418,8 @@ export class CanvasRenderer {
       if (y > vh + 40 || y < -50) continue;
 
       const depthOffset = idx - s.activeIndex;
-      const alpha = depthOffset > 14 ? Math.max(0.16, 1 - (depthOffset - 14) * 0.12) : 1;
+      const fadeStart = s.compactRendering ? 10 : 14;
+      const alpha = depthOffset > fadeStart ? Math.max(0.16, 1 - (depthOffset - fadeStart) * 0.12) : 1;
       ctx.globalAlpha = alpha;
       if (idx > s.fogThrough) {
         ctx.globalAlpha *= 0.16;
@@ -439,6 +443,8 @@ export class CanvasRenderer {
           armorLabel: s.towerEventId === 'silence' ? '?' : s.towerEventId === 'thursday' ? 'V50' : undefined,
           showArmorCount: s.towerEventId === 'fragile' || s.mode === 'freeze' || s.mode === 'distortion' || s.mode === 'sonar',
           needle: s.mode === 'needle',
+          distant: s.compactRendering === true && depthOffset >= 12,
+          hatchQuality: s.compactRendering ? 'compact' : s.performanceMode ? 'cached' : 'full',
         }
       );
     }
@@ -773,23 +779,16 @@ export class CanvasRenderer {
       if (s.phase === 'HITSTOP') {
         ctx.save();
         ctx.strokeStyle = '#E23D42';
-        ctx.lineWidth = 2.2;
+        const impact = Math.max(0, Math.min(1, s.hitstopProgress ?? 0));
+        const impactY = orbScreenY + PHYSICS.ORB_RADIUS;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY + PHYSICS.ORB_RADIUS, PHYSICS.ORB_RADIUS + 5, 0, TWO_PI);
+        ctx.arc(cx, impactY, PHYSICS.ORB_RADIUS + 5, 0, TWO_PI);
         ctx.stroke();
-        for (let k = 0; k < 8; k++) {
-          const a = (k / 8) * TWO_PI + 0.2;
-          ctx.beginPath();
-          ctx.moveTo(
-            cx + Math.cos(a) * (PHYSICS.ORB_RADIUS + 3),
-            orbScreenY + Math.sin(a) * (PHYSICS.ORB_RADIUS + 3)
-          );
-          ctx.lineTo(
-            cx + Math.cos(a) * (PHYSICS.ORB_RADIUS + 18),
-            orbScreenY + Math.sin(a) * (PHYSICS.ORB_RADIUS + 18)
-          );
-          ctx.stroke();
-        }
+        ctx.globalAlpha = 0.8 * (1 - impact);
+        ctx.beginPath();
+        ctx.arc(cx, impactY, PHYSICS.ORB_RADIUS + 8 + 23 * impact, 0, TWO_PI);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -826,6 +825,8 @@ export class CanvasRenderer {
     // 8. 飞溅几何碎片（支持 6 种特效形态）
     for (let i = 0; i < s.shards.length; i++) {
       const p = s.shards[i];
+      const margin = Math.max(p.w, p.h) * 1.5 + s.shakeMag;
+      if (p.x < -margin || p.x > vw + margin || p.y < -margin || p.y > vh + margin) continue;
       const alpha = Math.max(0, 1 - p.life / p.maxLife);
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -984,7 +985,15 @@ export class CanvasRenderer {
     isTopActive: boolean,
     towerStyle: TowerStyleId,
     elapsed: number,
-    details: { corePhase: CorePhase | null; hideArmor: boolean; showArmorCount: boolean; needle: boolean; armorLabel?: string }
+    details: {
+      corePhase: CorePhase | null;
+      hideArmor: boolean;
+      showArmorCount: boolean;
+      needle: boolean;
+      armorLabel?: string;
+      distant?: boolean;
+      hatchQuality: 'full' | 'cached' | 'compact';
+    }
   ): void {
     const h = PHYSICS.SLAB_HEIGHT + (slab.core === 'head' ? PHYSICS.SLAB_PITCH * 2 : 0);
     const { fg: fgColor, bg: bgColor, hazard: hazardColor, hazardBg } = palette;
@@ -1001,8 +1010,8 @@ export class CanvasRenderer {
       const baseStart = seg.start + slab.angle;
       const baseEnd = seg.end + slab.angle;
 
-      const kMin = Math.floor((-HALF_PI - baseEnd) / TWO_PI);
-      const kMax = Math.ceil((HALF_PI - baseStart) / TWO_PI);
+      const kMin = Math.ceil((-HALF_PI - baseEnd) / TWO_PI);
+      const kMax = Math.floor((HALF_PI - baseStart) / TWO_PI);
 
       for (let k = kMin; k <= kMax; k++) {
         const s0 = baseStart + k * TWO_PI;
@@ -1016,8 +1025,15 @@ export class CanvasRenderer {
         const segW = x1 - x0;
         if (segW < 0.5) continue;
 
+        const segmentSafeColor = seg.color ? RESONANCE_COLORS[seg.color] : safeColor;
+        if (details.distant) {
+          ctx.fillStyle = seg.type === 'hazard' ? hazardColor : seg.type === 'safe' ? segmentSafeColor : fgColor;
+          ctx.fillRect(x0, y, segW + 0.5, h);
+          continue;
+        }
+
         if (seg.type === 'safe') {
-          ctx.fillStyle = seg.color ? RESONANCE_COLORS[seg.color] : safeColor;
+          ctx.fillStyle = segmentSafeColor;
           ctx.fillRect(x0, y, segW + 0.5, h);
           if (safeColor !== fgColor) {
             ctx.fillStyle = '#FFFFFF42';
@@ -1172,7 +1188,8 @@ export class CanvasRenderer {
             segW,
             h,
             hazardColor,
-            hazardBg
+            hazardBg,
+            details.hatchQuality
           );
 
           if (slab.breatheAmp > 0) {
@@ -1212,6 +1229,7 @@ export class CanvasRenderer {
     ctx.lineWidth = isTopActive ? 2 : 1.4;
     ctx.strokeRect(cx - halfW, y, halfW * 2, h);
 
+    if (details.distant) return;
     ctx.globalAlpha = 0.24;
     ctx.beginPath();
     ctx.moveTo(cx - halfW + 5, y);
@@ -1276,6 +1294,98 @@ function roundRectPath(
   ctx.closePath();
 }
 
+const HATCH_PHASES = 24;
+const HATCH_STEP = 0.145;
+const hatchTextures = new WeakMap<CanvasRenderingContext2D, Map<string, HTMLCanvasElement[]>>();
+const compactHatchPatterns = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern>>();
+
+function drawCompactHatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, fg: string, bg: string): boolean {
+  let patterns = compactHatchPatterns.get(ctx);
+  if (!patterns) {
+    patterns = new Map();
+    compactHatchPatterns.set(ctx, patterns);
+  }
+  const key = `${fg}/${bg}`;
+  let pattern = patterns.get(key);
+  if (!pattern) {
+    const tile = document.createElement('canvas');
+    tile.width = 8;
+    tile.height = 16;
+    const surface = tile.getContext('2d', { alpha: false });
+    if (!surface) return false;
+    surface.fillStyle = bg;
+    surface.fillRect(0, 0, 8, 16);
+    surface.strokeStyle = fg;
+    surface.lineWidth = 1.6;
+    surface.beginPath();
+    for (let offset = -8; offset <= 8; offset += 8) {
+      surface.moveTo(offset, 16);
+      surface.lineTo(offset + 8, 0);
+    }
+    surface.stroke();
+    const stamp = ctx.createPattern(tile, 'repeat');
+    if (!stamp) return false;
+    pattern = stamp;
+    if (patterns.size >= 8) patterns.delete(patterns.keys().next().value!);
+    patterns.set(key, pattern);
+  }
+  ctx.fillStyle = pattern;
+  ctx.fillRect(x, y, width, height);
+  return true;
+}
+
+function drawCachedHatch(
+  ctx: CanvasRenderingContext2D, cx: number, halfW: number, angle: number,
+  x: number, y: number, width: number, height: number, fg: string, bg: string,
+): boolean {
+  const tileWidth = Math.ceil(halfW * 2);
+  const tileHeight = Math.ceil(height);
+  const scale = 2;
+  const key = `${tileWidth}/${tileHeight}/${fg}/${bg}`;
+  let palettes = hatchTextures.get(ctx);
+  if (!palettes) {
+    palettes = new Map();
+    hatchTextures.set(ctx, palettes);
+  }
+  let frames = palettes.get(key);
+  if (!frames) {
+    if (palettes.size >= 4) palettes.delete(palettes.keys().next().value!);
+    frames = [];
+    palettes.set(key, frames);
+  }
+  const phase = Math.round(angle / HATCH_STEP * HATCH_PHASES) % HATCH_PHASES;
+  let tile = frames[phase];
+  if (!tile) {
+    tile = document.createElement('canvas');
+    tile.width = tileWidth * scale;
+    tile.height = tileHeight * scale;
+    const surface = tile.getContext('2d', { alpha: false });
+    if (!surface) return false;
+    surface.scale(scale, scale);
+    surface.fillStyle = bg;
+    surface.fillRect(0, 0, tileWidth, tileHeight);
+    surface.strokeStyle = fg;
+    surface.lineWidth = 1.65;
+    surface.beginPath();
+    const radius = tileWidth * 0.5;
+    const offset = phase * HATCH_STEP / HATCH_PHASES;
+    for (let theta = offset - Math.ceil((HALF_PI + 0.27) / HATCH_STEP) * HATCH_STEP; theta <= HALF_PI + 0.15; theta += HATCH_STEP) {
+      if (theta + 0.12 < -HALF_PI - 0.15) continue;
+      const from = Math.max(-HALF_PI, Math.min(HALF_PI, theta));
+      const to = Math.max(-HALF_PI, Math.min(HALF_PI, theta + 0.12));
+      surface.moveTo(radius * (1 + Math.sin(from)), tileHeight + 1);
+      surface.lineTo(radius * (1 + Math.sin(to)), -1);
+    }
+    surface.stroke();
+    frames[phase] = tile;
+  }
+  const ratio = tile.width / (halfW * 2);
+  const sourceLeft = Math.max(0, (x - cx + halfW) * ratio);
+  const sourceWidth = Math.min(width * ratio, tile.width - sourceLeft);
+  ctx.drawImage(tile, sourceLeft, 0, sourceWidth, tile.height, x, y, sourceWidth / ratio, height);
+  return true;
+}
+
 export function drawHazardTexture(
   ctx: CanvasRenderingContext2D,
   style: TowerStyleId,
@@ -1289,8 +1399,13 @@ export function drawHazardTexture(
   segW: number,
   h: number,
   fgColor: string,
-  bgColor: string
+  bgColor: string,
+  hatchQuality: 'full' | 'cached' | 'compact' = 'full'
 ): void {
+  if (style === 'hatch') {
+    if (hatchQuality === 'compact' && drawCompactHatch(ctx, x0, y, segW, h, fgColor, bgColor)) return;
+    if (hatchQuality === 'cached' && drawCachedHatch(ctx, cx, halfW, slabAngle, x0, y, segW, h, fgColor, bgColor)) return;
+  }
   ctx.save();
   ctx.beginPath();
   ctx.rect(x0, y, segW, h);
@@ -2168,6 +2283,7 @@ function drawPixelMatrixText(
   ctx.save();
   ctx.fillStyle = color;
   ctx.globalAlpha = alpha;
+  ctx.beginPath();
 
   for (let gi = 0; gi < glyphs.length; gi++) {
     const g = glyphs[gi];
@@ -2176,13 +2292,14 @@ function drawPixelMatrixText(
       const row = g[r];
       for (let c = 0; c < cols; c++) {
         if (row[c] === '1') {
-          ctx.fillRect(cursorX + c * step, startY + r * step, pixelSize, pixelSize);
+          ctx.rect(cursorX + c * step, startY + r * step, pixelSize, pixelSize);
         }
       }
     }
     cursorX += cols * step + charGap;
   }
 
+  ctx.fill();
   ctx.restore();
 }
 

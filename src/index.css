@@ -45,6 +45,19 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+@font-face {
+  font-family: "Breach Serif";
+  src: url("/assets/fonts/breach-serif-heavy.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+}
+
+.breach-serif {
+  font-family: "Breach Serif", "Songti SC", SimSun, serif;
+  font-weight: 900;
+}
+
 .game-canvas {
   display: block;
   width: 100%;
@@ -52,6 +65,35 @@ body,
   touch-action: none;
   -webkit-touch-callout: none;
   cursor: pointer;
+}
+
+.tower-event-rise {
+  animation: tower-event-rise 480ms cubic-bezier(0.22, 0.7, 0.35, 1) both;
+}
+
+.tower-event-progress {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--slab) 40%, transparent), color-mix(in srgb, var(--slab-alt) 23%, transparent));
+  transition: transform 145ms linear;
+}
+
+.revive-dim {
+  animation: revive-dim 200ms ease-out both;
+}
+
+@keyframes tower-event-rise {
+  from { opacity: 0; transform: translate3d(0, 54px, 0); }
+  40% { opacity: 1; }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes revive-dim {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tower-event-rise, .revive-dim { animation: none; }
+  .tower-event-progress { transition: none; }
 }
 
 .arcade-key {

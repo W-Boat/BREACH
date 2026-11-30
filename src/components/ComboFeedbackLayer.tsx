@@ -3,6 +3,7 @@ interface ComboFeedbackLayerProps {
   isOverdrive: boolean;
   active: boolean;
   softMode?: boolean;
+  performanceMode: boolean;
 }
 
 /**
@@ -15,6 +16,7 @@ export function ComboFeedbackLayer({
   isOverdrive,
   active,
   softMode = false,
+  performanceMode,
 }: ComboFeedbackLayerProps) {
   if (!active || combo <= 10) return null;
 
@@ -29,6 +31,7 @@ export function ComboFeedbackLayer({
     ? Math.round(20 + intensity * 16)
     : Math.round(28 + intensity * 30);
   const barHeightPct = Math.round(24 + intensity * 36);
+  const edgeColor = `color-mix(in srgb, var(--fg) ${Math.round(edgeAlpha * 100)}%, transparent)`;
 
   return (
     <div
@@ -39,22 +42,26 @@ export function ComboFeedbackLayer({
       <div
         className={softMode ? 'absolute inset-0 transition-opacity duration-300' : 'animate-combo-edge-breath absolute inset-0'}
         style={{
-          boxShadow: `inset 0 0 ${edgeSpread}px color-mix(in srgb, var(--fg) ${Math.round(
-            edgeAlpha * 100
-          )}%, transparent)`,
+          background: performanceMode ? [
+            `linear-gradient(to bottom, ${edgeColor}, transparent ${edgeSpread}px)`,
+            `linear-gradient(to top, ${edgeColor}, transparent ${edgeSpread}px)`,
+            `linear-gradient(to right, ${edgeColor}, transparent ${edgeSpread}px)`,
+            `linear-gradient(to left, ${edgeColor}, transparent ${edgeSpread}px)`,
+          ].join(',') : undefined,
+          boxShadow: performanceMode ? undefined : `inset 0 0 ${edgeSpread}px ${edgeColor}`,
         }}
       />
 
       {/* 标准模式：每次连击跳动触发边缘微震动 + 轻微缩放脉冲框 */}
       {!softMode && (
         <div
-          key={`edge-kick-${combo}`}
+          key={performanceMode ? Math.floor((combo - 11) / 3) : combo}
           className="animate-combo-edge-kick absolute inset-1.5 rounded-[22px] sm:inset-2.5 sm:rounded-[28px]"
           style={{
             border: `1.5px solid color-mix(in srgb, var(--fg) ${Math.round(
               (0.24 + intensity * 0.28) * 100
             )}%, transparent)`,
-            boxShadow: `inset 0 0 ${Math.round(
+            boxShadow: performanceMode ? undefined : `inset 0 0 ${Math.round(
               16 + intensity * 24
             )}px color-mix(in srgb, var(--fg) ${Math.round(
               (0.14 + intensity * 0.16) * 100

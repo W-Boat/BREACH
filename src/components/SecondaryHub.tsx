@@ -49,6 +49,8 @@ interface SecondaryHubProps {
   onCancelImport: () => void;
   specialIntroMode: SpecialMode | null;
   onConfirmSpecialIntro: () => void;
+  reviveCost: number;
+  onConfirmRevive: () => void;
   missionsInitialTab?: 'missions' | 'stages';
   store: ProgressionStore;
   backend: BackendAdapter;
@@ -91,6 +93,8 @@ export function SecondaryHub({
   onCancelImport,
   specialIntroMode,
   onConfirmSpecialIntro,
+  reviveCost,
+  onConfirmRevive,
   missionsInitialTab = 'missions',
   store,
   backend,
@@ -124,12 +128,13 @@ export function SecondaryHub({
   const isSpecial = activeTab === 'special';
   const isSpecialIntro = activeTab === 'special-intro';
   const isSpecialInvite = activeTab === 'special-invite';
+  const isReviveOffer = activeTab === 'revive-offer';
   const isProfile = activeTab === 'profile';
-  const classic = profile.menuLayout === 'classic' && !isSpecial && !isSpecialIntro && !isSpecialInvite;
+  const classic = profile.menuLayout === 'classic' && !isSpecial && !isSpecialIntro && !isSpecialInvite && !isReviveOffer;
   const profileReturnTab = classic ? 'settings' : 'menu';
   const [closing, setClosing] = useState(false);
   const title = isMenu ? '游戏菜单' : isProfile ? '编辑玩家资料' : isSpecial ? '特殊玩法' : isSpecialIntro ? '特殊玩法教学'
-    : isSpecialInvite ? '要不要试试特殊模式？' : activeTab === 'share' ? '分享配置'
+    : isSpecialInvite ? '要不要试试特殊模式？' : isReviveOffer ? '点击复活' : activeTab === 'share' ? '分享配置'
     : GAME_MENU_ITEMS.find((item) => item.id === activeTab)?.label;
 
   const counts = { missions: claimableMissions, achievements: claimableAchievements };
@@ -163,7 +168,10 @@ export function SecondaryHub({
       aria-modal="true"
       aria-labelledby="game-panel-title"
       onClick={(event) => {
-        if (event.target === event.currentTarget) requestClose();
+        if (closing) return;
+        if (isReviveOffer) {
+          if (event.target instanceof Element && !event.target.closest('button')) onConfirmRevive();
+        } else if (event.target === event.currentTarget) requestClose();
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -185,7 +193,9 @@ export function SecondaryHub({
         }
       }}
       data-closing={closing}
-      className="game-hub-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/48 px-2 pt-[max(12px,env(safe-area-inset-top))] pb-[max(8px,env(safe-area-inset-bottom))] sm:items-center sm:p-5"
+      className={`fixed inset-0 z-50 flex justify-center px-2 pt-[max(12px,env(safe-area-inset-top))] pb-[max(8px,env(safe-area-inset-bottom))] sm:items-center sm:p-5 ${isReviveOffer
+        ? 'game-hub-backdrop cursor-pointer items-center'
+        : 'game-hub-backdrop items-end bg-black/48'}`}
     >
       <div
         className={`game-hub-panel relative flex max-h-[calc(100%-46px)] w-full flex-col rounded-2xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-[0_8px_0_rgba(0,0,0,0.18),0_26px_64px_rgba(0,0,0,0.24)] sm:max-h-[82dvh] ${classic ? 'h-full sm:h-[min(82dvh,680px)] sm:max-w-[640px]' : 'sm:max-w-[560px]'}`}
@@ -195,7 +205,7 @@ export function SecondaryHub({
       >
         <h2 id="game-panel-title" ref={headingRef} tabIndex={-1} className="sr-only">{title}</h2>
         <div className="absolute right-0 bottom-full mb-2 flex items-center gap-1.5 text-[var(--fg)]">
-          {!isMenu && !isSpecial && !isSpecialInvite && (!classic || isProfile) && (
+          {!isMenu && !isSpecial && !isSpecialInvite && !isReviveOffer && (!classic || isProfile) && (
             <button type="button" onClick={() => onChangeTab(isSpecialIntro ? 'special' : isProfile ? profileReturnTab : 'menu')}
               aria-label={isSpecialIntro ? '返回特殊玩法' : isProfile && classic ? '返回设置' : '返回游戏菜单'}
               className="arcade-key inline-flex h-9 cursor-pointer items-center gap-1 border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs font-bold">
@@ -203,10 +213,12 @@ export function SecondaryHub({
               {isSpecialIntro ? '特殊' : isProfile && classic ? '设置' : '菜单'}
             </button>
           )}
-          <button type="button" onClick={requestClose} aria-label="关闭面板"
-            className="arcade-key grid size-9 cursor-pointer place-items-center border-[var(--hairline)] bg-[var(--surface)]">
-            <X size={18} aria-hidden="true" />
-          </button>
+          {!isReviveOffer && (
+            <button type="button" onClick={requestClose} aria-label="关闭面板"
+              className="arcade-key grid size-9 cursor-pointer place-items-center border-[var(--hairline)] bg-[var(--surface)]">
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div key={activeTab} ref={scrollRef} className="game-hub-content mono-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] p-3 sm:p-5">
@@ -263,13 +275,13 @@ export function SecondaryHub({
           )}
 
           {activeTab === 'about' && (
-            <div className="space-y-3 border-l-4 border-[var(--slab)] px-4 py-4 sm:px-6">
-              <div className="space-y-2 text-[clamp(15px,4.6vw,26px)] leading-snug font-black">
+            <div className="breach-serif space-y-3 border-l-4 border-[var(--slab)] px-4 py-4 sm:px-6">
+              <div className="space-y-2 text-[clamp(15px,4.6vw,26px)] leading-snug">
                 <p>屏息，蓄力，一砸到底<br />看准，切入，碎尽万重</p>
                 <p>无惧深渊，无畏合围，无问归途<br />一念下坠，一击破壁，一路生风</p>
               </div>
-              <p className="text-xs font-bold text-[var(--muted)] sm:text-sm">「始于心墙合围，成于孤身破局」</p>
-              <p className="font-mono-num text-xs font-bold text-[var(--muted)]">破层 {APP_VERSION}</p>
+              <p className="text-xs text-[var(--muted)] sm:text-sm">「始于心墙合围，成于孤身破局」</p>
+              <p className="text-xs text-[var(--muted)]">破层 {APP_VERSION}</p>
             </div>
           )}
 
@@ -297,6 +309,20 @@ export function SecondaryHub({
                   是，试试
                 </button>
               </div>
+            </div>
+          )}
+
+          {isReviveOffer && (
+            <div className="space-y-3 px-2 py-3 text-center sm:px-6">
+              <button type="button" onClick={onConfirmRevive} disabled={closing}
+                className="arcade-key grid min-h-16 w-full cursor-pointer place-content-center gap-1 border-[var(--inv-bg)] bg-[var(--inv-bg)] px-4 text-[var(--inv-fg)]">
+                <strong className="text-xl font-black">点击复活</strong>
+                <span className="font-mono-num text-sm font-bold">消耗 {reviveCost} 碎晶</span>
+              </button>
+              <button type="button" onClick={requestClose}
+                className="min-h-10 w-full cursor-pointer rounded-lg px-4 text-sm font-bold text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]">
+                不了，谢谢
+              </button>
             </div>
           )}
 
@@ -375,9 +401,13 @@ export function SecondaryHub({
               gameplayKeys={profile.gameplayKeys}
               achievementMode={profile.achievementMode}
               towerEventsEnabled={profile.towerEventsEnabled}
+              promptForRevive={profile.promptForRevive}
+              performanceMode={profile.performanceMode}
               onChangeKeys={(keys) => store.setGameplayKeys(keys)}
               onChangeAchievementMode={(mode) => store.setAchievementMode(mode)}
               onToggleTowerEvents={() => store.setTowerEventsEnabled(!profile.towerEventsEnabled)}
+              onToggleRevivePrompt={() => store.setPromptForRevive(!profile.promptForRevive)}
+              onTogglePerformanceMode={() => store.setPerformanceMode(!profile.performanceMode)}
               onResetSettings={onResetSettings}
               hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
               onToggleMute={onToggleMute}

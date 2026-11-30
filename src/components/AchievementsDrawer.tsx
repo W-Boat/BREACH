@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { ACHIEVEMENTS } from '../game/config';
+import { TOWER_EVENTS } from '../game/engine/TowerEvents';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type { AchievementDef, PlayerProfile } from '../game/types';
 import { DrawerShell } from './DrawerShell';
@@ -127,6 +128,20 @@ export function AchievementsDrawer({
           />
         </div>
       </div>
+
+      {profile.seenTowerEvents.length > 0 && (
+        <section aria-labelledby="achievement-event-history" className="mb-4 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+          <h3 id="achievement-event-history" className="text-sm font-extrabold">意外事件</h3>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {profile.seenTowerEvents.map((id) => (
+              <li key={id} className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-[var(--surface-subtle)] px-2.5 text-sm font-semibold text-[var(--fg)]">
+                <Check size={14} aria-hidden="true" />
+                <s>{TOWER_EVENTS[id].title}</s>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 圆角分类筛选栏（丝滑滑动指示胶囊） */}
       {(() => {

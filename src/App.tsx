@@ -6,6 +6,7 @@ import { PerkSideLegend } from './components/PerkSideLegend';
 import { SecondaryHub } from './components/SecondaryHub';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
+import { TowerEventBanner } from './components/TowerEventBanner';
 import { SoundEngine } from './game/audio/SoundEngine';
 import {
   computeProgressiveUnlock,
@@ -21,6 +22,7 @@ import {
   NAIWA_THEME,
   NIGHT_THEME,
   MONO_THEME,
+  PHYSICS,
   resolveThemePalette,
   SOFT_DARK_THEME,
   SOFT_LIGHT_THEME,
@@ -267,6 +269,7 @@ export default function App() {
       engineRef.current?.setPerkClaimMode(next.perkClaimMode === 'auto' ? 'auto' : 'manual');
       engineRef.current?.setSoftMode(next.softMode === true);
       engineRef.current?.setTowerEventsEnabled(next.towerEventsEnabled);
+      engineRef.current?.setPerformanceMode(next.performanceMode);
     });
     return unsubscribe;
   }, [services.store, services.platform]);
@@ -282,6 +285,7 @@ export default function App() {
       services.store,
       {
         onHudChange: (snapshot) => setHud(snapshot),
+        onReviveOffer: () => setActiveDrawer('revive-offer'),
         onRunFinished: (runSummary) => {
           modalReadyAtRef.current = performance.now() + 400;
           setSummary(runSummary);
@@ -387,9 +391,10 @@ export default function App() {
     };
   }, [services, showToast, openSpecialIntro]);
 
+  const modalOpen = activeDrawer !== null || summary !== null;
   useEffect(() => {
-    engineRef.current?.setPausedByModal(activeDrawer !== null);
-  }, [activeDrawer]);
+    engineRef.current?.setPausedByModal(modalOpen);
+  }, [modalOpen]);
 
   useEffect(() => {
     if (!summary || summary.isTutorialRun || activeDrawer !== null) return;
@@ -598,6 +603,7 @@ export default function App() {
     const ok = engineRef.current?.reviveWithCrystals();
     if (ok) {
       setSummary(null);
+      setActiveDrawer(null);
       showToast('碎晶续关成功，短暂无敌');
     } else {
       showToast('碎晶不足，无法续关');
@@ -765,6 +771,7 @@ export default function App() {
         isOverdrive={hud.isOverdrive}
         active={hud.phase === 'PLAYING' && summary === null && activeDrawer === null}
         softMode={profile.softMode === true}
+        performanceMode={profile.performanceMode}
       />
 
       {/* 顶部卡片化数值栏 + 点击切换模式条 + 渐进式解锁的剪辑风格难度滑杆 */}
@@ -792,7 +799,8 @@ export default function App() {
         towerEventsEnabled={profile.towerEventsEnabled}
         onToggleTowerEvents={() => services.store.setTowerEventsEnabled(!profile.towerEventsEnabled)}
         onChoosePerk={(perk) => engineRef.current?.selectTutorialPerk(perk)}
-        onStartWarmup={() => engineRef.current?.startTutorialWarmup()}
+        onShowPerformancePrompt={() => engineRef.current?.showTutorialPerformancePrompt()}
+        onStartWarmup={(enablePerformanceMode) => engineRef.current?.startTutorialWarmup(enablePerformanceMode)}
         onOpenThemes={() => setActiveDrawer('themes')}
         onSkip={handleSkipTutorial}
       />
@@ -823,6 +831,16 @@ export default function App() {
           setActiveDrawer(tab);
         }}
       />
+
+      {hud.tutorialStep === 'OFF' && hud.towerEvent && (
+        <aside aria-label="意外事件" aria-hidden={modalOpen} className={`pointer-events-none fixed inset-x-3 bottom-[max(74px,calc(env(safe-area-inset-bottom)+64px))] z-20 mx-auto max-w-[380px] ${modalOpen ? 'invisible' : ''}`}>
+          <TowerEventBanner key={hud.towerEvent.sequence} notice={hud.towerEvent} />
+        </aside>
+      )}
+
+      {(hud.phase === 'HITSTOP' || activeDrawer === 'revive-offer') && (
+        <div aria-hidden="true" className="revive-dim pointer-events-none fixed inset-0 z-30 bg-black/62" />
+      )}
 
       {/* PC 与移动端统一全屏战报页 */}
       <GameOverModal
@@ -856,6 +874,7 @@ export default function App() {
           onSelectMode={handleSelectMode}
           onClose={() => {
             if (activeDrawer === 'share') clearPendingShare();
+            if (activeDrawer === 'revive-offer') engineRef.current?.declineReviveOffer();
             setActiveDrawer(null);
           }}
           profile={profile}
@@ -867,6 +886,8 @@ export default function App() {
           onCancelImport={clearPendingShare}
           specialIntroMode={specialIntroMode}
           onConfirmSpecialIntro={handleConfirmSpecialIntro}
+          reviveCost={PHYSICS.REVIVE_COST}
+          onConfirmRevive={handleRevive}
           missionsInitialTab={missionsInitialTab}
           store={services.store}
           backend={services.backend}

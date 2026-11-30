@@ -14,6 +14,7 @@ export type DrawerType =
   | 'leaderboard'
   | 'special'
   | 'special-invite'
+  | 'revive-offer'
   | 'special-intro'
   | 'missions'
   | 'settings'
