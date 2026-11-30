@@ -97,6 +97,7 @@ export interface RenderState {
   overdriveCooldown: number;
   shieldCharges: number;
   slowMoTimer: number;
+  slowMoAge: number;
   invulnTimer: number;
   peakReady: number;
   nearMissFlash: number;
@@ -192,6 +193,8 @@ function getCachedOrbImage(dataUrl: string | null): HTMLImageElement | null {
  * 支持自定义配色、自定义上传球体图片、10 款几何球体、6 款碎裂特效与 5 款塔身纹理
  */
 export class CanvasRenderer {
+  private readonly motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+
   public render(ctx: CanvasRenderingContext2D, s: RenderState): void {
     const { vw, vh } = s;
     const isSoft = Boolean(s.softMode);
@@ -243,15 +246,8 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 子弹时间（慢动作）极简四边脉冲框
     if (s.slowMoTimer > 0 && s.phase === 'PLAYING') {
-      ctx.save();
-      ctx.strokeStyle = fgColor;
-      ctx.globalAlpha = 0.22;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([14, 12]);
-      ctx.strokeRect(10, 10, vw - 20, vh - 20);
-      ctx.restore();
+      drawSlowMotionFrame(ctx, s, fgColor, palette.slabAlt, isSoft || this.motionPreference.matches);
     }
 
     // 屏幕微震动
@@ -1238,6 +1234,64 @@ export class CanvasRenderer {
     ctx.lineTo(cx + halfW - 5, y + h);
     ctx.stroke();
     ctx.globalAlpha = 1;
+  }
+}
+
+function drawSlowMotionFrame(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState,
+  foreground: string,
+  accent: string,
+  calm: boolean
+): void {
+  const shortSide = Math.min(state.vw, state.vh);
+  const lockProgress = Math.min(1, state.slowMoAge / 0.13);
+  const recoil = calm ? 0 : (1 - lockProgress) ** 3;
+  const inset = Math.max(8, Math.min(16, shortSide * 0.028)) - recoil * 4;
+  const fade = Math.min(1, state.slowMoTimer / 0.18);
+  const cornerLength = Math.min(30, Math.max(14, shortSide * 0.06));
+  const cut = cornerLength * 0.3;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = foreground;
+  ctx.globalAlpha = fade * (calm ? 0.15 : 0.26);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([9, 6, 2, 6]);
+  ctx.lineDashOffset = calm ? 0 : -state.slowMoAge * 24;
+  roundRectPath(ctx, inset, inset, state.vw - inset * 2, state.vh - inset * 2, cut + 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.globalAlpha = fade * (calm ? 0.32 : 0.58 + recoil * 0.24);
+  ctx.lineWidth = calm ? 1.6 : 2.2;
+  traceFrameCorners(ctx, inset, state.vw, state.vh, cornerLength, cut);
+  ctx.stroke();
+
+  if (!calm && !state.performanceMode) {
+    ctx.globalAlpha = fade * (0.64 + recoil * 0.2);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.25;
+    traceFrameCorners(ctx, inset + 4, state.vw, state.vh, cornerLength * 0.62, cut * 0.56);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function traceFrameCorners(
+  ctx: CanvasRenderingContext2D, inset: number, width: number, height: number, length: number, cut: number
+): void {
+  ctx.beginPath();
+  for (const sideX of [1, -1]) {
+    const x = sideX > 0 ? inset : width - inset;
+    for (const sideY of [1, -1]) {
+      const y = sideY > 0 ? inset : height - inset;
+      ctx.moveTo(x, y + sideY * length);
+      ctx.lineTo(x, y + sideY * cut);
+      ctx.lineTo(x + sideX * cut, y);
+      ctx.lineTo(x + sideX * length, y);
+    }
   }
 }
 

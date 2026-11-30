@@ -194,6 +194,7 @@ export class GameEngine {
   private overdriveCooldown = 0;
   private shieldCharges = 0;
   private slowMoTimer = 0;
+  private slowMoAge = 0;
   private microFreezeTimer = 0; // 穿针引线/重砸爽感极短顿帧
   private nearMissFlash = 0;
   private invulnTimer = 0;
@@ -634,6 +635,7 @@ export class GameEngine {
     this.overdriveCooldown = 0;
     this.shieldCharges = 0;
     this.slowMoTimer = 0;
+    this.slowMoAge = 0;
     this.microFreezeTimer = 0;
     this.nearMissFlash = 0;
     this.invulnTimer = 0;
@@ -2281,6 +2283,7 @@ export class GameEngine {
     }
     if (this.slowMoTimer > 0) {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
+      this.slowMoAge = this.slowMoTimer > 0 ? this.slowMoAge + dt : 0;
     }
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -2744,6 +2747,7 @@ export class GameEngine {
       overdriveCooldown: this.overdriveCooldown,
       shieldCharges: this.shieldCharges,
       slowMoTimer: this.slowMoTimer,
+      slowMoAge: this.slowMoAge,
       invulnTimer: this.invulnTimer,
       peakReady: Math.min(1, this.peakDropWindow / (this.hasPerk('apex_magnet') ? 0.46 : 0.28)),
       nearMissFlash: this.nearMissFlash,
