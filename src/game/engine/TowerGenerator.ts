@@ -1,4 +1,5 @@
-import { getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, TWO_PI } from '../config';
+import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, TWO_PI } from '../config';
+import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
 import { createPRNG, normalizeAngle } from '../prng';
 import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
 
@@ -61,7 +62,7 @@ export class TowerGenerator {
       return this.buildTutorialSlab(i);
     }
 
-    if (this.mode === 'bank' || this.mode === 'resonance' || this.mode === 'rhythm') {
+    if (isSpecialMode(this.mode)) {
       return this.buildSpecialSlab(i, this.mode);
     }
 
@@ -481,6 +482,9 @@ export class TowerGenerator {
   }
 
   private buildSpecialSlab(index: number, mode: SpecialMode): Slab {
+    if (mode !== 'bank' && mode !== 'resonance' && mode !== 'rhythm') {
+      return this.buildAdvancedSlab(index, mode);
+    }
     const rhythm = mode === 'rhythm';
     const safeEnd = mode === 'bank' ? TWO_PI * (index < 4 ? 0.91 : 0.76) : TWO_PI * 0.84;
     const middle = safeEnd / 2;
@@ -504,6 +508,37 @@ export class TowerGenerator {
       breatheAmp: 0,
       breatheSpeed: 0,
       segments,
+    };
+  }
+
+  private buildAdvancedSlab(index: number, mode: SpecialMode): Slab {
+    const needle = mode === 'needle';
+    const rule = mode === 'distortion' ? getDistortionRule(index) : 'normal';
+    const coreDepth = mode === 'core' ? index % 18 : -1;
+    const core = coreDepth === 15 ? 'head' : coreDepth > 15 ? 'body' : undefined;
+    const safeSpan = needle ? TWO_PI * NEEDLE_SAFE_RATIO : core ? TWO_PI * 0.23 : TWO_PI * 0.76;
+    const armor = core || rule === 'armor' || (mode === 'freeze' && index % 7 === 4)
+      || (mode === 'sonar' && index % 8 === 6);
+    const segments: SlabSegment[] = [
+      { start: 0, end: safeSpan, type: armor ? 'armor' : 'safe', hp: core ? BOSS_ARMOR : armor ? 3 : undefined,
+        color: needle ? 'green' : undefined },
+      { start: safeSpan, end: TWO_PI, type: 'hazard' },
+    ];
+    if (mode === 'freeze' && index % 7 === 6) {
+      const mid = safeSpan / 2;
+      segments.splice(0, 1,
+        { start: 0, end: mid - 0.2, type: 'safe' },
+        { start: mid - 0.2, end: mid + 0.2, type: 'star' },
+        { start: mid + 0.2, end: safeSpan, type: 'safe' }
+      );
+    }
+    const speed = (needle ? 2.2 : core ? 1.15 : 0.7 + this.rng() * 0.35) * (index % 4 < 2 ? 1 : -1);
+    const aim = rule === 'reverse'
+      ? safeSpan + (TWO_PI - safeSpan) * 0.55
+      : safeSpan * (index === 0 || core ? 0.5 : 0.2 + this.rng() * 0.6);
+    return {
+      index, core, angle: normalizeAngle(-aim), baseSpeed: speed, currentVel: speed,
+      modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0, segments,
     };
   }
 

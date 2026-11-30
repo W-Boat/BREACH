@@ -13,6 +13,7 @@ import {
   getDifficultyProfile,
   getThemeLoadout,
   isDarkHexColor,
+  MINT_DARK_THEME,
   MODE_LIST,
   NAIWA_DARK_THEME,
   NAIWA_THEME,
@@ -115,10 +116,11 @@ function resolveEffectiveLoadout(
     };
   }
   const userTheme = loadout.theme || DEFAULT_THEME;
+  const nightTheme = userTheme.id === DEFAULT_THEME.id ? MINT_DARK_THEME : NIGHT_THEME;
   return {
     ...loadout,
     theme: autoNightActive && !isDarkHexColor(userTheme.bg) && userTheme.id !== MONO_THEME.id
-      ? NIGHT_THEME
+      ? nightTheme
       : userTheme,
   };
 }

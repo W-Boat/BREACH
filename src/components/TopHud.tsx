@@ -1,5 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { DISTORTION_LABELS } from '../game/engine/SpecialRules';
+import { SHARED_TOWER_DEPTH } from '../game/services/SharedTower';
 import { getDifficultyProfile, isSpecialMode, MODE_LIST, RESONANCE_COLORS, RUN_PERKS } from '../game/config';
 import { getTodayInfo } from '../game/prng';
 import type {
@@ -58,10 +60,11 @@ export function TopHud({
     ? MODE_LIST.filter((mode) => !isSpecialMode(mode.id))
     : unlockState.dailyModeUnlocked
     ? MODE_LIST.filter((m) => m.id === 'endless' || m.id === 'daily')
-    : [];
+    : isSpecialMode(hud.mode) ? MODE_LIST.filter((m) => m.id === 'endless') : [];
 
   const canSwitchModes =
-    visibleModes.length > 1 && !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
+    (visibleModes.length > 1 || isSpecialMode(hud.mode)) &&
+    !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
 
   // 统一协调开局待机态的模式条首次亮相与难度条自动露面（杜绝先后抢占导致难度面板连跳两次）
   useEffect(() => {
@@ -554,6 +557,19 @@ export function TopHud({
                 <span>{hud.special.color === 'green' ? '绿' : hud.special.color === 'blue' ? '蓝' : '同色'} {hud.special.chain}/5 · {hud.special.lives} 命</span>
               </>
             )}
+            {hud.special.mode === 'freeze' && <span>时间 {hud.special.rate === 1 ? '100%' : '5%'}</span>}
+            {hud.special.mode === 'needle' && <span>靶心贯通 {hud.special.perfects} 次</span>}
+            {hud.special.mode === 'distortion' && <span>{DISTORTION_LABELS[hud.special.rule]} · 剩 {hud.special.remaining} 层</span>}
+            {hud.special.mode === 'sonar' && <span>{hud.special.remaining > 0 ? `回声 ${hud.special.remaining.toFixed(1)} 秒` : '迷雾 · 轻点发出回声'}</span>}
+            {hud.special.mode === 'core' && (
+              <span>
+                {hud.special.phase === 'counter' ? '反击 · 松手' : hud.special.phase === 'warning' ? '核心蓄力' : hud.special.phase === 'exposed' ? '弱点可击' : '等候核心'}
+                {hud.special.phase ? ` · 护甲 ${hud.special.hp}/30` : ` · 已击破 ${hud.special.defeated}`}
+              </span>
+            )}
+            {hud.special.mode === 'community' && (
+              <span className="min-w-0">本地赛季 · 剩 {(SHARED_TOWER_DEPTH - hud.special.dug).toLocaleString('zh-CN')} 层</span>
+            )}
             {hud.special.mode === 'rhythm' && (
               <>
                 <span className="relative h-2.5 w-16 rounded-full bg-[var(--surface-subtle)]" aria-label="节拍进度">
@@ -695,14 +711,14 @@ export function TopHud({
                 className="relative grid w-full"
                 style={{ gridTemplateColumns: `repeat(${visibleModes.length}, minmax(0, 1fr))` }}
               >
-                <div
+                {!isSpecialMode(hud.mode) && <div
                   aria-hidden="true"
                   className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-xl bg-[var(--inv-bg)] shadow-[0_3px_12px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
                     width: `calc(100% / ${visibleModes.length})`,
                     transform: `translateX(${activeModeIndex * 100}%)`,
                   }}
-                />
+                />}
                 {visibleModes.map((m) => {
                   const active = hud.mode === m.id;
                   return (

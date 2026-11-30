@@ -1,4 +1,6 @@
 import { SoundEngine } from '../audio/SoundEngine';
+import { INSCRIPTION_INTERVAL, SHARED_TOWER_DEPTH, THEME_MILESTONE, type SharedTowerSnapshot } from '../services/SharedTower';
+import { BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME } from './SpecialRules';
 import {
   BANK_DURATION,
   getDifficultyProfile,
@@ -14,6 +16,8 @@ import {
 import { getTodayInfo, hashString, normalizeAngle } from '../prng';
 import type { ProgressionStore } from '../services/ProgressionStore';
 import type {
+  CorePhase,
+  DistortionRule,
   EngineHudSnapshot,
   EquippedLoadout,
   GameMode,
@@ -147,6 +151,15 @@ export class GameEngine {
   private microFreezeTimer = 0; // 穿针引线/重砸爽感极短顿帧
   private nearMissFlash = 0;
   private invulnTimer = 0;
+  private needleHit: { segment: SlabSegment; centered: boolean } | null = null;
+  private needlePerfects = 0;
+  private sonarUntil = 0;
+  private sonarOrigin = -1;
+  private coreStartedAt = 0;
+  private nextCoreHitAt = 0;
+  private coresDefeated = 0;
+  private nextHeartbeatAt = 0;
+  private sharedTower: SharedTowerSnapshot = { dug: 0, inscriptions: [] };
   private bankTime = BANK_DURATION;
   private pendingBankScore = 0;
   private bankMultiplier = 1;
@@ -229,7 +242,30 @@ export class GameEngine {
     return this.mode === 'rhythm' ? this.rhythmPressure * Math.min(98, this.vh * 0.15) : 0;
   }
 
+  private get rule(): DistortionRule {
+    return this.mode === 'distortion' ? getDistortionRule(this.depth) : 'normal';
+  }
+
+  private get corePhase(): CorePhase | null {
+    return this.slabs[this.activeIndex]?.core === 'head'
+      ? getBossPhase(this.elapsed - this.coreStartedAt)
+      : null;
+  }
+
+  private get timeRate(): number {
+    return this.mode === 'freeze' && !this.isHolding && !this.pendingTapStrike ? 0.05 : 1;
+  }
+
   private getSpecialHud(): SpecialHud | undefined {
+    if (this.mode === 'freeze') return { mode: 'freeze', rate: this.timeRate };
+    if (this.mode === 'needle') return { mode: 'needle', perfects: this.needlePerfects };
+    if (this.mode === 'distortion') return { mode: 'distortion', rule: this.rule, remaining: 10 - this.depth % 10 };
+    if (this.mode === 'sonar') return { mode: 'sonar', remaining: Math.max(0, this.sonarUntil - this.elapsed) };
+    if (this.mode === 'core') return {
+      mode: 'core', phase: this.corePhase, defeated: this.coresDefeated,
+      hp: this.corePhase ? this.slabs[this.activeIndex].segments[0].hp ?? BOSS_ARMOR : 0,
+    };
+    if (this.mode === 'community') return { mode: 'community', dug: this.sharedTower.dug };
     if (this.mode === 'bank') return { mode: 'bank', time: this.bankTime, pending: this.pendingBankScore, multiplier: this.bankMultiplier };
     if (this.mode === 'resonance') return { mode: 'resonance', color: this.resonanceColor, chain: this.resonanceChain, lives: this.resonanceLives };
     if (this.mode === 'rhythm') return {
@@ -429,6 +465,15 @@ export class GameEngine {
     this.invulnTimer = 0;
     this.blitzTimeLeft = PHYSICS.BLITZ_DURATION;
     this.bankTime = BANK_DURATION;
+    this.needleHit = null;
+    this.needlePerfects = 0;
+    this.sonarUntil = 0;
+    this.sonarOrigin = -1;
+    this.coreStartedAt = 0;
+    this.nextCoreHitAt = 0;
+    this.coresDefeated = 0;
+    this.nextHeartbeatAt = 0;
+    if (mode === 'community') this.sharedTower = this.store.getSharedTower();
     this.pendingBankScore = 0;
     this.bankMultiplier = 1;
     this.resonanceColor = null;
@@ -541,6 +586,14 @@ export class GameEngine {
     this.sound.ensureContext();
     if (this.isPausedByModal) return;
     if (this.phase !== 'PLAYING') return;
+    if (this.mode === 'community') {
+      this.sharedTower = this.store.getSharedTower();
+      if (this.sharedTower.dug >= SHARED_TOWER_DEPTH) {
+        this.callbacks.onToast?.('本地赛季已完成，尾刀记录可在特殊玩法查看');
+        this.emitHud(true);
+        return;
+      }
+    }
     // 仅在教学第 2 步等待松手确认时拦截重按；正式对局中每一次新的按下都必须 100% 即时响应，绝不卡死首按！
     if (this.tutorialStep === 'RELEASE_DODGE' && this.inputLockedUntilRelease) {
       return;
@@ -561,6 +614,20 @@ export class GameEngine {
       const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
       const distAbove = surfaceY - (this.orbY + PHYSICS.ORB_RADIUS);
       this.critStrike = !isSpecialMode(this.mode) && this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
+      if (this.mode === 'needle') {
+        const slab = this.slabs[this.activeIndex];
+        const segment = resolveImpactSegment(slab, this.elapsed, 0);
+        const center = (segment.start + segment.end) / 2;
+        const centered = segment.type === 'safe' &&
+          Math.abs(normalizeAngle(-slab.angle) - center) < (segment.end - segment.start) * 0.1;
+        this.needleHit = { segment, centered };
+        this.pendingTapStrike = true;
+        return;
+      }
+      if (this.rule === 'release') {
+        this.orbVy = 0;
+        return;
+      }
       if (this.mode === 'rhythm') {
         const beat = Math.round(this.rhythmTime / RHYTHM_BEAT_SECONDS);
         const error = Math.abs(this.rhythmTime - beat * RHYTHM_BEAT_SECONDS);
@@ -617,6 +684,21 @@ export class GameEngine {
 
     if (!this.isHolding && !(cancelled && this.pendingTapStrike)) return;
 
+    if (this.mode === 'needle') {
+      this.isHolding = false;
+      if (cancelled) {
+        this.pendingTapStrike = false;
+        this.needleHit = null;
+      }
+      return;
+    }
+
+    if (this.rule === 'release') {
+      this.isHolding = false;
+      this.pendingTapStrike = !cancelled && this.phase === 'PLAYING';
+      return;
+    }
+
     if (this.mode === 'rhythm') {
       this.isHolding = false;
       const quick = this.isInShortPressWindow();
@@ -626,6 +708,9 @@ export class GameEngine {
     }
 
     const smashedBeforeRelease = this.smashedThisHold;
+    if (this.mode === 'sonar' && !cancelled && smashedBeforeRelease === 1 && this.isInShortPressWindow()) {
+      this.revealSonar(this.activeIndex - 1);
+    }
     if (this.mode === 'bank' && this.pendingBankScore > 0) {
       this.settleBankScore(!cancelled);
     }
@@ -676,7 +761,7 @@ export class GameEngine {
   }
 
   private isStrikeActive(): boolean {
-    if (this.mode === 'rhythm') return this.pendingTapStrike;
+    if (this.mode === 'rhythm' || this.mode === 'needle' || this.rule === 'release') return this.pendingTapStrike;
     return (
       this.pendingTapStrike ||
       (this.isHolding && (this.smashedThisHold === 0 || !this.isInShortPressWindow()))
@@ -1414,6 +1499,10 @@ export class GameEngine {
 
   private hitSpecialSlab(slab: Slab, hit: SlabSegment, tap: boolean): void {
     this.orbY = slab.index * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS;
+    if (this.mode !== 'rhythm' && this.mode !== 'bank' && this.mode !== 'resonance') {
+      this.hitAdvancedSlab(slab, hit, tap);
+      return;
+    }
     if (hit.type === 'hazard') {
       if (this.mode === 'bank') {
         if (!this.pendingBankScore) this.specialFeedback('撞上斜纹');
@@ -1494,12 +1583,108 @@ export class GameEngine {
     this.emitHud(true);
   }
 
+  private hitAdvancedSlab(slab: Slab, hit: SlabSegment, tap: boolean): void {
+    const rule = this.rule;
+    const corePhase = this.corePhase;
+    const precise = this.needleHit?.centered ?? false;
+    this.needleHit = null;
+    const unsafe = corePhase === 'counter' || (rule === 'reverse' ? hit.type !== 'hazard' : hit.type === 'hazard');
+    if (unsafe) {
+      this.pendingTapStrike = false;
+      this.triggerFatalImpact();
+      return;
+    }
+    if (hit.type === 'armor' && (hit.hp ?? 1) > 1) {
+      if (corePhase && this.elapsed < this.nextCoreHitAt) return;
+      hit.hp = (hit.hp ?? 1) - (corePhase && this.isHolding ? 2 : 1);
+      if (hit.hp > 0) {
+        if (corePhase) {
+          this.nextCoreHitAt = this.elapsed + 0.105;
+          this.orbVy = 0;
+        }
+        if (!corePhase || tap) {
+          this.isHolding = false;
+          this.pendingTapStrike = false;
+          this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.72;
+        }
+        this.sound.playArmorCrack();
+        this.platform.vibrate('light');
+        this.emitHud(true);
+        return;
+      }
+    }
+
+    this.combo += 1;
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    this.smashedThisHold += 1;
+    const count = corePhase ? BOSS_THICKNESS : precise ? 3 : 1;
+    for (let layer = 0; layer < count; layer++) this.breakSpecialLayer(this.slabs[this.activeIndex]);
+    this.score += corePhase ? 150 : precise ? 30 : hit.type === 'star' ? 40 : 10;
+    if (this.loadout.orb === 'naiwa') void this.sound.playNaiwaLaugh();
+
+    if (tap && this.mode === 'sonar') {
+      this.revealSonar(slab.index);
+    } else if (corePhase) {
+      this.coresDefeated += 1;
+      this.slowMoTimer = 0.7;
+      this.microFreezeTimer = 0.085;
+      this.store.recordCoreDefeat();
+      this.specialFeedback('核心击破 · +15 碎晶');
+      this.callbacks.onToast?.('小龙：这下真把核心砸穿了！');
+      this.sound.playStageClear();
+      this.platform.vibrate('burst');
+    } else if (precise) {
+      this.needlePerfects += 1;
+      this.specialFeedback('贯通 · +2 层');
+      this.sound.playStarHit();
+      this.platform.vibrate('medium');
+    } else if (hit.type === 'star') {
+      this.starCount += 1;
+      this.sound.playStarHit();
+    } else {
+      this.sound.playSmash(this.combo, false);
+    }
+
+    if (this.mode === 'distortion' && rule !== this.rule) {
+      this.specialFeedback(DISTORTION_LABELS[this.rule]);
+      this.endHold({ cancelled: true });
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
+    } else {
+      if (rule === 'gravity') this.globalDir *= -1;
+      this.reboundAfterFirstStrike(tap, this.isHolding && this.isInShortPressWindow());
+    }
+    if (this.mode === 'community' && this.sharedTower.dug === SHARED_TOWER_DEPTH) {
+      this.finishRunAsGameOver();
+    }
+    this.emitHud(true);
+  }
+
+  private revealSonar(index: number): void {
+    this.sonarOrigin = index;
+    this.sonarUntil = this.elapsed + SONAR_REVEAL_TIME;
+    this.spawnRipple(index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.95, 2, 'star');
+    this.sound.playSonar();
+  }
+
   private breakSpecialLayer(slab: Slab): void {
     this.depth += 1;
     this.bestDepth = Math.max(this.bestDepth, this.depth);
     this.activeIndex += 1;
     this.ensureSlabsAhead();
     this.lastBreachAt = this.elapsed;
+    if (this.slabs[this.activeIndex]?.core === 'head') {
+      this.coreStartedAt = this.elapsed;
+      this.nextCoreHitAt = this.elapsed;
+      this.specialFeedback('核心现身');
+    }
+    if (this.mode === 'community') {
+      const previous = this.sharedTower.dug;
+      this.sharedTower = this.store.recordSharedTowerBreak();
+      if (this.sharedTower.dug > previous && this.sharedTower.dug % INSCRIPTION_INTERVAL === 0) {
+        this.specialFeedback(`${this.sharedTower.dug.toLocaleString('zh-CN')} 层 · 已刻碑`);
+        if (this.sharedTower.dug % THEME_MILESTONE === 0) this.callbacks.onToast?.('赛季配色已解锁，前往主题查看');
+      }
+    }
     this.spawnSlabShards(slab, false);
     this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, 64, 2, 'smash');
   }
@@ -1784,12 +1969,18 @@ export class GameEngine {
 
     // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
     this.elapsed += dt;
+    if (this.rule === 'release' && this.isHolding) return;
+    if (this.mode === 'freeze' && this.hasStartedAction && this.timeRate < 1 && this.elapsed >= this.nextHeartbeatAt) {
+      this.nextHeartbeatAt = this.elapsed + 1.2;
+      this.sound.playRhythmBeat(0, true, true);
+    }
+    const worldDt = dt * this.timeRate * (this.mode === 'core' && this.slowMoTimer > 0 ? 0.55 : 1);
     const slowFactor = this.slowMoTimer > 0 ? PHYSICS.SLOWMO_FACTOR : 1;
     const rotEnd = Math.min(this.slabs.length, this.activeIndex + 30);
     for (let i = this.activeIndex; i < rotEnd; i++) {
       const slab = this.slabs[i];
       slab.currentVel = computeSlabVelocity(slab, this.elapsed, slowFactor, this.globalDir);
-      slab.angle = normalizeAngle(slab.angle + slab.currentVel * dt);
+      slab.angle = normalizeAngle(slab.angle + slab.currentVel * worldDt);
     }
 
     // 狂热倒计时与强制安全起跳 + 冷却期（彻底杜绝一直按住无限狂热！）
@@ -1859,7 +2050,7 @@ export class GameEngine {
     }
 
     if (isStriking) {
-      const wasTapStrike = this.pendingTapStrike && !this.isHolding;
+      const wasTapStrike = this.pendingTapStrike && (!this.isHolding || this.mode === 'needle');
       const distAbove = surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS);
       const isCritDive = this.critStrike === 'armed';
 
@@ -1875,13 +2066,13 @@ export class GameEngine {
           ? PHYSICS.OVERDRIVE_SPEED
           : flowSmashSpeed;
 
-      this.orbVy = wasTapStrike ? TAP_DIVE_SPEED : targetVy;
-      this.orbY += this.orbVy * dt;
+      this.orbVy = wasTapStrike ? TAP_DIVE_SPEED : targetVy * (this.rule === 'gravity' ? 2 : 1);
+      this.orbY += this.orbVy * worldDt;
 
       if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
         const waitingForHold = this.isHolding && this.isInShortPressWindow();
         const diffProfile = getDifficultyProfile(this.difficulty);
-        const hitSeg = resolveImpactSegment(
+        const hitSeg = this.needleHit?.segment ?? resolveImpactSegment(
           activeSlab,
           this.elapsed,
           isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
@@ -2012,8 +2203,8 @@ export class GameEngine {
         ? 1
         : getDifficultyProfile(this.difficulty).gravityMult;
       const prevVy = this.orbVy;
-      this.orbVy += PHYSICS.GRAVITY * bounceTempo * dt;
-      this.orbY += this.orbVy * dt;
+      this.orbVy += PHYSICS.GRAVITY * bounceTempo * worldDt;
+      this.orbY += this.orbVy * worldDt;
 
       // 弹跳抵达最高点附近，打开高点重砸节拍窗（顶峰节拍强化可延长至 0.46s）
       if (prevVy < 0 && this.orbVy >= 0) {
@@ -2039,9 +2230,10 @@ export class GameEngine {
 
   private render(): void {
     const activeSlab = this.slabs[this.activeIndex];
-    const surfaceHitType: SegmentType = activeSlab
-      ? resolveImpactSegment(activeSlab, this.elapsed).type
-      : 'safe';
+    const sonarReveal = this.mode === 'sonar' && this.sonarUntil > this.elapsed;
+    const target = activeSlab ? resolveImpactSegment(activeSlab, this.elapsed, isSpecialMode(this.mode) ? 0 : undefined).type : 'safe';
+    const surfaceHitType: SegmentType = this.corePhase === 'counter' || (this.rule === 'reverse' && target !== 'hazard')
+      ? 'hazard' : this.rule === 'reverse' ? 'safe' : target;
 
     const effectiveLoadout: EquippedLoadout = this.softMode
       ? {
@@ -2101,6 +2293,11 @@ export class GameEngine {
       loadout: effectiveLoadout,
       towerLength: this.towerLength,
       rhythmRise: this.getRhythmRise(),
+      corePhase: this.corePhase,
+      hideArmor: this.rule === 'armor',
+      fogThrough: this.mode !== 'sonar' ? Infinity : sonarReveal ? this.sonarOrigin + SONAR_REVEAL_LAYERS : this.depth === 0 ? 0 : -1,
+      sonarTimeLeft: sonarReveal ? this.sonarUntil - this.elapsed : 0,
+      timeRate: this.timeRate,
       towerWidth: this.towerWidth,
       softMode: this.softMode,
     });

@@ -101,6 +101,22 @@ export class SoundEngine {
     osc.stop(start + duration);
   }
 
+  public playSonar(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const start = ctx.currentTime;
+    const tone = ctx.createOscillator();
+    const gain = ctx.createGain();
+    tone.frequency.setValueAtTime(620, start);
+    tone.frequency.exponentialRampToValueAtTime(295, start + 0.2);
+    gain.gain.setValueAtTime(0.14, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+    tone.connect(gain);
+    gain.connect(ctx.destination);
+    tone.start(start);
+    tone.stop(start + 0.33);
+  }
+
   public async playNaiwaLaugh(): Promise<void> {
     const ctx = this.ensureContext();
     if (!ctx || ctx.currentTime - this.lastNaiwaLaughAt < 1) return;

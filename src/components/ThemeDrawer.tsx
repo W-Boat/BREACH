@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import {
   DEFAULT_THEME,
   getThemeEquipmentKey,
+  MINT_DARK_THEME,
   MONO_THEME,
   NAIWA_DARK_THEME,
   NAIWA_THEME,
@@ -12,17 +13,18 @@ import {
   THEME_PRESETS,
 } from '../game/config';
 import { renderSkinPreviewCanvas } from '../game/engine/CanvasRenderer';
-import type { PlayerProfile, ThemeSelection } from '../game/types';
+import type { CustomThemeConfig, PlayerProfile, ThemeSelection } from '../game/types';
 
 interface ThemeDrawerProps {
   profile: PlayerProfile;
+  sharedThemes: CustomThemeConfig[];
   osDarkMode: boolean;
   onSelect: (selection: ThemeSelection) => void;
   onToggleAutoNightTheme: (enabled: boolean) => void;
   onClose: () => void;
 }
 
-export function ThemeDrawer({ profile, osDarkMode, onSelect, onToggleAutoNightTheme, onClose }: ThemeDrawerProps) {
+export function ThemeDrawer({ profile, sharedThemes, osDarkMode, onSelect, onToggleAutoNightTheme, onClose }: ThemeDrawerProps) {
   const active = getThemeEquipmentKey(profile);
   const stored = profile.equipped.theme;
   const followSystem = profile.autoNightTheme;
@@ -35,7 +37,7 @@ export function ThemeDrawer({ profile, osDarkMode, onSelect, onToggleAutoNightTh
   }, [naiwa]);
 
   const featured = [
-    { key: DEFAULT_THEME.id, selection: DEFAULT_THEME, palette: DEFAULT_THEME, name: DEFAULT_THEME.name, detail: '薄荷绿与雾蓝' },
+    { key: DEFAULT_THEME.id, selection: DEFAULT_THEME, palette: dark ? MINT_DARK_THEME : DEFAULT_THEME, name: DEFAULT_THEME.name, detail: '薄荷绿与雾蓝' },
     { key: MONO_THEME.id, selection: MONO_THEME, palette: MONO_THEME, name: MONO_THEME.name, detail: '纯黑白与清晰斜纹' },
     { key: 'soft', selection: 'soft', palette: dark ? SOFT_DARK_THEME : SOFT_LIGHT_THEME, name: '柔和模式', detail: '更少闪烁与碎裂动效' },
     { key: 'naiwa', selection: 'naiwa', palette: naiwa, name: '奶娃模式', detail: '布丁塔与会笑的奶蛙' },
@@ -106,7 +108,7 @@ export function ThemeDrawer({ profile, osDarkMode, onSelect, onToggleAutoNightTh
       <details className="rounded-xl border border-black/10 px-3 py-2.5">
         <summary className="cursor-pointer text-sm font-bold">更多配色与自定义</summary>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {THEME_PRESETS.filter((preset) => preset.id !== DEFAULT_THEME.id).map((preset) => (
+          {[...THEME_PRESETS.filter((preset) => preset.id !== DEFAULT_THEME.id), ...sharedThemes].map((preset) => (
             <button key={preset.id} type="button" aria-pressed={active === preset.id} onClick={() => onSelect(preset)}
               className="flex cursor-pointer items-center gap-2 rounded-lg border border-black/15 p-2 text-left text-xs font-semibold hover:border-black/50 aria-pressed:border-black">
               <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full" style={{ backgroundColor: resolveThemePalette(preset).slab }} />

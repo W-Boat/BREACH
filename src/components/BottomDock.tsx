@@ -1,5 +1,5 @@
 import { Award, Gamepad2, BarChart3, Layers, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
-import { APP_VERSION } from '../game/config';
+import { APP_VERSION, SPECIAL_MODES } from '../game/config';
 import type {
   EngineHudSnapshot,
   ProgressiveUnlockState,
@@ -114,7 +114,7 @@ export function BottomDock({
       : hud.mode === 'bank' ? '轻点入账 · 长按滚分'
       : hud.mode === 'resonance' ? '瞄准同色安全块'
       : hud.mode === 'rhythm' ? '点一下开拍，跟着鼓点轻点'
-      : '轻点破一层 · 长按连续破层';
+      : SPECIAL_MODES.find((mode) => mode.id === hud.mode)?.subtitle ?? '轻点破一层 · 长按连续破层';
 
   // 若解锁提示包含前后两句，拆成清晰两行，每行都附带独立高对比度背景胶囊，在黑白塔身上也清晰易读
   const unlockHintLines = unlockState.nextMilestoneHint

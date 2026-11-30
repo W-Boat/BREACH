@@ -9,7 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { isSpecialMode, SPECIAL_MODES } from '../game/config';
+import { SpecialModesPanel } from './SpecialModesPanel';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../game/engine/CanvasRenderer';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type {
@@ -216,7 +216,7 @@ export function SecondaryHub({
   };
 
   useEffect(() => {
-    const nextIdx = visibleTabs.findIndex((t) => t.id === activeTab);
+    const nextIdx = activeIdx;
     if (nextIdx !== -1 && nextIdx !== prevIdxRef.current) {
       setDirection(nextIdx >= prevIdxRef.current ? 'right' : 'left');
       prevIdxRef.current = nextIdx;
@@ -224,7 +224,7 @@ export function SecondaryHub({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [activeTab, visibleTabs]);
+  }, [activeTab, activeIdx]);
 
   const tabAriaLabel = HUB_TABS.find((t) => t.id === activeTab)?.label || '功能面板';
 
@@ -252,31 +252,14 @@ export function SecondaryHub({
             className={direction === 'right' ? 'animate-tab-right' : 'animate-tab-left'}
           >
             {activeTab === 'special' && (
-              <section className="space-y-3" aria-labelledby="special-mode-title">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 id="special-mode-title" className="text-xl font-black">特殊玩法</h2>
-                  {isSpecialMode(currentMode) && (
-                    <button type="button" onClick={() => {
-                      onClose();
-                      onSelectMode('endless');
-                    }} className="cursor-pointer rounded-lg border border-black/15 px-2.5 py-1.5 text-xs font-bold hover:border-black/50">
-                      返回无尽
-                    </button>
-                  )}
-                </div>
-                {SPECIAL_MODES.map((mode) => (
-                  <button key={mode.id} type="button" onClick={() => {
-                    onClose();
-                    onSelectMode(mode.id);
-                  }} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-black/15 bg-neutral-50 p-3 text-left transition-colors hover:border-black/50">
-                    <img src={`${import.meta.env.BASE_URL}assets/special/${mode.id}.png`} alt="" width={40} height={40} className="h-10 w-10 shrink-0 [image-rendering:pixelated]" />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-extrabold">{mode.name}</span>
-                      <span className="mt-1 block text-xs leading-relaxed text-neutral-600">{mode.ruleSummary}</span>
-                    </span>
-                  </button>
-                ))}
-              </section>
+              <SpecialModesPanel
+                active={currentMode}
+                sharedTower={store.getSharedTower()}
+                onSelect={(mode) => {
+                  onClose();
+                  onSelectMode(mode);
+                }}
+              />
             )}
 
             {activeTab === 'missions' && (
@@ -293,6 +276,7 @@ export function SecondaryHub({
             {activeTab === 'themes' && (
               <ThemeDrawer
                 profile={profile}
+                sharedThemes={store.getSharedTowerThemes()}
                 osDarkMode={osDarkMode}
                 onSelect={onSelectTheme}
                 onToggleAutoNightTheme={onToggleAutoNightTheme}

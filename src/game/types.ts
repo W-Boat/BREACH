@@ -1,11 +1,21 @@
-export type SpecialMode = 'bank' | 'resonance' | 'rhythm';
+export type SpecialMode =
+  | 'bank' | 'resonance' | 'rhythm'
+  | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community';
+export type DistortionRule = 'normal' | 'reverse' | 'release' | 'armor' | 'gravity';
+export type CorePhase = 'exposed' | 'warning' | 'counter';
 export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage' | SpecialMode;
 export type ResonanceColor = 'green' | 'blue';
 
 export type SpecialHud =
   | { mode: 'bank'; time: number; pending: number; multiplier: number }
   | { mode: 'resonance'; color: ResonanceColor | null; chain: number; lives: number }
-  | { mode: 'rhythm'; beat: number; pressure: number };
+  | { mode: 'rhythm'; beat: number; pressure: number }
+  | { mode: 'freeze'; rate: number }
+  | { mode: 'needle'; perfects: number }
+  | { mode: 'distortion'; rule: DistortionRule; remaining: number }
+  | { mode: 'sonar'; remaining: number }
+  | { mode: 'core'; hp: number; phase: CorePhase | null; defeated: number }
+  | { mode: 'community'; dug: number };
 
 export type GamePhase =
   | 'READY'
@@ -43,6 +53,7 @@ export interface SlabSegment {
 
 export interface Slab {
   index: number;
+  core?: 'head' | 'body';
   angle: number;
   baseSpeed: number;
   currentVel: number;
@@ -214,6 +225,7 @@ export interface RunRecord {
 
 export interface PlayerStats {
   totalRuns: number;
+  coresDefeated: number;
   totalDepth: number;
   totalNearMiss: number;
   totalOverdrives: number;

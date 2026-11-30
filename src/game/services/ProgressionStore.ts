@@ -13,11 +13,13 @@ import {
   PHYSICS,
 } from '../config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRenderer';
+import { createLocalSharedTower, getSharedTowerThemes, type SharedTowerAdapter } from './SharedTower';
 import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
   AchievementDef,
   BackendAdapter,
   ThemeSelection,
+  CustomThemeConfig,
   EquippedLoadout,
   GameMode,
   HapticMode,
@@ -70,6 +72,7 @@ function createInitialProfile(): PlayerProfile {
     })),
     stats: {
       totalRuns: 0,
+      coresDefeated: 0,
       totalDepth: 0,
       totalNearMiss: 0,
       totalOverdrives: 0,
@@ -91,6 +94,12 @@ function createInitialProfile(): PlayerProfile {
         bank: 0,
         resonance: 0,
         rhythm: 0,
+        freeze: 0,
+        needle: 0,
+        distortion: 0,
+        sonar: 0,
+        core: 0,
+        community: 0,
       },
       dailyBestDate: today.iso,
       dailyBestDepth: 0,
@@ -106,9 +115,11 @@ export class ProgressionStore {
   private profile: PlayerProfile;
   private platform: PlatformBridge;
   private backend: BackendAdapter;
+  private sharedTower: SharedTowerAdapter;
   private listeners = new Set<Listener>();
 
-  constructor(platform: PlatformBridge, backend: BackendAdapter) {
+  constructor(platform: PlatformBridge, backend: BackendAdapter, sharedTower = createLocalSharedTower(platform)) {
+    this.sharedTower = sharedTower;
     this.platform = platform;
     this.backend = backend;
     this.profile = this.load();
@@ -232,6 +243,27 @@ export class ProgressionStore {
 
   public getProfile(): PlayerProfile {
     return structuredClone(this.profile);
+  }
+
+  public getSharedTower() {
+    return this.sharedTower.read();
+  }
+
+  public recordSharedTowerBreak() {
+    return this.sharedTower.recordBreak(this.profile.playerId);
+  }
+
+  public getSharedTowerThemes(): CustomThemeConfig[] {
+    return getSharedTowerThemes(this.sharedTower.read().dug);
+  }
+
+  public recordCoreDefeat(): void {
+    this.profile.stats.coresDefeated += 1;
+    this.profile.crystals += 15;
+    if (this.profile.stats.coresDefeated === 3 && !this.profile.unlockedAchievements.includes('ach_core_3')) {
+      this.profile.unlockedAchievements.push('ach_core_3');
+    }
+    this.save();
   }
 
   public getBestForMode(mode: GameMode): number {
@@ -521,6 +553,8 @@ export class ProgressionStore {
         return s.totalDepth;
       case 'ach_career_runs_20':
         return s.totalRuns;
+      case 'ach_core_3':
+        return s.coresDefeated;
       case 'ach_skins_6':
         return this.profile.unlockedSkins.length;
       default:

@@ -245,6 +245,14 @@ export const DEFAULT_THEME: CustomThemeConfig = {
   hazard: '#AB4439',
 };
 
+export const MINT_DARK_THEME: CustomThemeConfig = {
+  id: 'morning_mint_dark',
+  name: DEFAULT_THEME.name,
+  bg: '#172427',
+  fg: '#D6ECE6',
+  hazard: '#F4978E',
+};
+
 export const MONO_THEME: CustomThemeConfig = {
   id: 'mono_ink',
   name: '经典反差黑白',
@@ -299,6 +307,7 @@ const TOWER_COLORS: Readonly<Record<string, {
   hazardBg: string;
 }>> = {
   [DEFAULT_THEME.id]: { slab: '#75B99F', slabAlt: '#84AFC7', hazardBg: '#F9DFDA' },
+  [MINT_DARK_THEME.id]: { slab: '#6EB49D', slabAlt: '#779EBB', hazardBg: '#5B3338' },
   [NAIWA_THEME.id]: { slab: '#E7B65A', slabAlt: '#A8BE80', hazardBg: '#FAD8D8' },
   [NAIWA_DARK_THEME.id]: { slab: '#B78542', slabAlt: '#748B52', hazardBg: '#613D42' },
 };
@@ -682,6 +691,18 @@ export const SPECIAL_MODES: readonly (ModeMeta & { id: SpecialMode })[] = [
     ruleSummary: '同色连破翻倍，换色重新计数。连满 5 层炸穿下方 6 层，撞斜纹扣一条命。' },
   { id: 'rhythm', name: '卡拍破甲', shortName: '卡拍破甲', subtitle: '节拍打击',
     ruleSummary: '跟着鼓点轻点，准拍一击破除三格护甲。漏拍会让塔身上升，破层可退压。' },
+  { id: 'freeze', name: '时停破层', shortName: '时停破层', subtitle: '动静切换',
+    ruleSummary: '松手时世界只以 5% 流速前进，按下全速执行。先看清斜纹，再一口气破层。' },
+  { id: 'needle', name: '穿针引线', shortName: '穿针引线', subtitle: '极窄靶心',
+    ruleSummary: '85% 的圆环都是陷阱。只允许单点，命中绿口正中央可额外贯通两层。' },
+  { id: 'distortion', name: '规则畸变', shortName: '规则畸变', subtitle: '十层变法',
+    ruleSummary: '每 10 层换一条规则。跟着提示应对红绿反转、按停松破、护甲隐身和重力骤变。' },
+  { id: 'sonar', name: '声呐盲潜', shortName: '声呐盲潜', subtitle: '回声记忆',
+    ruleSummary: '轻点破层发出回声，照亮下方 5 层共 0.8 秒。趁雾散记住安全块的走向。' },
+  { id: 'core', name: '核心攻坚', shortName: '核心攻坚', subtitle: '三层首领',
+    ruleSummary: '破 15 层后迎战 30 点核心。长按打旋转弱点，看到预警马上松手。' },
+  { id: 'community', name: '全服共掘', shortName: '全服共掘', subtitle: '本地赛季',
+    ruleSummary: '凿穿本地百万层母塔。每万层记下尾刀者，每十万层解锁一款配色。' },
 ];
 
 export function isSpecialMode(mode: GameMode): mode is SpecialMode {
@@ -1052,6 +1073,16 @@ export const TOWER_SKINS: SkinItem<TowerStyleId>[] = [
 export const ALL_SKINS: SkinItem[] = [...ORB_SKINS, ...FX_SKINS, ...TOWER_SKINS];
 
 export const ACHIEVEMENTS: AchievementDef[] = [
+  {
+    id: 'ach_core_3',
+    category: 'mode',
+    title: '核心拆解员',
+    desc: '在核心攻坚累计击破 3 个核心',
+    reward: 60,
+    target: 3,
+    unit: '个',
+    badgeIcon: 'shield',
+  },
   // 深度（6 枚）
   {
     id: 'ach_depth_10',
