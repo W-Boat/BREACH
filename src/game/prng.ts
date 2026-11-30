@@ -5,9 +5,10 @@ export interface DateInfo {
 }
 
 export function getTodayInfo(now = new Date()): DateInfo {
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
+  const day = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  const yyyy = day.getUTCFullYear();
+  const mm = String(day.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(day.getUTCDate()).padStart(2, '0');
   return {
     iso: `${yyyy}-${mm}-${dd}`,
     code: `${yyyy}${mm}${dd}`,
@@ -16,12 +17,7 @@ export function getTodayInfo(now = new Date()): DateInfo {
 }
 
 export function getYesterdayIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return getTodayInfo(new Date(Date.now() - 86_400_000)).iso;
 }
 
 /** FNV-1a 32-bit string hash */

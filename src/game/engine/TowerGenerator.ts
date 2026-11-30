@@ -35,6 +35,7 @@ export class TowerGenerator {
   private readonly runwayStretch: number;
   private readonly runwayStarOffset: number;
   private readonly runwaySpeedScale: number;
+  private readonly assisted: boolean;
 
   private nextIndex = 0;
   private prevSafeMid = 0;
@@ -50,13 +51,15 @@ export class TowerGenerator {
     mode: GameMode,
     stageNumber = 1,
     isTutorial = false,
-    difficulty = 25
+    difficulty = 25,
+    assisted = false
   ) {
     this.rng = createPRNG(seed);
     this.mode = mode;
     this.stageNumber = stageNumber;
     this.isTutorial = isTutorial;
     this.difficulty = mode === 'daily' ? 25 : Math.max(0, Math.min(100, Math.round(difficulty)));
+    this.assisted = assisted;
     this.prevSafeMid = this.rng() * TWO_PI;
     this.runwayDrift = (this.rng() < 0.5 ? -1 : 1) * (0.7 + this.rng() * 0.5);
     this.runwayStretch = Math.floor(this.rng() * 5) - 2;
@@ -65,6 +68,31 @@ export class TowerGenerator {
   }
 
   public nextSlab(): Slab {
+    const slab = this.generateSlab();
+    if (this.assisted && slab.index < 15) {
+      slab.baseSpeed *= 0.92;
+      slab.currentVel *= 0.92;
+      const safe = slab.segments.reduce((span, segment) => segment.type === 'hazard' ? span : span + segment.end - segment.start, 0);
+      const room = TWO_PI - safe;
+      if (room > 0 && safe > 0) {
+        const gain = Math.min(room * 0.75, safe * 0.12);
+        let cursor = 0;
+        slab.segments = slab.segments.map((segment, index) => {
+          const start = cursor;
+          cursor += (segment.end - segment.start) * (segment.type === 'hazard' ? 1 - gain / room : 1 + gain / safe);
+          return { ...segment, start, end: index === slab.segments.length - 1 ? TWO_PI : cursor };
+        });
+        slab.angle = normalizeAngle(slab.angle + (safe - (safe + gain)) / 2);
+      }
+    }
+    return slab;
+  }
+
+  private get layoutDifficulty(): number {
+    return this.mode === 'daily' && this.nextIndex > 15 ? 76 : this.difficulty;
+  }
+
+  private generateSlab(): Slab {
     const i = this.nextIndex++;
     if (this.isTutorial) {
       return this.buildTutorialSlab(i);
@@ -96,16 +124,16 @@ export class TowerGenerator {
       };
     }
 
-    const diff = getDifficultyProfile(this.difficulty);
+    const diff = getDifficultyProfile(this.layoutDifficulty);
     const baseRunway = this.mode === 'stage'
       ? Math.min(diff.easyRunwayLayers, 6)
       : diff.easyRunwayLayers;
-    const runwayLayers = baseRunway > 0 ? Math.max(2, baseRunway + this.runwayStretch) : 0;
+    const runwayLayers = this.mode === 'daily' ? 15 : baseRunway > 0 ? Math.max(2, baseRunway + this.runwayStretch) : 0;
 
     // 畅爽 / 简单 / 进阶起步：根据档位安排体感差异极大的速度与直穿宽裕度
     if (runwayLayers > 0 && i < runwayLayers) {
       const safeRatio =
-        diff.tierIndex === 1
+        this.mode === 'daily' || diff.tierIndex === 1
           ? 0.86
           : diff.tierIndex === 2
           ? 0.74
@@ -193,8 +221,8 @@ export class TowerGenerator {
       return {
         index: i,
         angle,
-        baseSpeed: 1.06,
-        currentVel: 1.06,
+        baseSpeed: 0,
+        currentVel: 0,
         modType: 'steady',
         modPhase: 0,
         breatheAmp: 0,
@@ -222,7 +250,7 @@ export class TowerGenerator {
 
   private pickNextSetPiece(depth: number): void {
     const r = this.rng;
-    const diff = getDifficultyProfile(this.difficulty);
+    const diff = getDifficultyProfile(this.layoutDifficulty);
     const tier = diff.tierIndex;
 
     if (this.setPieceQueue.length === 0) {
@@ -348,7 +376,7 @@ export class TowerGenerator {
 
   private buildSetPieceSlab(i: number): Slab {
     const r = this.rng;
-    const diff = getDifficultyProfile(this.difficulty);
+    const diff = getDifficultyProfile(this.layoutDifficulty);
     const tier = diff.tierIndex;
     const tierHaz = Math.max(
       0.13,

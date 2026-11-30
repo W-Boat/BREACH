@@ -1,4 +1,5 @@
 import { DEFAULT_THEME, HALF_PI, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
+import { eventSlab, type TowerEventId } from './TowerEvents';
 import type {
   CorePhase,
   CustomThemeConfig,
@@ -82,6 +83,10 @@ export interface RenderState {
   blitzTimeLeft: number;
   perkChargeProgress: number;
   prevBestAtRunStart: number;
+  dailyTarget?: number;
+  ghostDepth?: number;
+  ghostLabel?: string;
+  towerEventId?: TowerEventId;
   isHolding: boolean;
   isOverdrive: boolean;
   overdriveCharge: number;
@@ -199,8 +204,15 @@ export class CanvasRenderer {
     ctx.save();
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, vw, vh);
-    if (s.mode === 'freeze' && s.timeRate < 1) {
+    if (s.timeRate < 1) {
       ctx.fillStyle = isSoft ? '#70989912' : '#6798AB22';
+      ctx.fillRect(0, 0, vw, vh);
+    }
+    if (s.towerEventId === 'sleepy') {
+      const shade = ctx.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) / 3, vw / 2, vh / 2, Math.hypot(vw, vh) / 2);
+      shade.addColorStop(0, 'transparent');
+      shade.addColorStop(1, '#12132948');
+      ctx.fillStyle = shade;
       ctx.fillRect(0, 0, vw, vh);
     }
 
@@ -397,7 +409,7 @@ export class CanvasRenderer {
     const endIdx = Math.min(s.slabs.length - 1, s.activeIndex + maxVisible);
 
     for (let idx = endIdx; idx >= s.activeIndex; idx--) {
-      const slab = s.slabs[idx];
+      const slab = eventSlab(s.slabs[idx], s.towerEventId, s.elapsed);
       if (slab.core === 'body') continue;
       const y = surfaceY + (slab.index * PHYSICS.SLAB_PITCH - s.camY);
       if (y > vh + 40 || y < -50) continue;
@@ -424,7 +436,8 @@ export class CanvasRenderer {
         {
           corePhase: idx === s.activeIndex ? s.corePhase : null,
           hideArmor: s.hideArmor,
-          showArmorCount: s.mode === 'freeze' || s.mode === 'distortion' || s.mode === 'sonar',
+          armorLabel: s.towerEventId === 'silence' ? '?' : s.towerEventId === 'thursday' ? 'V50' : undefined,
+          showArmorCount: s.towerEventId === 'fragile' || s.mode === 'freeze' || s.mode === 'distortion' || s.mode === 'sonar',
           needle: s.mode === 'needle',
         }
       );
@@ -444,46 +457,47 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 4. 历史最高纪录虚线 / 试炼终点线
-    const markerDepth =
-      s.mode === 'stage'
-        ? s.stageTarget
-        : s.prevBestAtRunStart > 0
-        ? s.prevBestAtRunStart
-        : 0;
-    if (markerDepth > 0) {
-      const markerWorldY = markerDepth * PHYSICS.SLAB_PITCH;
-      const markerScreenY = surfaceY + (markerWorldY - s.camY) - 4;
-      if (markerScreenY > 74 && markerScreenY < vh - 20) {
-        ctx.save();
-        ctx.strokeStyle = fgColor;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 5]);
-        ctx.beginPath();
-        ctx.moveTo(cx - halfW - 22, markerScreenY);
-        ctx.lineTo(cx + halfW + 22, markerScreenY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        const tagText =
-          s.mode === 'stage'
-            ? `通关终点 ${markerDepth} 层`
-            : `个人纪录 ${markerDepth} 层`;
-        ctx.font = '700 11px "Noto Sans SC", "JetBrains Mono", sans-serif';
-        const tw = ctx.measureText(tagText).width + 18;
-        const tagX = Math.min(cx + halfW + 24, vw - tw - 10);
-        roundRectPath(ctx, tagX, markerScreenY - 12, tw, 24, 8);
-        ctx.fillStyle = bgColor;
-        ctx.fill();
-        ctx.strokeStyle = fgColor;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        ctx.fillStyle = fgColor;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tagText, tagX + tw / 2, markerScreenY);
-        ctx.restore();
-      }
+    const recordDepth = s.prevBestAtRunStart;
+    const milestone = s.mode === 'stage' ? s.stageTarget : (s.dailyTarget ?? (Math.floor(s.depth / 25) + 1) * 25);
+    const markers = [
+      { depth: recordDepth, text: '个人最高纪录', tint: fgColor },
+      { depth: milestone, text: s.mode === 'stage' || s.dailyTarget ? '通关目标' : '下一阶段目标', tint: palette.slab },
+      { depth: s.ghostDepth ?? 0, text: s.ghostLabel ?? '竞速游标', tint: palette.slabAlt, ghost: true },
+    ];
+    const drawn = new Set<number>();
+    for (const marker of markers) {
+      if (marker.depth <= 0 || (!marker.ghost && drawn.has(marker.depth))) continue;
+      const offset = marker.ghost && drawn.has(marker.depth) ? 12 : 0;
+      drawn.add(marker.depth);
+      const worldY = surfaceY + marker.depth * PHYSICS.SLAB_PITCH - s.camY - 4 + offset;
+      if (!marker.ghost && (worldY <= 74 || worldY >= vh - 20)) continue;
+      const markerY = marker.ghost ? Math.max(86, Math.min(vh - 62, worldY)) : worldY;
+      const distance = marker.depth - s.depth;
+      const close = distance >= 0 && distance <= 5;
+      ctx.save();
+      ctx.globalAlpha = close ? 0.73 + Math.sin(s.elapsed * 4) * 0.21 : 0.67;
+      ctx.strokeStyle = marker.tint;
+      ctx.lineWidth = close ? 2 : 1.35;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW, markerY);
+      ctx.lineTo(cx + halfW, markerY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '700 11px "Noto Sans SC", "JetBrains Mono", sans-serif';
+      const direction = marker.ghost && worldY !== markerY ? (worldY < markerY ? ' ↑' : ' ↓') : '';
+      const label = `${marker.text} ${Math.floor(marker.depth)} 层${direction}`;
+      const width = ctx.measureText(label).width + 14;
+      const x = Math.min(cx + halfW + 4, vw - width - 8);
+      roundRectPath(ctx, x, markerY - 9, width, 18, 6);
+      ctx.fillStyle = bgColor;
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = fgColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + width / 2, markerY);
+      ctx.restore();
     }
 
     // 5. 升级版落点系统：高度联动接地阴影 + 实时危险/安全准星括号 + 下落引导线 + 旋转方向箭头
@@ -758,8 +772,11 @@ export class CanvasRenderer {
 
       if (s.phase === 'HITSTOP') {
         ctx.save();
-        ctx.strokeStyle = hazardColor;
+        ctx.strokeStyle = '#E23D42';
         ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(cx, orbScreenY + PHYSICS.ORB_RADIUS, PHYSICS.ORB_RADIUS + 5, 0, TWO_PI);
+        ctx.stroke();
         for (let k = 0; k < 8; k++) {
           const a = (k / 8) * TWO_PI + 0.2;
           ctx.beginPath();
@@ -967,7 +984,7 @@ export class CanvasRenderer {
     isTopActive: boolean,
     towerStyle: TowerStyleId,
     elapsed: number,
-    details: { corePhase: CorePhase | null; hideArmor: boolean; showArmorCount: boolean; needle: boolean }
+    details: { corePhase: CorePhase | null; hideArmor: boolean; showArmorCount: boolean; needle: boolean; armorLabel?: string }
   ): void {
     const h = PHYSICS.SLAB_HEIGHT + (slab.core === 'head' ? PHYSICS.SLAB_PITCH * 2 : 0);
     const { fg: fgColor, bg: bgColor, hazard: hazardColor, hazardBg } = palette;
@@ -1028,12 +1045,14 @@ export class CanvasRenderer {
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x0 + 2, y + 3, Math.max(0, segW - 4), h - 6);
 
-          if (!details.hideArmor && (slab.core === 'head' || details.showArmorCount) && segW >= 20) {
+          const armorLabel = details.armorLabel === '?' || (details.armorLabel === 'V50' && seg.hp === 3)
+            ? details.armorLabel : undefined;
+          if (!details.hideArmor && (armorLabel || slab.core === 'head' || details.showArmorCount) && segW >= 20) {
             ctx.fillStyle = bgColor;
             ctx.font = `700 ${slab.core === 'head' ? 21 : 11}px monospace`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(String(seg.hp ?? 1), (x0 + x1) * 0.5, y + h * 0.5);
+            ctx.fillText(armorLabel ?? String(seg.hp ?? 1), (x0 + x1) * 0.5, y + h * 0.5);
           } else if (!details.hideArmor && seg.hp === 3 && segW >= 19) {
             const mid = (x0 + x1) * 0.5;
             for (let offset = -5; offset <= 5; offset += 5) {

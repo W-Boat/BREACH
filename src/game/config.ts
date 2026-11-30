@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v2.0.0';
+export const APP_VERSION = 'v2.1.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -32,9 +32,9 @@ export const PHYSICS = {
   OVERDRIVE_COMBO_REQ: 10,
   OVERDRIVE_DURATION: 1.35,
   OVERDRIVE_COOLDOWN: 1.8,
-  HITSTOP_DURATION: 0.12,
+  HITSTOP_DURATION: 0.25,
   BLITZ_DURATION: 60,
-  BLITZ_PENALTY_SEC: 3.0,
+  BLITZ_STUN_SEC: 0.8,
   SLOWMO_DURATION: 1.45,
   SLOWMO_FACTOR: 0.42,
   NEAR_MISS_FOR_SHIELD: 3,
@@ -732,7 +732,7 @@ export const MODE_LIST: ModeMeta[] = [
     name: '极速六十秒',
     shortName: '极速',
     subtitle: '60 秒极限抢层',
-    ruleSummary: '撞上斜纹扣 3 秒清连击，全速压榨每一拍的冲刺',
+    ruleSummary: '撞上斜纹会眩晕 0.8 秒并向上回弹两层',
   },
   {
     id: 'stage',
@@ -1492,6 +1492,8 @@ const STAGE_THEMES: Array<{
   },
 ];
 
+export const DAILY_CLEAR_DEPTH = 45;
+
 export function getStageConfig(stageNumber: number): StageConfig {
   const n = Math.max(1, Math.floor(stageNumber));
   const theme = STAGE_THEMES[(n - 1) % STAGE_THEMES.length];
@@ -1500,12 +1502,15 @@ export function getStageConfig(stageNumber: number): StageConfig {
   const speedMult = Math.min(1.68, 0.96 + (n - 1) * 0.055);
   const hazardDensity = Math.min(0.54, 0.28 + (n - 1) * 0.016);
   const reward = 30 + n * 10;
+  const specialRule = n % 6 === 3 ? 'freeze' : n % 6 === 0 ? 'bank' : undefined;
 
   return {
     stage: n,
-    name: cycle === 0 ? theme.name : `${theme.name} · 进阶 ${cycle + 1}`,
+    name: specialRule === 'freeze' ? '时停破层' : specialRule === 'bank' ? '落袋为安' : cycle === 0 ? theme.name : `${theme.name} · 进阶 ${cycle + 1}`,
+    specialRule,
     targetDepth,
-    ruleDesc: theme.ruleDesc,
+    ruleDesc: specialRule === 'freeze' ? '松手时塔层以 5% 转速慢放，按下后加速至 120%' :
+      specialRule === 'bank' ? '长按叠加悬空分，安全松手入账，撞斜纹烧掉押注' : theme.ruleDesc,
     reward,
     speedMult,
     hazardDensity,

@@ -536,12 +536,19 @@ export function TopHud({
         </div>
       </div>
 
+      {hud.towerEvent && (
+        <div role="status" className="mx-auto mt-2 flex max-w-full items-center gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--inv-bg)] px-2.5 py-1 text-xs text-[var(--inv-fg)]">
+          <strong className="shrink-0">{hud.towerEvent.title}</strong>
+          <span className="min-w-0">{hud.towerEvent.cue}</span>
+        </div>
+      )}
+
       {hud.special && (
         <div className="mt-2 flex w-full max-w-[960px] justify-center">
           <div className="font-mono-num flex max-w-full items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold shadow-sm">
             <span className="shrink-0">{hud.score.toLocaleString('zh-CN')} 分</span>
             {hud.special.mode === 'bank' && (
-              <span className="truncate text-[var(--muted)]">{Math.ceil(hud.special.time)} 秒 · 待结算 {hud.special.pending.toLocaleString('zh-CN')} · ×{hud.special.multiplier.toLocaleString('zh-CN')}</span>
+              <span className="truncate text-[var(--muted)]">{hud.mode === 'bank' && `${Math.ceil(hud.special.time)} 秒 · `}待结算 {hud.special.pending.toLocaleString('zh-CN')} · ×{hud.special.multiplier.toLocaleString('zh-CN')}</span>
             )}
             {hud.special.mode === 'resonance' && (
               <>
@@ -549,7 +556,7 @@ export function TopHud({
                 <span>{hud.special.color === 'green' ? '绿' : hud.special.color === 'blue' ? '蓝' : '同色'} {hud.special.chain}/5 · {hud.special.lives} 命</span>
               </>
             )}
-            {hud.special.mode === 'freeze' && <span>时间 {hud.special.rate === 1 ? '100%' : '5%'}</span>}
+            {hud.special.mode === 'freeze' && <span>时间 {Math.round(hud.special.rate * 100)}%</span>}
             {hud.special.mode === 'needle' && <span>靶心贯通 {hud.special.perfects} 次</span>}
             {hud.special.mode === 'distortion' && <span>{DISTORTION_LABELS[hud.special.rule]} · 剩 {hud.special.remaining} 层</span>}
             {hud.special.mode === 'sonar' && <span>{hud.special.remaining > 0 ? `回声 ${hud.special.remaining.toFixed(1)} 秒` : '迷雾 · 轻点发出回声'}</span>}
@@ -733,21 +740,18 @@ export function TopHud({
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  role="tab"
-                  aria-haspopup="dialog"
-                  aria-selected={specialSelected}
+                <button type="button" role="tab" aria-haspopup="dialog" aria-selected={specialSelected}
                   tabIndex={modeBarOpen ? 0 : -1}
                   onClick={() => {
                     setModeBarOpen(false);
                     setModeBarIsIntro(false);
+                    setRulerState('hidden');
                     onOpenSpecial();
                   }}
-                  className={`${MODE_TAB_CLASS} ${specialSelected ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'}`}
-                >
+                  className={`${MODE_TAB_CLASS} ${specialSelected ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'}`}>
                   特殊
                 </button>
+
               </div>
 
               {/* 自动隐藏极细倒计时线 */}

@@ -15,7 +15,7 @@ function legacyScoreMultiplier(level: number): number {
 }
 
 export function recordRankedResult(results: Record<string, RankedResult>, run: RunRecord, today: string, legacy = false): void {
-  if (isSpecialMode(run.mode) || !Number.isInteger(run.difficulty) || run.difficulty === undefined ||
+  if (run.assisted || isSpecialMode(run.mode) || !Number.isInteger(run.difficulty) || run.difficulty === undefined ||
     run.difficulty < 0 || run.difficulty > 100 || !Number.isFinite(run.score) || run.score <= 0) return;
   const date = run.mode === 'daily' ? run.dailyDate ?? getTodayInfo(new Date(run.timestamp)).iso : '';
   if (date && date !== today) return;

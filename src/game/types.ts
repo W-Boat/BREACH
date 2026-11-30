@@ -26,7 +26,7 @@ export type GamePhase =
   | 'STAGE_CLEAR'
   | 'GAMEOVER';
 
-export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE';
+export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' | 'TOWER_EVENT';
 
 export type HapticMode = 'off' | 'normal' | 'strong';
 
@@ -205,10 +205,12 @@ export interface StageConfig {
   starChance: number;
   gearChance: number;
   preferredMod: RotationMod | 'mixed';
+  specialRule?: 'freeze' | 'bank';
 }
 
 export interface RunRecord {
   id: string;
+  runSeed?: number;
   timestamp: number;
   dailyDate?: string;
   mode: GameMode;
@@ -227,12 +229,15 @@ export interface RunRecord {
   difficulty?: number;
   crystalsEarned: number;
   cleared?: boolean;
+  failed?: boolean;
+  assisted?: boolean;
 }
 
 export interface PlayerStats {
   totalRuns: number;
   coresDefeated: number;
   totalDepth: number;
+  lifetimeBestRunDepth?: number;
   totalNearMiss: number;
   totalOverdrives: number;
   totalStars: number;
@@ -244,11 +249,14 @@ export interface PlayerStats {
   bestHardDepth: number;
   bestHellDepth: number;
   beatTutorialGoal: boolean;
+  bestTutorialGoalRatio?: number;
   bestCombo: number;
   bestDepthByMode: Record<GameMode, number>;
   dailyBestDate: string;
   dailyBestDepth: number;
   dailyStreak: number;
+  dailyThirtyDays?: number;
+  lastDailyThirtyDate?: string;
   lastDailyDate: string;
   highestStageCleared: number;
 }
@@ -270,6 +278,9 @@ export interface PlayerProfile {
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
+  gameplayKeys: string[];
+  achievementMode: 'standard' | 'cheat';
+  towerEventsEnabled: boolean;
   menuLayout: MenuLayout;
   softMode: boolean;
   naiwaMode: boolean;
@@ -280,7 +291,9 @@ export interface PlayerProfile {
   purchasedThemeIds: string[];
   trialCleared: number;
   seenSpecialModes: SpecialMode[];
+  specialInvite: { shown: boolean; completedRuns: number };
   leaderboardBests: Record<string, RankedResult>;
+  bestBlitzTrace: Record<number, number[]>;
   unlockedAchievements: string[];
   claimedAchievements: string[];
   missionDate: string;
@@ -327,6 +340,10 @@ export interface RunSummary {
   stageTarget: number;
   stageCleared: boolean;
   runSeed: number;
+  blitzTrace?: number[];
+  dailyDate?: string;
+  dailyClearRate?: number | null;
+  nearMissSeconds?: number;
   depth: number;
   score: number;
   maxCombo: number;
@@ -372,6 +389,7 @@ export interface EngineHudSnapshot {
   slowMoTimer: number;
   blitzTimeLeft: number;
   waveBanner: string | null;
+  towerEvent?: { title: string; cue: string };
   hasStartedAction: boolean;
   isHolding: boolean;
   runSeed: number;
@@ -399,6 +417,7 @@ export interface BackendAdapter {
   readonly modeLabel: string;
   readonly isRemote: boolean;
   fetchLeaderboard(mode: GameMode, profile: PlayerProfile, difficulty?: number): Promise<LeaderboardEntry[]>;
+  fetchDailyClearRate?(date: string, target: number): Promise<number | null>;
   submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }>;
   syncProfile(profile: PlayerProfile): Promise<{ syncedAt: number; status: 'local' | 'synced' }>;
 }

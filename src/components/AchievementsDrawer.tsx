@@ -175,8 +175,15 @@ export function AchievementsDrawer({
         {sorted.map((ach) => {
           const unlocked = profile.unlockedAchievements.includes(ach.id);
           const claimed = profile.claimedAchievements.includes(ach.id);
-          const current = Math.min(ach.target, store.getAchievementProgress(ach));
-          const pct = Math.min(100, Math.round((current / ach.target) * 100));
+          const target = store.getAchievementTarget(ach);
+          const current = Math.min(target, store.getAchievementProgress(ach));
+          const pct = Math.min(100, Math.round((current / target) * 100));
+          const standard = !unlocked && profile.achievementMode === 'standard';
+          const dailyDays = standard && ach.id === 'ach_daily_30';
+          const description = dailyDays ? '在 3 个不同日期的今日同图里单局破 30 层'
+            : standard && ach.id === 'ach_tutorial_beat' ? '单局得分达到上手引导目标的 3 倍'
+            : standard && target !== ach.target ? ach.desc.replace(new RegExp(`(?<!\\d)${ach.target}(?!\\d)`), String(target))
+            : ach.desc;
 
           return (
             <div
@@ -216,7 +223,7 @@ export function AchievementsDrawer({
                     unlocked ? 'text-[var(--inv-fg)]/75' : 'text-[var(--muted)]'
                   }`}
                 >
-                  {ach.desc}
+                  {description}
                 </p>
               </div>
 
@@ -238,7 +245,7 @@ export function AchievementsDrawer({
                   <div>
                     <div className="mb-1.5 flex items-center justify-between font-mono-num text-[11px] text-[var(--muted)]">
                       <span>
-                        {current} / {ach.target} {ach.unit}
+                        {current} / {target} {dailyDays ? '天' : ach.unit}
                       </span>
                       <span>{pct}%</span>
                     </div>

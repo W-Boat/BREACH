@@ -25,11 +25,8 @@ export class SoundEngine {
   private characterBounceSource: AudioBufferSourceNode | null = null;
   private platform: PlatformBridge;
 
-  private readonly pentatonic = [
-    261.63, 293.66, 329.63, 392.0, 440.0,
-    523.25, 587.33, 659.25, 783.99, 880.0,
-    1046.5, 1174.66, 1318.51, 1567.98, 1760.0,
-  ];
+  private smashOscillator: OscillatorNode | null = null;
+  private smashFrequency = 261.63;
 
   constructor(platform: PlatformBridge) {
     this.platform = platform;
@@ -184,8 +181,8 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const noteIdx = Math.min(Math.max(combo - 1, 0), this.pentatonic.length - 1);
-    const freq = this.pentatonic[noteIdx] * (isOverdrive ? 1.25 : 1.0);
+    const semitones = Math.min(24, Math.max(0, combo - 1));
+    const freq = 261.63 * 2 ** (semitones / 12) * (isOverdrive ? 1.25 : 1.0);
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -205,6 +202,11 @@ export class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.15);
+    this.smashOscillator = osc;
+    this.smashFrequency = freq;
+    osc.onended = () => {
+      if (this.smashOscillator === osc) this.smashOscillator = null;
+    };
 
     const clickOsc = ctx.createOscillator();
     const clickGain = ctx.createGain();
@@ -218,6 +220,15 @@ export class SoundEngine {
     clickGain.connect(ctx.destination);
     clickOsc.start(now);
     clickOsc.stop(now + 0.032);
+  }
+
+  public releaseSmashPitch(): void {
+    if (!this.ctx || !this.smashOscillator) return;
+    const { currentTime } = this.ctx;
+    const frequency = this.smashOscillator.frequency;
+    frequency.cancelScheduledValues(currentTime);
+    frequency.setValueAtTime(this.smashFrequency, currentTime);
+    frequency.exponentialRampToValueAtTime(261.63, currentTime + 0.08);
   }
 
   public playArmorCrack(): void {

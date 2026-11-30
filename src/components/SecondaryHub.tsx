@@ -64,6 +64,7 @@ interface SecondaryHubProps {
   onStartStage: (stageNumber: number) => void;
   onUpdateNickname: (name: string) => void;
   onToggleMute: () => void;
+  onResetSettings: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
@@ -105,6 +106,7 @@ export function SecondaryHub({
   onStartStage,
   onUpdateNickname,
   onToggleMute,
+  onResetSettings,
   onChangeHaptic,
   onChangeTowerLength,
   onChangeTowerWidth,
@@ -121,11 +123,13 @@ export function SecondaryHub({
   const isMenu = activeTab === 'menu';
   const isSpecial = activeTab === 'special';
   const isSpecialIntro = activeTab === 'special-intro';
+  const isSpecialInvite = activeTab === 'special-invite';
   const isProfile = activeTab === 'profile';
-  const classic = profile.menuLayout === 'classic' && !isSpecial && !isSpecialIntro;
+  const classic = profile.menuLayout === 'classic' && !isSpecial && !isSpecialIntro && !isSpecialInvite;
   const profileReturnTab = classic ? 'settings' : 'menu';
   const [closing, setClosing] = useState(false);
-  const title = isMenu ? '游戏菜单' : isProfile ? '编辑玩家资料' : isSpecial ? '特殊玩法' : isSpecialIntro ? '特殊玩法教学' : activeTab === 'share' ? '分享配置'
+  const title = isMenu ? '游戏菜单' : isProfile ? '编辑玩家资料' : isSpecial ? '特殊玩法' : isSpecialIntro ? '特殊玩法教学'
+    : isSpecialInvite ? '要不要试试特殊模式？' : activeTab === 'share' ? '分享配置'
     : GAME_MENU_ITEMS.find((item) => item.id === activeTab)?.label;
 
   const counts = { missions: claimableMissions, achievements: claimableAchievements };
@@ -191,7 +195,7 @@ export function SecondaryHub({
       >
         <h2 id="game-panel-title" ref={headingRef} tabIndex={-1} className="sr-only">{title}</h2>
         <div className="absolute right-0 bottom-full mb-2 flex items-center gap-1.5 text-[var(--fg)]">
-          {!isMenu && !isSpecial && (!classic || isProfile) && (
+          {!isMenu && !isSpecial && !isSpecialInvite && (!classic || isProfile) && (
             <button type="button" onClick={() => onChangeTab(isSpecialIntro ? 'special' : isProfile ? profileReturnTab : 'menu')}
               aria-label={isSpecialIntro ? '返回特殊玩法' : isProfile && classic ? '返回设置' : '返回游戏菜单'}
               className="arcade-key inline-flex h-9 cursor-pointer items-center gap-1 border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs font-bold">
@@ -280,6 +284,22 @@ export function SecondaryHub({
             />
           )}
 
+          {isSpecialInvite && (
+            <div className="space-y-4 px-1 py-2">
+              <p aria-hidden="true" className="text-center text-xl font-black">{title}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={requestClose}
+                  className="arcade-key min-h-11 cursor-pointer border-[var(--hairline)] bg-[var(--surface)] text-sm font-bold">
+                  暂时不用
+                </button>
+                <button type="button" onClick={() => onChangeTab('special')}
+                  className="arcade-key min-h-11 cursor-pointer border-[var(--inv-bg)] bg-[var(--inv-bg)] text-sm font-black text-[var(--inv-fg)]">
+                  是，试试
+                </button>
+              </div>
+            </div>
+          )}
+
           {isSpecialIntro && specialIntroMode && <SpecialModeIntro mode={specialIntroMode} onStart={onConfirmSpecialIntro} />}
 
           {activeTab === 'missions' && (
@@ -290,6 +310,7 @@ export function SecondaryHub({
               onClose={onClose}
               onClaimMission={onClaimMission}
               onStartStage={onStartStage}
+              onOpenSpecial={() => onChangeTab('special')}
             />
           )}
 
@@ -351,6 +372,13 @@ export function SecondaryHub({
               towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
               perkClaimMode={profile.perkClaimMode || 'manual'}
               menuLayout={profile.menuLayout}
+              gameplayKeys={profile.gameplayKeys}
+              achievementMode={profile.achievementMode}
+              towerEventsEnabled={profile.towerEventsEnabled}
+              onChangeKeys={(keys) => store.setGameplayKeys(keys)}
+              onChangeAchievementMode={(mode) => store.setAchievementMode(mode)}
+              onToggleTowerEvents={() => store.setTowerEventsEnabled(!profile.towerEventsEnabled)}
+              onResetSettings={onResetSettings}
               hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
               onToggleMute={onToggleMute}
               onChangeHaptic={onChangeHaptic}

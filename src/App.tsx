@@ -9,6 +9,7 @@ import { TutorialOverlay } from './components/TutorialOverlay';
 import { SoundEngine } from './game/audio/SoundEngine';
 import {
   computeProgressiveUnlock,
+  DAILY_CLEAR_DEPTH,
   DEFAULT_THEME,
   getDifficultyProfile,
   getThemeLoadout,
@@ -27,6 +28,7 @@ import {
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from './game/engine/CanvasRenderer';
 import { GameEngine } from './game/engine/GameEngine';
 import { createBackendService } from './game/services/BackendService';
+import { BLITZ_GHOST_PARAM, buildBlitzGhostUrl, parseBlitzTrace } from './game/services/BlitzGhost';
 import { createGameShare, parseGameShare, SHARE_PARAMETER, type GameShareConfig } from './game/services/GameShare';
 import { defaultPlatformBridge } from './game/services/PlatformBridge';
 import { ProgressionStore } from './game/services/ProgressionStore';
@@ -171,7 +173,7 @@ function applyThemeCssVars(
 export default function App() {
   const services = useMemo(() => {
     const platform = defaultPlatformBridge;
-    const backend = createBackendService();
+    const backend = createBackendService(import.meta.env.VITE_BREACH_API_URL);
     const sound = new SoundEngine(platform);
     const store = new ProgressionStore(platform, backend);
     return { platform, backend, sound, store };
@@ -264,6 +266,7 @@ export default function App() {
       );
       engineRef.current?.setPerkClaimMode(next.perkClaimMode === 'auto' ? 'auto' : 'manual');
       engineRef.current?.setSoftMode(next.softMode === true);
+      engineRef.current?.setTowerEventsEnabled(next.towerEventsEnabled);
     });
     return unsubscribe;
   }, [services.store, services.platform]);
@@ -280,8 +283,12 @@ export default function App() {
       {
         onHudChange: (snapshot) => setHud(snapshot),
         onRunFinished: (runSummary) => {
-          modalReadyAtRef.current = performance.now() + 260;
+          modalReadyAtRef.current = performance.now() + 400;
           setSummary(runSummary);
+          if (runSummary.dailyDate) {
+            void services.backend.fetchDailyClearRate?.(runSummary.dailyDate, DAILY_CLEAR_DEPTH).then((dailyClearRate) =>
+              setSummary((current) => current === runSummary ? { ...current, dailyClearRate } : current));
+          }
         },
         onOverdriveChange: (active) => {
           document.body.classList.toggle('overdrive-active', active && !softModeRef.current);
@@ -300,6 +307,9 @@ export default function App() {
     engineRef.current = engine;
 
     const url = new URL(window.location.href);
+    const ghostCode = url.searchParams.get(BLITZ_GHOST_PARAM);
+    const ghost = ghostCode ? parseBlitzTrace(ghostCode) : null;
+    if (ghost) engine.setBlitzGhost(ghost);
     const shared = url.searchParams.has(SHARE_PARAMETER);
     const imported = shared ? parseGameShare(window.location.href) : null;
     let importedMode: GameMode | undefined;
@@ -331,6 +341,8 @@ export default function App() {
     if (importedMode) {
       const showIntro = openSpecialIntro(importedMode);
       engine.startRun(showIntro ? 'endless' : importedMode);
+    } else if (ghost) {
+      engine.startRun('blitz');
     } else if (!initialProfile.tutorialDone) {
       engine.startInteractiveTutorial();
     } else {
@@ -379,6 +391,11 @@ export default function App() {
     engineRef.current?.setPausedByModal(activeDrawer !== null);
   }, [activeDrawer]);
 
+  useEffect(() => {
+    if (!summary || summary.isTutorialRun || activeDrawer !== null) return;
+    if (services.store.takeSpecialInvitation()) setActiveDrawer('special-invite');
+  }, [activeDrawer, services.store, summary]);
+
   const handleRestart = useCallback(() => {
     setSummary(null);
     engineRef.current?.startRun(hud.mode, hud.stageNumber);
@@ -394,11 +411,13 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeDrawer !== null) return;
 
-      if (e.target instanceof HTMLElement && e.target.closest('button, a, input, textarea, select, [role="slider"]')) {
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+        e.target.closest('button, a, input, textarea, select, [role="slider"]'))) {
         return;
       }
 
-      if (e.code === 'Space' || e.code === 'ArrowDown') {
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (profile.gameplayKeys.includes(e.code) || (summary && e.code === 'Space')) {
         e.preventDefault();
         if (e.repeat) return;
 
@@ -429,7 +448,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [activeDrawer, summary, handleNextStage, handleRestart]);
+  }, [activeDrawer, summary, handleNextStage, handleRestart, profile.gameplayKeys]);
 
   const handleSelectMode = useCallback(
     (mode: GameMode) => {
@@ -593,6 +612,19 @@ export default function App() {
     });
   }, [summary, profile.nickname, services.platform, showToast]);
 
+  const handleShareGhost = useCallback(async () => {
+    if (!summary?.blitzTrace) return;
+    const link = buildBlitzGhostUrl(summary.blitzTrace, window.location.href);
+    if (await services.platform.copyText(link) || await services.platform.shareText(link)) showToast('竞速链接已分享');
+    else showToast('暂时无法复制竞速链接');
+  }, [summary, services.platform, showToast]);
+
+  const handleResultBackground = useCallback(() => {
+    if (activeDrawer !== null || !summary || performance.now() < modalReadyAtRef.current) return;
+    if (summary.stageCleared) handleNextStage();
+    else handleRestart();
+  }, [activeDrawer, summary, handleNextStage, handleRestart]);
+
   const handleExportPoster = useCallback(() => {
     if (!summary) return;
     const ok = exportMonochromePoster(summary, profile.nickname);
@@ -742,21 +774,25 @@ export default function App() {
         unlockState={unlockState}
         isDarkTheme={isDarkTheme}
         onSelectMode={handleSelectMode}
-        onOpenSpecial={() => setActiveDrawer('special')}
         onChangeDifficulty={handleChangeDifficulty}
+        onOpenSpecial={() => setActiveDrawer('special')}
         onOpenStages={() => {
           setMissionsInitialTab('stages');
           setActiveDrawer('missions');
         }}
       />
 
-      {/* 首次全屏精简两步交互教程（长按畅爽连破 + 可选柔和模式 + 锁定将来目标分） */}
+      {/* 首次上手引导 */}
       <TutorialOverlay
         step={hud.tutorialStep}
         depth={hud.depth}
         score={hud.score}
         combo={hud.combo}
         isHolding={hud.isHolding}
+        towerEventsEnabled={profile.towerEventsEnabled}
+        onToggleTowerEvents={() => services.store.setTowerEventsEnabled(!profile.towerEventsEnabled)}
+        onChoosePerk={(perk) => engineRef.current?.selectTutorialPerk(perk)}
+        onStartWarmup={() => engineRef.current?.startTutorialWarmup()}
         onOpenThemes={() => setActiveDrawer('themes')}
         onSkip={handleSkipTutorial}
       />
@@ -798,6 +834,8 @@ export default function App() {
         onNextStage={handleNextStage}
         onRevive={handleRevive}
         onShare={handleShare}
+        onShareGhost={handleShareGhost}
+        onBackgroundRestart={handleResultBackground}
         onExportPoster={handleExportPoster}
         onOpenSkins={() => setActiveDrawer(unlockState.skinsUnlocked ? 'skins' : 'missions')}
         onOpenRewards={() =>
@@ -844,6 +882,11 @@ export default function App() {
           onStartStage={handleStartStage}
           onUpdateNickname={handleUpdateNickname}
           onToggleMute={handleToggleMute}
+          onResetSettings={() => {
+            services.store.resetSettings();
+            if (services.sound.isMuted()) setMuted(services.sound.toggleMute());
+            showToast('已恢复默认设置');
+          }}
           onChangeHaptic={handleChangeHaptic}
           onChangeTowerLength={handleChangeTowerLength}
           onChangeTowerWidth={handleChangeTowerWidth}

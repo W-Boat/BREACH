@@ -18,6 +18,8 @@ import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRende
 import { createLocalSharedTower, getSharedTowerThemes, SHARED_TOWER_DEPTH, type SharedTowerAdapter } from './SharedTower';
 import type { GameShareConfig, ShareUnlockQuote } from './GameShare';
 import { recordRankedResult } from './RankedResults';
+import { DEFAULT_KEYS, isGameplayKey } from '../controls';
+import { parseBlitzTrace } from './BlitzGhost';
 import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
   AchievementDef,
@@ -60,6 +62,9 @@ function createInitialProfile(): PlayerProfile {
     towerWidth: DEFAULT_TOWER_WIDTH,
     perkClaimMode: 'manual',
     hudBuffLayout: 'merged',
+    gameplayKeys: [...DEFAULT_KEYS],
+    achievementMode: 'standard',
+    towerEventsEnabled: true,
     menuLayout: 'arcade',
     softMode: false,
     naiwaMode: false,
@@ -76,7 +81,9 @@ function createInitialProfile(): PlayerProfile {
     purchasedThemeIds: [],
     trialCleared: 0,
     seenSpecialModes: [],
+    specialInvite: { shown: false, completedRuns: 0 },
     leaderboardBests: {},
+    bestBlitzTrace: {},
     unlockedAchievements: [],
     claimedAchievements: [],
     missionDate: today.iso,
@@ -181,6 +188,11 @@ export class ProgressionStore {
             : DEFAULT_TOWER_WIDTH,
         perkClaimMode: parsed.perkClaimMode === 'auto' ? 'auto' : 'manual',
         hudBuffLayout: parsed.hudBuffLayout === 'split' ? 'split' : 'merged',
+        gameplayKeys: Array.isArray(parsed.gameplayKeys) && parsed.gameplayKeys.length === DEFAULT_KEYS.length &&
+          new Set(parsed.gameplayKeys).size === DEFAULT_KEYS.length && parsed.gameplayKeys.every(isGameplayKey)
+          ? parsed.gameplayKeys : [...DEFAULT_KEYS],
+        achievementMode: parsed.achievementMode === 'cheat' ? 'cheat' : 'standard',
+        towerEventsEnabled: parsed.towerEventsEnabled !== false,
         menuLayout: parsed.menuLayout === 'classic' ? 'classic' : 'arcade',
         softMode: parsed.softMode === true && parsed.naiwaMode !== true,
         naiwaMode: parsed.naiwaMode === true,
@@ -218,6 +230,10 @@ export class ProgressionStore {
       };
       merged.trialCleared = parsed.trialCleared ?? merged.stats.highestStageCleared;
       merged.seenSpecialModes = Array.isArray(parsed.seenSpecialModes) ? parsed.seenSpecialModes.filter(isSpecialMode) : [];
+      merged.specialInvite = {
+        shown: parsed.specialInvite?.shown === true,
+        completedRuns: parsed.specialInvite?.completedRuns ?? merged.stats.totalRuns,
+      };
       merged.purchasedThemeIds = Array.isArray(parsed.purchasedThemeIds)
         ? parsed.purchasedThemeIds.filter((id) => SEASON_THEMES.some((theme) => theme.id === id))
         : [];
@@ -271,6 +287,51 @@ export class ProgressionStore {
     return structuredClone(this.profile);
   }
 
+  public shouldAssistRun(mode: GameMode, difficulty: number): boolean {
+    if (mode !== 'endless' && mode !== 'stage') return false;
+    const seeds = new Set<number>();
+    const last = this.profile.recentRuns.filter((run) => {
+      if (run.runSeed === undefined) return true;
+      if (seeds.has(run.runSeed)) return false;
+      seeds.add(run.runSeed);
+      return true;
+    }).slice(0, 3);
+    return last.length === 3 && last.every((run) => run.mode === mode && run.difficulty === difficulty &&
+      run.failed && run.depth <= 20 && !run.assisted);
+  }
+
+  public getBlitzGhost(difficulty: number): number[] | null {
+    const trace = this.profile.bestBlitzTrace?.[difficulty];
+    return Array.isArray(trace) ? parseBlitzTrace(trace.map((depth) => Number(depth).toString(36)).join('.')) : null;
+  }
+
+  public setGameplayKeys(keys: string[]): void {
+    if (keys.length !== DEFAULT_KEYS.length || new Set(keys).size !== keys.length || !keys.every(isGameplayKey)) return;
+    this.profile.gameplayKeys = [...keys];
+    this.save();
+  }
+
+  public setAchievementMode(mode: PlayerProfile['achievementMode']): void {
+    this.profile.achievementMode = mode;
+    this.save();
+  }
+
+  public setTowerEventsEnabled(enabled: boolean): void {
+    if (this.profile.towerEventsEnabled === enabled) return;
+    this.profile.towerEventsEnabled = enabled;
+    this.save();
+  }
+
+  public resetSettings(): void {
+    const defaults = createInitialProfile();
+    const { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
+      gameplayKeys, achievementMode, towerEventsEnabled, autoNightTheme } = defaults;
+    if (this.profile.difficulty !== difficulty) this.profile.trialCleared = 0;
+    Object.assign(this.profile, { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
+      gameplayKeys, achievementMode, towerEventsEnabled, autoNightTheme });
+    this.save();
+  }
+
   public hasSeenSpecialMode(mode: SpecialMode): boolean {
     return this.profile.seenSpecialModes.includes(mode);
   }
@@ -279,6 +340,14 @@ export class ProgressionStore {
     if (this.hasSeenSpecialMode(mode)) return;
     this.profile.seenSpecialModes.push(mode);
     this.save();
+  }
+
+  public takeSpecialInvitation(): boolean {
+    const invite = this.profile.specialInvite;
+    if (invite.shown || invite.completedRuns < 4) return false;
+    invite.shown = true;
+    this.save();
+    return true;
   }
 
   public getSharedTower() {
@@ -298,9 +367,7 @@ export class ProgressionStore {
   public recordCoreDefeat(): void {
     this.profile.stats.coresDefeated += 1;
     this.profile.crystals += 15;
-    if (this.profile.stats.coresDefeated === 3 && !this.profile.unlockedAchievements.includes('ach_core_3')) {
-      this.profile.unlockedAchievements.push('ach_core_3');
-    }
+    this.unlockAchievement('ach_core_3');
     this.save();
   }
 
@@ -534,12 +601,24 @@ export class ProgressionStore {
   }
 
   private evaluateSkinCollectionAchievements(): void {
-    if (
-      this.profile.unlockedSkins.length >= 6 &&
-      !this.profile.unlockedAchievements.includes('ach_skins_6')
-    ) {
-      this.profile.unlockedAchievements.push('ach_skins_6');
-    }
+    this.unlockAchievement('ach_skins_6');
+  }
+
+  public getAchievementTarget(def: AchievementDef): number {
+    if (this.profile.achievementMode === 'cheat') return def.target;
+    if (def.id === 'ach_perk_3') return 7;
+    if (def.id === 'ach_daily_30') return 3;
+    if (def.id === 'ach_tutorial_beat') return 1;
+    return def.target * 3;
+  }
+
+  private unlockAchievement(id: string): AchievementDef | undefined {
+    const def = ACHIEVEMENTS.find((achievement) => achievement.id === id);
+    if (!def || this.profile.unlockedAchievements.includes(id) || this.getAchievementProgress(def) < this.getAchievementTarget(def)) return;
+    this.profile.unlockedAchievements.push(id);
+    const linkedSkin = ALL_SKINS.find((item) => item.achievementId === id);
+    if (linkedSkin && !this.profile.unlockedSkins.includes(linkedSkin.id)) this.profile.unlockedSkins.push(linkedSkin.id);
+    return def;
   }
 
   public claimAchievement(achievementId: string): number {
@@ -597,7 +676,8 @@ export class ProgressionStore {
       s.bestDepthByMode.daily,
       s.bestDepthByMode.endless,
       s.bestDepthByMode.blitz,
-      s.dailyBestDepth
+      s.dailyBestDepth,
+      s.lifetimeBestRunDepth ?? 0
     );
     switch (def.id) {
       case 'ach_depth_10':
@@ -608,7 +688,8 @@ export class ProgressionStore {
       case 'ach_depth_250':
         return bestOverall;
       case 'ach_tutorial_beat':
-        return s.beatTutorialGoal ? 1 : 0;
+        return this.profile.achievementMode === 'cheat'
+          ? Number(s.beatTutorialGoal) : Number((s.bestTutorialGoalRatio ?? 0) >= 3);
       case 'ach_combo_12':
       case 'ach_combo_25':
         return s.bestCombo;
@@ -629,7 +710,8 @@ export class ProgressionStore {
       case 'ach_perk_3':
         return s.maxPerksInRun;
       case 'ach_daily_30':
-        return Math.max(s.bestDepthByMode.daily, s.dailyBestDepth);
+        return this.profile.achievementMode === 'cheat'
+          ? Math.max(s.bestDepthByMode.daily, s.dailyBestDepth) : s.dailyThirtyDays ?? 0;
       case 'ach_daily_streak_3':
         return s.dailyStreak;
       case 'ach_blitz_60':
@@ -664,6 +746,10 @@ export class ProgressionStore {
     stageCleared: boolean;
     difficulty: number;
     dailyDate?: string;
+    blitzTrace?: number[];
+    failed?: boolean;
+    assisted?: boolean;
+    nearMissSeconds?: number;
     runSeed: number;
     depth: number;
     score: number;
@@ -751,7 +837,9 @@ export class ProgressionStore {
     this.profile.crystals += crystalsEarned;
 
     s.totalRuns += 1;
+    if (!input.reviveUsed && !this.profile.specialInvite.shown) this.profile.specialInvite.completedRuns += 1;
     s.totalDepth += input.depth;
+    s.lifetimeBestRunDepth = Math.max(s.lifetimeBestRunDepth ?? 0, input.depth);
     s.totalNearMiss += input.nearMissCount;
     s.totalOverdrives += input.overdriveCount;
     s.totalStars += input.starCount;
@@ -772,6 +860,7 @@ export class ProgressionStore {
       input.score >= this.profile.tutorialGoalScore
     ) {
       s.beatTutorialGoal = true;
+      s.bestTutorialGoalRatio = Math.max(s.bestTutorialGoalRatio ?? 0, input.score / this.profile.tutorialGoalScore);
     }
 
     if (input.maxCombo > s.bestCombo) {
@@ -781,6 +870,10 @@ export class ProgressionStore {
     let isNewBest = false;
     if (input.mode === 'daily') {
       const todayRun = !input.dailyDate || input.dailyDate === today.iso;
+      if (todayRun && input.depth >= 30 && s.lastDailyThirtyDate !== today.iso) {
+        s.dailyThirtyDays = (s.dailyThirtyDays ?? 0) + 1;
+        s.lastDailyThirtyDate = today.iso;
+      }
       if (todayRun && input.depth > s.dailyBestDepth) {
         s.dailyBestDepth = input.depth;
         isNewBest = input.depth > input.prevBest && input.depth > 0;
@@ -812,6 +905,7 @@ export class ProgressionStore {
 
     const runRecord: RunRecord = {
       id: `run_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
+      runSeed: input.runSeed,
       timestamp: Date.now(),
       mode: input.mode,
       dailyDate: input.dailyDate,
@@ -830,8 +924,17 @@ export class ProgressionStore {
       difficulty: input.difficulty,
       crystalsEarned,
       cleared: input.stageCleared,
+      failed: input.failed,
+      assisted: input.assisted,
     };
 
+    if (input.blitzTrace) {
+      const previous = this.getBlitzGhost(input.difficulty);
+      if (!previous || input.depth > previous[60] || (input.depth === previous[60] &&
+        input.blitzTrace.findIndex((depth) => depth === input.depth) < previous.findIndex((depth) => depth === input.depth))) {
+        this.profile.bestBlitzTrace[input.difficulty] = input.blitzTrace;
+      }
+    }
     recordRankedResult(this.profile.leaderboardBests, runRecord, today.iso);
     this.profile.recentRuns.unshift(runRecord);
     if (this.profile.recentRuns.length > 25) {
@@ -867,7 +970,7 @@ export class ProgressionStore {
       }
     }
 
-    const newlyUnlockedAchievements = this.evaluateAchievements(input);
+    const newlyUnlockedAchievements = this.evaluateAchievements();
     const nextUnlock = computeProgressiveUnlock(this.profile);
     let newlyUnlockedFeatureLabel: string | undefined;
     if (nextUnlock.stage > prevUnlock.stage) {
@@ -878,7 +981,7 @@ export class ProgressionStore {
     }
 
     this.save();
-    void this.backend.submitRunScore(runRecord, this.profile);
+    if (!input.assisted) void this.backend.submitRunScore(runRecord, this.profile);
     if (isFirstStageClear || isNewBest) {
       void this.backend.syncProfile(this.profile);
     }
@@ -904,8 +1007,12 @@ export class ProgressionStore {
       isNewBest,
       difficulty: input.difficulty,
       scoreMult: isSpecialMode(input.mode) ? 1 : diffProfile.scoreMult,
+      dailyDate: input.dailyDate,
+      blitzTrace: input.blitzTrace,
+      nearMissSeconds: input.nearMissSeconds,
       isTutorialRun: false,
       canRevive:
+        input.failed === true &&
         !input.reviveUsed &&
         !input.stageCleared &&
         input.mode !== 'blitz' &&
@@ -918,64 +1025,12 @@ export class ProgressionStore {
     };
   }
 
-  private evaluateAchievements(run: {
-    mode: GameMode;
-    depth: number;
-    score: number;
-    maxCombo: number;
-    nearMissCount: number;
-    overdriveCount: number;
-    perkCount: number;
-  }): AchievementDef[] {
+  private evaluateAchievements(): AchievementDef[] {
     const unlocked: AchievementDef[] = [];
-    const s = this.profile.stats;
-
-    const checks: Record<string, boolean> = {
-      ach_depth_10: run.depth >= 10,
-      ach_depth_20: run.depth >= 20,
-      ach_depth_50: run.depth >= 50,
-      ach_depth_100: run.depth >= 100,
-      ach_depth_150: run.depth >= 150,
-      ach_depth_250: run.depth >= 250,
-      ach_tutorial_beat: s.beatTutorialGoal,
-      ach_combo_12: run.maxCombo >= 12,
-      ach_combo_25: run.maxCombo >= 25,
-      ach_nearmiss_5: run.nearMissCount >= 5,
-      ach_overdrive_3: run.overdriveCount >= 3,
-      ach_crit_5: s.totalCrits >= 10,
-      ach_shield_save: s.totalShieldSaves >= 1,
-      ach_star_20: s.totalStars >= 20,
-      ach_gate_10: s.totalGates >= 10,
-      ach_gear_15: s.totalGears >= 15,
-      ach_perk_3: Math.max(s.maxPerksInRun, run.perkCount) >= 3,
-      ach_daily_30: run.mode === 'daily' && run.depth >= 30,
-      ach_daily_streak_3: s.dailyStreak >= 3,
-      ach_blitz_60: run.mode === 'blitz' && run.depth >= 60,
-      ach_stage_5: s.highestStageCleared >= 5,
-      ach_stage_15: s.highestStageCleared >= 15,
-      ach_stage_25: s.highestStageCleared >= 25,
-      ach_hard_30: s.bestHardDepth >= 30,
-      ach_hell_20: s.bestHellDepth >= 20,
-      ach_career_200: s.totalDepth >= 200,
-      ach_career_1000: s.totalDepth >= 1000,
-      ach_career_3000: s.totalDepth >= 3000,
-      ach_career_runs_20: s.totalRuns >= 20,
-      ach_skins_6: this.profile.unlockedSkins.length >= 6,
-    };
-
-    for (const def of ACHIEVEMENTS) {
-      if (this.profile.unlockedAchievements.includes(def.id)) continue;
-      if (checks[def.id]) {
-        this.profile.unlockedAchievements.push(def.id);
-        unlocked.push(def);
-
-        const linkedSkin = ALL_SKINS.find((sk) => sk.achievementId === def.id);
-        if (linkedSkin && !this.profile.unlockedSkins.includes(linkedSkin.id)) {
-          this.profile.unlockedSkins.push(linkedSkin.id);
-        }
-      }
+    for (const { id } of ACHIEVEMENTS) {
+      const achievement = this.unlockAchievement(id);
+      if (achievement) unlocked.push(achievement);
     }
-
     return unlocked;
   }
 }

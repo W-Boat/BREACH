@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { type CSSProperties, useEffect, useState } from 'react';
 import {
+  DAILY_CLEAR_DEPTH,
   getDifficultyProfile,
   getDifficultyResultQuote,
   isSpecialMode,
@@ -29,6 +30,8 @@ interface GameOverModalProps {
   onNextStage: () => void;
   onRevive: () => void;
   onShare: () => void;
+  onShareGhost: () => void;
+  onBackgroundRestart: () => void;
   onExportPoster: () => void;
   onOpenSkins: () => void;
   onOpenRewards: () => void;
@@ -77,6 +80,8 @@ export function GameOverModal({
   onNextStage,
   onRevive,
   onShare,
+  onShareGhost,
+  onBackgroundRestart,
   onExportPoster,
   onOpenSkins,
   onOpenRewards,
@@ -148,6 +153,11 @@ export function GameOverModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="result-dialog-title"
+      onClick={(event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement) || target.closest('button, a, input, p, span, h2') || window.getSelection()?.toString()) return;
+        onBackgroundRestart();
+      }}
       className="animate-gameover-backdrop fixed inset-0 z-40 h-[100dvh] w-full overflow-y-auto bg-[var(--bg)] text-[var(--fg)]"
     >
       {/* 破纪录顶部流金细带与微弱氛围光 */}
@@ -185,7 +195,7 @@ export function GameOverModal({
                 isNewBest ? 'text-[#C69624]' : 'text-[var(--fg)]'
               }`}
             >
-              {summary.stageCleared ? '试炼通关' : isNewBest ? '新纪录' : '本局战报'}
+              {summary.stageCleared ? '试炼通关' : summary.mode === 'daily' && summary.depth >= DAILY_CLEAR_DEPTH ? '今日通关' : isNewBest ? '新纪录' : '本局战报'}
             </h2>
           </div>
 
@@ -256,6 +266,18 @@ export function GameOverModal({
               </div>
             </div>
           </div>
+
+          {summary.mode === 'daily' && (
+            <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs font-bold">
+              <span>{summary.depth >= DAILY_CLEAR_DEPTH ? '已达成今日目标' : `距通关差 ${DAILY_CLEAR_DEPTH - summary.depth} 层`}</span>
+              <span className="text-[var(--muted)]">全服今日通关率 {summary.dailyClearRate == null ? '待同步' : `${(summary.dailyClearRate * 100).toFixed(1)}%`}</span>
+            </div>
+          )}
+          {summary.nearMissSeconds !== undefined && (
+            <p className="mt-4 rounded-lg border border-[var(--hazard)] px-2.5 py-2 text-xs font-black text-[var(--fg)]">
+              极度惜败 · 仅差 {summary.nearMissSeconds.toFixed(2)} 秒穿过缝隙
+            </p>
+          )}
 
           {/* 难度专属锐评语录（无嵌套重卡片，留白排版） */}
           {!special && <div className="animate-stagger-2 mt-4 px-1">
@@ -377,6 +399,12 @@ export function GameOverModal({
               className="cursor-pointer py-1 underline-offset-4 hover:text-[var(--fg)] hover:underline">
               分享配置
             </button>
+            {summary.blitzTrace && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={onShareGhost} className="cursor-pointer py-1 underline-offset-4 hover:underline">分享竞速</button>
+              </>
+            )}
             {onOpenRecords && (
               <>
                 <span aria-hidden="true">·</span>

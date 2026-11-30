@@ -13,6 +13,7 @@ export type DrawerType =
   | 'stats'
   | 'leaderboard'
   | 'special'
+  | 'special-invite'
   | 'special-intro'
   | 'missions'
   | 'settings'

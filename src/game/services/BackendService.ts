@@ -147,6 +147,18 @@ export class RemoteBackendAdapter implements BackendAdapter {
     this.apiBase = apiBase.replace(/\/$/, '');
   }
 
+  public async fetchDailyClearRate(date: string, target: number): Promise<number | null> {
+    try {
+      const query = new URLSearchParams({ date, target: String(target) });
+      const response = await fetch(`${this.apiBase}/leaderboard/daily-clear-rate?${query}`);
+      if (!response.ok) return null;
+      const { rate } = await response.json() as { rate?: number };
+      return typeof rate === 'number' && rate >= 0 && rate <= 1 ? rate : null;
+    } catch {
+      return null;
+    }
+  }
+
   public async fetchLeaderboard(
     mode: GameMode,
     profile: PlayerProfile,

@@ -81,6 +81,40 @@ body,
   border-left: 1px solid var(--hairline);
 }
 
+.settings-range {
+  appearance: none;
+  background: transparent;
+}
+
+.settings-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fg) var(--range-fill), var(--surface-subtle) var(--range-fill));
+}
+
+.settings-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fg) var(--range-fill), var(--surface-subtle) var(--range-fill));
+}
+
+.settings-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+
+.settings-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fg);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .game-hub-backdrop {
     animation: menu-fade-in 150ms ease-out both;

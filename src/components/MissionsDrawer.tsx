@@ -12,6 +12,7 @@ interface MissionsDrawerProps {
   onClose: () => void;
   onClaimMission: (missionId: string) => void;
   onStartStage: (stageNumber: number) => void;
+  onOpenSpecial: () => void;
 }
 
 function getModLabel(mod: RotationMod | 'mixed'): string {
@@ -36,6 +37,7 @@ export function MissionsDrawer({
   onClose,
   onClaimMission,
   onStartStage,
+  onOpenSpecial,
 }: MissionsDrawerProps) {
   const [tab, setTab] = useState<'missions' | 'stages'>(initialTab);
   useEffect(() => {
@@ -155,6 +157,10 @@ export function MissionsDrawer({
         </div>
       ) : (
         <div key="stages" className="animate-subtab-in">
+          <button type="button" onClick={onOpenSpecial}
+            className="arcade-key mb-4 flex min-h-10 w-full cursor-pointer items-center justify-between border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-bold">
+            特殊玩法 · 轮换特供 <Play size={14} aria-hidden="true" />
+          </button>
           {/* 顶部当前试炼关卡横幅卡 */}
           <div className="mb-4 flex items-center justify-between gap-4 rounded-2xl bg-[var(--inv-bg)] p-4 text-[var(--inv-fg)] shadow-[0_10px_28px_rgba(10,10,10,0.16)]">
             <div className="min-w-0">
@@ -170,7 +176,7 @@ export function MissionsDrawer({
                 </span>
               </div>
               <div className="mt-1 font-mono-num text-[11px] text-[var(--inv-fg)]/75">
-                目标 {currentStageCfg.targetDepth} 层 · {getModLabel(currentStageCfg.preferredMod)}节奏 · 首通 +{currentStageCfg.reward} 碎晶
+                目标 {currentStageCfg.targetDepth} 层 · {currentStageCfg.specialRule ? currentStageCfg.ruleDesc : `${getModLabel(currentStageCfg.preferredMod)}节奏`} · 首通 +{currentStageCfg.reward} 碎晶
               </div>
             </div>
 
@@ -227,7 +233,7 @@ export function MissionsDrawer({
                   </div>
                   <div className="mt-0.5 flex w-full items-center justify-between font-mono-num text-[10px] opacity-70">
                     <span>{cfg.targetDepth} 层</span>
-                    <span>{getModLabel(cfg.preferredMod)}</span>
+                    <span>{cfg.specialRule ? '特供' : getModLabel(cfg.preferredMod)}</span>
                   </div>
                 </button>
               );
