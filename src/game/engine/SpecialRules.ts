@@ -5,6 +5,9 @@ export const BOSS_THICKNESS = 3;
 export const NEEDLE_SAFE_RATIO = 0.15;
 export const SONAR_REVEAL_TIME = 0.8;
 export const SONAR_REVEAL_LAYERS = 5;
+export const HEAT_BONUS_THRESHOLD = 0.7;
+export const HEAT_BONUS_MULTIPLIER = 2.5;
+export const HEAT_LOCK_SECONDS = 1.2;
 
 const DISTORTION_ORDER: readonly DistortionRule[] = ['normal', 'reverse', 'release', 'armor', 'gravity'];
 

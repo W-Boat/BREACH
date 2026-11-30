@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v2.2.0';
+export const APP_VERSION = 'v2.3.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -701,6 +701,8 @@ export const SPECIAL_MODES: readonly (ModeMeta & { id: SpecialMode })[] = [
     ruleSummary: '破 15 层后迎战 30 点核心。长按打旋转弱点，看到预警马上松手。' },
   { id: 'community', name: '全服共掘', shortName: '全服共掘', subtitle: '本地赛季',
     ruleSummary: '凿穿本地百万层母塔。每万层记下尾刀者，每十万层解锁一款配色。' },
+  { id: 'heat', name: '过热警戒', shortName: '过热警戒', subtitle: '温度控分',
+    ruleSummary: '按住和破层都会升温。70% 起破层得分 ×2.5，满温会停砸并断连，松手可散热。' },
 ];
 
 export function isSpecialMode(mode: GameMode): mode is SpecialMode {

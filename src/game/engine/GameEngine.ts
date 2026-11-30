@@ -1,7 +1,11 @@
 import { SoundEngine } from '../audio/SoundEngine';
 import { INSCRIPTION_INTERVAL, SHARED_TOWER_DEPTH, THEME_MILESTONE, type SharedTowerSnapshot } from '../services/SharedTower';
-import { BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME } from './SpecialRules';
+import {
+  BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule,
+  HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD, HEAT_LOCK_SECONDS, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME,
+} from './SpecialRules';
 import { chooseTowerEvent, eventSlab, TOWER_EVENTS, TRIAL_SAFE_EVENTS, type ActiveTowerEvent, type TowerEventId } from './TowerEvents';
+import { TUTORIAL_GATE_INDEX, TUTORIAL_GATE_OPEN_ANGLE, TUTORIAL_RELEASE_WINDOW } from './TutorialRules';
 import { BLITZ_TRACE_LENGTH } from '../services/BlitzGhost';
 import {
   BANK_DURATION,
@@ -35,6 +39,7 @@ import type {
   SpecialHud,
   SegmentType,
   Slab,
+  TutorialGate,
   TutorialStep,
   TowerEventNotice,
 } from '../types';
@@ -111,6 +116,10 @@ export class GameEngine {
   private runSeed = 0;
   private phase: GamePhase = 'PLAYING';
   private tutorialStep: TutorialStep = 'OFF';
+  private tutorialGate: TutorialGate = 'release';
+  private tutorialReleaseTime = 0;
+  private temperature = 0;
+  private coolingLock = 0;
   private isTutorialRun = false;
   private isPausedByModal = false;
 
@@ -308,6 +317,7 @@ export class GameEngine {
       hp: this.corePhase ? this.slabs[this.activeIndex].segments[0].hp ?? BOSS_ARMOR : 0,
     };
     if (this.mode === 'community') return { mode: 'community', dug: this.sharedTower.dug };
+    if (this.mode === 'heat') return { mode: 'heat', temperature: this.temperature, coolingLock: this.coolingLock };
     if (this.mode === 'bank' || this.trialRule === 'bank') return { mode: 'bank', time: this.mode === 'bank' ? this.bankTime : 0, pending: this.pendingBankScore, multiplier: this.bankMultiplier };
     if (this.mode === 'resonance') return { mode: 'resonance', color: this.resonanceColor, chain: this.resonanceChain, lives: this.resonanceLives };
     if (this.mode === 'rhythm') return {
@@ -412,7 +422,7 @@ export class GameEngine {
   public setTowerEventsEnabled(enabled: boolean): void {
     if (this.towerEventsEnabled === enabled) return;
     this.towerEventsEnabled = enabled;
-    if (enabled) return;
+    if (enabled || this.tutorialStep === 'TOWER_EVENT') return;
     this.clearTowerEvent();
     this.frameDirty = true;
     this.sleepyDelay = 0;
@@ -472,24 +482,21 @@ export class GameEngine {
   }
 
   public startInteractiveTutorial(): void {
-    this.tutorialStep = 'HOLD_SMASH';
+    this.tutorialStep = 'TAP_SMASH';
     this.startRun('endless', 1, true);
   }
 
-  private get tutorialCardOpen(): boolean {
-    return this.tutorialStep === 'PERK_LAYER' || this.tutorialStep === 'TOWER_EVENT' || this.tutorialStep === 'PERFORMANCE';
+  private get tutorialAwaitingChoice(): boolean {
+    return this.tutorialStep === 'EVENT_COMPLETE' || this.tutorialStep === 'PERFORMANCE';
   }
 
-  public selectTutorialPerk(perk: PerkId): void {
-    if (this.tutorialStep !== 'PERK_LAYER') return;
-    this.activePerks.push(perk);
-    this.tutorialStep = 'TOWER_EVENT';
-    this.sound.playStarHit();
-    this.emitHud(true);
+  private get tutorialRequiresTap(): boolean {
+    return this.tutorialStep === 'TAP_SMASH' || this.tutorialStep === 'TOWER_EVENT' ||
+      (this.tutorialStep === 'RELEASE_DODGE' && this.tutorialGate === 'safe');
   }
 
   public showTutorialPerformancePrompt(): void {
-    if (this.tutorialStep !== 'TOWER_EVENT') return;
+    if (this.tutorialStep !== 'EVENT_COMPLETE') return;
     this.tutorialStep = 'PERFORMANCE';
     this.emitHud(true);
   }
@@ -529,6 +536,10 @@ export class GameEngine {
     }
 
     this.isTutorialRun = asTutorial;
+    this.tutorialGate = 'release';
+    this.tutorialReleaseTime = 0;
+    this.temperature = 0;
+    this.coolingLock = 0;
     this.assisted = !asTutorial && this.store.shouldAssistRun(mode, this.difficulty);
     this.hasTriggeredTowerEvent = false;
     this.frameDirty = true;
@@ -756,9 +767,9 @@ export class GameEngine {
 
   public beginHold(): void {
     this.sound.ensureContext();
-    if (this.isPausedByModal || this.tutorialCardOpen) return;
+    if (this.isPausedByModal || this.tutorialAwaitingChoice) return;
     if (this.phase !== 'PLAYING') return;
-    if (this.blitzStun > 0 || this.towerEvent?.id === 'dayoff') return;
+    if (this.blitzStun > 0 || this.coolingLock > 0 || this.towerEvent?.id === 'dayoff') return;
     if (this.mode === 'daily' && !this.hasStartedAction && this.dailyDate !== getTodayInfo().iso) {
       this.startRun('daily');
     }
@@ -770,10 +781,8 @@ export class GameEngine {
         return;
       }
     }
-    // 仅在教学第 2 步等待松手确认时拦截重按；正式对局中每一次新的按下都必须 100% 即时响应，绝不卡死首按！
-    if (this.tutorialStep === 'RELEASE_DODGE' && this.inputLockedUntilRelease) {
-      return;
-    }
+    if (this.tutorialStep !== 'OFF' && this.inputLockedUntilRelease) return;
+    if (this.tutorialStep === 'RELEASE_DODGE' && this.tutorialGate === 'turning') return;
     this.inputLockedUntilRelease = false;
 
     if (!this.hasStartedAction) {
@@ -790,7 +799,12 @@ export class GameEngine {
       this.microFreezeTimer = 0;
       const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
       const distAbove = surfaceY - (this.orbY + PHYSICS.ORB_RADIUS);
-      this.critStrike = !isSpecialMode(this.mode) && this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
+      this.critStrike = this.tutorialStep === 'OFF' && !isSpecialMode(this.mode) &&
+        this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
+      if (this.tutorialRequiresTap || this.tutorialStep === 'HOLD_SMASH') {
+        this.emitHud(true);
+        return;
+      }
       if (this.mode === 'needle') {
         const slab = this.slabs[this.activeIndex];
         const segment = resolveImpactSegment(slab, this.elapsed, 0);
@@ -827,24 +841,29 @@ export class GameEngine {
     const wasLocked = this.inputLockedUntilRelease;
     this.inputLockedUntilRelease = false;
 
-    if (!cancelled && this.tutorialStep === 'RELEASE_DODGE' && (this.isHolding || wasLocked)) {
+    if (!cancelled && this.tutorialStep === 'RELEASE_DODGE' && this.tutorialGate === 'release' &&
+      (this.isHolding || wasLocked)) {
       this.isHolding = false;
       this.pendingTapStrike = false;
       this.critStrike = null;
       this.combo = 0;
       this.siphonComboAwarded = false;
       this.smashedThisHold = 0;
-      this.tutorialStep = 'PERK_LAYER';
-      this.orbVy = 0;
-      this.floatTexts = [];
-      this.orbTrail = [];
-      this.sound.playBounce();
-      this.platform.vibrate('light');
+      this.tutorialGate = 'turning';
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
+      this.playBounceSound();
       this.emitHud(true);
       return;
     }
 
     if (!this.isHolding && !(cancelled && this.pendingTapStrike)) return;
+
+    if (this.tutorialRequiresTap) {
+      this.pendingTapStrike = !cancelled && this.isHolding && this.isInShortPressWindow();
+      this.isHolding = false;
+      this.emitHud(true);
+      return;
+    }
 
     if (this.mode === 'needle') {
       this.isHolding = false;
@@ -884,6 +903,7 @@ export class GameEngine {
     // 短按早于撞击结束时，仍完成正在下砸的这一层。
     if (
       !cancelled &&
+      this.tutorialStep !== 'HOLD_SMASH' &&
       smashedBeforeRelease === 0 &&
       this.phase === 'PLAYING' &&
       this.isInShortPressWindow()
@@ -921,13 +941,15 @@ export class GameEngine {
   }
 
   private isInShortPressWindow(): boolean {
-    return (
-      this.tutorialStep !== 'RELEASE_DODGE' &&
-      performance.now() - this.holdStartedAt < SHORT_PRESS_WINDOW_MS
-    );
+    return performance.now() - this.holdStartedAt < SHORT_PRESS_WINDOW_MS;
   }
 
   private isStrikeActive(): boolean {
+    if (this.tutorialRequiresTap) return this.pendingTapStrike;
+    if (this.tutorialStep === 'HOLD_SMASH') return this.isHolding && !this.isInShortPressWindow();
+    if (this.tutorialStep === 'RELEASE_DODGE') {
+      return this.tutorialGate === 'release' && this.tutorialReleaseTime <= 0 && this.isHolding;
+    }
     if (this.trialRule === 'bank' && this.depth >= this.stageTarget) return false;
     if (this.towerEvent?.id === 'autopilot') return true;
     if (this.blitzStun > 0 || this.sleepyDelay > 0 || this.towerEvent?.id === 'dayoff') return false;
@@ -1021,6 +1043,7 @@ export class GameEngine {
       phase: this.phase,
       special: this.getSpecialHud(),
       tutorialStep: this.tutorialStep,
+      tutorialGate: this.tutorialGate,
       stageNumber: this.stageNumber,
       stageTarget: this.stageTarget,
       stageName: this.stageName,
@@ -1243,7 +1266,7 @@ export class GameEngine {
           this.spawnFloatText('刷新纪录', this.vw * 0.5, this.getSurfaceY() - 78, true);
         }
       }
-      if (this.isTutorialRun && this.score >= 500) {
+      if (this.isTutorialRun && this.tutorialStep === 'OFF' && this.score >= 500) {
         this.finishTutorialAutoStop();
         break;
       }
@@ -1579,34 +1602,25 @@ export class GameEngine {
       this.spawnFloatText('时停蓄能 · 慢动作', cx, surfaceY - 64, false);
     }
 
-    // 砸穿 12 层安全块后，在斜纹前练习松手。
-    if (this.tutorialStep === 'HOLD_SMASH' && this.depth >= 12) {
+    if (this.tutorialStep === 'TAP_SMASH') {
+      this.tutorialStep = 'HOLD_SMASH';
+    } else if (this.tutorialStep === 'HOLD_SMASH' && slab.index === TUTORIAL_GATE_INDEX - 1) {
       this.tutorialStep = 'RELEASE_DODGE';
-      this.slabs[this.activeIndex].angle = TWO_PI * 0.36;
-      if (this.isOverdrive) {
-        this.isOverdrive = false;
-        this.overdriveTimer = 0;
-        this.overdriveCharge = 0;
-        this.callbacks.onOverdriveChange(false);
-        this.sound.stopOverdriveDrone();
-      }
-      const wasHolding = this.isHolding;
+      this.tutorialReleaseTime = TUTORIAL_RELEASE_WINDOW;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.72;
+    } else if (this.tutorialStep === 'RELEASE_DODGE' && slab.index === TUTORIAL_GATE_INDEX) {
+      this.tutorialStep = 'PERK_LAYER';
+    } else if (this.tutorialStep === 'PERK_LAYER' && this.isPerkSlab(slab)) {
+      this.tutorialStep = 'TOWER_EVENT';
+      this.startTowerEvent('domino');
+      this.inputLockedUntilRelease = this.isHolding;
       this.isHolding = false;
       this.pendingTapStrike = false;
-      this.inputLockedUntilRelease = wasHolding;
-      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.94;
-      this.spawnFloatText(
-        '遇到斜纹 · 立刻松手',
-        this.vw * 0.5,
-        this.getSurfaceY() - 56,
-        true
-      );
-      this.emitHud(true);
-      return;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
     }
 
     // 首次特别简单的无尽热身模式：达到 500 分后自动停止，以最终停止分数锁定目标，不触发成就系统
-    if (this.isTutorialRun && this.score >= 500) {
+    if (this.isTutorialRun && this.tutorialStep === 'OFF' && this.score >= 500) {
       this.finishTutorialAutoStop();
       return;
     }
@@ -1724,7 +1738,10 @@ export class GameEngine {
     const guaranteed = this.assisted && this.depth === 8;
     if (!guaranteed && (this.combo < 2 || (this.assisted && this.depth < 15))) return;
     const choice = guaranteed ? 'domino' : chooseTowerEvent(this.runSeed, this.depth, this.trialRule ? TRIAL_SAFE_EVENTS : undefined);
-    if (!choice) return;
+    if (choice) this.startTowerEvent(choice);
+  }
+
+  private startTowerEvent(choice: TowerEventId): void {
     const config: { layers: number; seconds?: number } = TOWER_EVENTS[choice];
     this.towerEvent = { id: choice, endDepth: this.depth + config.layers, time: config.seconds ?? null };
     this.hasTriggeredTowerEvent = true;
@@ -1946,7 +1963,8 @@ export class GameEngine {
     this.smashedThisHold += 1;
     const count = corePhase ? BOSS_THICKNESS : precise ? 3 : 1;
     for (let layer = 0; layer < count; layer++) this.breakSpecialLayer(this.slabs[this.activeIndex]);
-    this.score += corePhase ? 150 : precise ? 30 : hit.type === 'star' ? 40 : 10;
+    const hotStrike = this.mode === 'heat' && this.temperature >= HEAT_BONUS_THRESHOLD;
+    this.score += corePhase ? 150 : precise ? 30 : hit.type === 'star' ? 40 : hotStrike ? 10 * HEAT_BONUS_MULTIPLIER : 10;
     this.applyComboImpact();
     if (this.loadout.orb === 'naiwa') void this.sound.playNaiwaLaugh();
 
@@ -1969,6 +1987,9 @@ export class GameEngine {
     } else if (hit.type === 'star') {
       this.starCount += 1;
       this.sound.playStarHit();
+    } else if (hotStrike) {
+      this.specialFeedback(`高温 ×${HEAT_BONUS_MULTIPLIER}`);
+      this.sound.playSmash(this.combo + 3, true);
     } else {
       this.sound.playSmash(this.combo, false);
     }
@@ -1984,6 +2005,23 @@ export class GameEngine {
     if (this.mode === 'community' && this.sharedTower.dug === SHARED_TOWER_DEPTH) {
       this.finishRunAsGameOver();
     }
+    if (this.mode === 'heat') {
+      this.temperature = Math.min(1, this.temperature + 0.075);
+      if (this.temperature === 1) this.triggerOverheat();
+    }
+    this.emitHud(true);
+  }
+
+  private triggerOverheat(): void {
+    this.coolingLock = HEAT_LOCK_SECONDS;
+    this.endHold({ cancelled: true });
+    this.combo = 0;
+    this.smashedThisHold = 0;
+    this.pendingTapStrike = false;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.9;
+    this.sound.playPenalty();
+    this.platform.vibrate('medium');
+    this.specialFeedback('过热 · 强制散热');
     this.emitHud(true);
   }
 
@@ -2054,7 +2092,8 @@ export class GameEngine {
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
       this.sound.playPenalty();
       this.platform.vibrate('medium');
-      this.spawnFloatText('松手避开斜纹', this.vw * 0.5, this.getSurfaceY() - 48, true);
+      this.spawnFloatText('撞到斜纹，松手再等开口', this.vw * 0.5, this.getSurfaceY() - 48, true);
+      this.emitHud(true);
       return;
     }
 
@@ -2316,9 +2355,21 @@ export class GameEngine {
       ft.vy *= Math.exp(-2.8 * dt);
     }
 
-    if (this.tutorialCardOpen) return;
+    if (this.tutorialStep === 'PERFORMANCE') return;
 
     if (this.phase !== 'PLAYING') return;
+
+    if (this.tutorialStep === 'RELEASE_DODGE') {
+      this.tutorialReleaseTime = Math.max(0, this.tutorialReleaseTime - dt);
+      if (this.tutorialGate === 'turning') {
+        const gate = this.slabs[this.activeIndex];
+        gate.angle = Math.min(TUTORIAL_GATE_OPEN_ANGLE, gate.angle + dt * 3.4);
+        if (gate.angle === TUTORIAL_GATE_OPEN_ANGLE) {
+          this.tutorialGate = 'safe';
+          this.emitHud(true);
+        }
+      }
+    }
 
     if (this.hasStartedAction && this.mode === 'bank') {
       this.bankTime = Math.max(0, this.bankTime - dt);
@@ -2334,6 +2385,14 @@ export class GameEngine {
       }
     }
     if (this.hasStartedAction && isSpecialMode(this.mode)) this.emitHud();
+
+    if (this.mode === 'heat' && this.hasStartedAction) {
+      if (this.coolingLock > 0) {
+        this.coolingLock = Math.max(0, this.coolingLock - dt);
+      }
+      this.temperature = Math.max(0, Math.min(1, this.temperature + dt * (this.isHolding ? 0.28 : -0.48)));
+      if (this.temperature === 1) this.triggerOverheat();
+    }
 
     // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
     const awaitingDailyInput = this.mode === 'daily' && !this.hasStartedAction;
@@ -2470,7 +2529,16 @@ export class GameEngine {
             }
           } else {
             this.finishTowerEvent(true);
-            this.shatterExtraLayers(event === 'wall' ? 6 : 8, true);
+            this.shatterExtraLayers(event === 'wall' ? 6 : TOWER_EVENTS.domino.layers, true);
+            this.sound.playStarHit();
+            this.platform.vibrate('burst');
+            if (this.tutorialStep === 'TOWER_EVENT') {
+              this.tutorialStep = 'EVENT_COMPLETE';
+              this.orbY = this.activeIndex * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS - 36;
+              this.combo = 0;
+              this.smashedThisHold = 0;
+              this.emitHud(true);
+            }
           }
           this.pendingTapStrike = false;
           if (wasTapStrike) this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
@@ -2485,7 +2553,7 @@ export class GameEngine {
             hitSeg.type === 'perk_1' ? 0 : hitSeg.type === 'perk_2' ? 1 : 2;
 
           // 自动领取模式：彻底不打断进程！零弹起、零蓄力、零断连，一气呵成直接砸穿并自动领取当前命中分区强化
-          if (this.perkClaimMode === 'auto') {
+          if (this.perkClaimMode === 'auto' && this.tutorialStep === 'OFF') {
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
             this.peakDropWindow = 0;

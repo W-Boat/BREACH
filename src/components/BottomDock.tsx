@@ -41,6 +41,7 @@ function getReadyPrompt(hud: EngineHudSnapshot): string {
     case 'sonar': return '轻点破层，发出回声';
     case 'core': return '先破 15 层，找到核心';
     case 'community': return '破一层，母塔就少一层';
+    case 'heat': return '长按升温，松手散热';
     default: return '轻点破一层，长按连续破层';
   }
 }

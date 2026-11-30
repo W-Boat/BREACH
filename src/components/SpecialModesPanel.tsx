@@ -21,6 +21,7 @@ const quickRules: Record<SpecialMode, string> = {
   sonar: '轻点照亮下方五层',
   core: '瞄准弱点，打碎核心',
   community: '一起凿穿百万层母塔',
+  heat: '高温得分 ×2.5，满温停砸',
 };
 
 export function ModeIcon({ mode, size, className = '' }: { mode: SpecialMode; size: number; className?: string }) {

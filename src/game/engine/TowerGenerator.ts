@@ -1,7 +1,8 @@
-import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, TWO_PI } from '../config';
+import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, RUN_PERKS, TWO_PI } from '../config';
 import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
 import { createPRNG, normalizeAngle } from '../prng';
 import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
+import { TUTORIAL_GATE_CLOSED_ANGLE, TUTORIAL_GATE_INDEX } from './TutorialRules';
 
 type SetPieceKind =
   | 'phase-wall'       // 错位断层墙：上下层安全区错开 145°~215°，长按必撞斜纹！
@@ -104,24 +105,7 @@ export class TowerGenerator {
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
     if (this.mode === 'endless' && PERK_TRIGGER_DEPTHS.includes(i)) {
-      const third = TWO_PI / 3;
-      const startOffset = normalizeAngle(this.rng() * TWO_PI);
-      return {
-        index: i,
-        angle: startOffset,
-        baseSpeed: 0.82,
-        currentVel: 0.82,
-        modType: 'steady',
-        modPhase: 0,
-        breatheAmp: 0,
-        breatheSpeed: 0,
-        segments: [
-          { start: 0, end: third, type: 'perk_1' },
-          { start: third, end: third * 2, type: 'perk_2' },
-          { start: third * 2, end: TWO_PI, type: 'perk_3' },
-        ],
-        waveTag: '破层强化 · 长按刺破 1 / 2 / 3',
-      };
+      return this.buildPerkSlab(i, this.rng() * TWO_PI);
     }
 
     const diff = getDifficultyProfile(this.layoutDifficulty);
@@ -206,44 +190,41 @@ export class TowerGenerator {
     return this.buildSetPieceSlab(i);
   }
 
+  private buildPerkSlab(index: number, angle: number): Slab {
+    const third = TWO_PI / 3;
+    return {
+      index, angle, baseSpeed: 0.82, currentVel: 0.82, modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0,
+      segments: [
+        { start: 0, end: third, type: 'perk_1' },
+        { start: third, end: third * 2, type: 'perk_2' },
+        { start: third * 2, end: TWO_PI, type: 'perk_3' },
+      ],
+      waveTag: '破层强化 · 长按刺破 1 / 2 / 3',
+    };
+  }
+
   private buildTutorialSlab(i: number): Slab {
-    // 第一步（0~11层）：12 层宽裕顺滑黑块爽道，让玩家按住屏幕畅快连破、累积可观目标分！
-    if (i < 12) {
-      const safeSpan = TWO_PI * 0.78;
-      const angle = normalizeAngle(-safeSpan * 0.52 + i * 0.042);
-      let segments: SlabSegment[] = [
-        { start: 0, end: safeSpan, type: 'safe' },
-        { start: safeSpan, end: TWO_PI, type: 'hazard' },
-      ];
-      if (i === 4 || i === 8) {
-        segments = this.injectSegment(segments, 'star', 0.28);
-      }
+    if (i === TUTORIAL_GATE_INDEX + 1) {
       return {
-        index: i,
-        angle,
-        baseSpeed: 0,
-        currentVel: 0,
-        modType: 'steady',
-        modPhase: 0,
-        breatheAmp: 0,
-        breatheSpeed: 0,
-        segments,
+        ...this.buildPerkSlab(i, TWO_PI * 0.86),
+        perkChoices: ['armor_breaker', 'aegis_loop', 'bullet_time'].map((id) => RUN_PERKS.find((perk) => perk.id === id)!),
       };
     }
-
-    // 第二步（第 12 层起）：正前方迎面转来清晰斜纹，引导松手弹跳躲避
+    const isGate = i === TUTORIAL_GATE_INDEX;
+    const safeSpan = TWO_PI * (isGate ? 0.5 : 0.78);
+    const speed = i > TUTORIAL_GATE_INDEX ? 0.9 : 0;
     return {
       index: i,
-      angle: normalizeAngle(TWO_PI * 0.36),
-      baseSpeed: 1.42,
-      currentVel: 1.42,
+      angle: isGate ? TUTORIAL_GATE_CLOSED_ANGLE : normalizeAngle(-safeSpan / 2 + i * 0.042),
+      baseSpeed: speed,
+      currentVel: speed,
       modType: 'steady',
       modPhase: 0,
       breatheAmp: 0,
       breatheSpeed: 0,
       segments: [
-        { start: 0, end: TWO_PI * 0.44, type: 'safe' },
-        { start: TWO_PI * 0.44, end: TWO_PI, type: 'hazard' },
+        { start: 0, end: safeSpan, type: 'safe' },
+        { start: safeSpan, end: TWO_PI, type: 'hazard' },
       ],
     };
   }

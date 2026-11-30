@@ -12,7 +12,7 @@ export const TOWER_EVENTS = {
   fragile: { title: '豆腐渣工程', cue: '质检放假了，放心往下砸', layers: 6 },
   reverse: { title: '反向操作', cue: '大脑反接 · 松手即下坠', layers: 5 },
   drift: { title: '信号漂移', cue: '网络波动 460ms · 注意预判落点', layers: 6 },
-  domino: { title: '多米诺骨牌', cue: '连锁反应已触发', layers: 8 },
+  domino: { title: '多米诺骨牌', cue: '轻点一下，连碎八层', layers: 8 },
   gravity: { title: '重力失控', cue: '引力过载 · 准备起飞', layers: 7 },
   quantum: { title: '薛定谔的陷阱', cue: '观测者效应生效中', layers: 6 },
   reminder: { title: '防沉迷彩蛋', cue: '检测到手速过快，请深呼吸', layers: 1 },

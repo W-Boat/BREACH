@@ -791,14 +791,9 @@ export default function App() {
 
       {/* 首次上手引导 */}
       <TutorialOverlay
-        step={hud.tutorialStep}
-        depth={hud.depth}
-        score={hud.score}
-        combo={hud.combo}
-        isHolding={hud.isHolding}
+        hud={hud}
         towerEventsEnabled={profile.towerEventsEnabled}
         onToggleTowerEvents={() => services.store.setTowerEventsEnabled(!profile.towerEventsEnabled)}
-        onChoosePerk={(perk) => engineRef.current?.selectTutorialPerk(perk)}
         onShowPerformancePrompt={() => engineRef.current?.showTutorialPerformancePrompt()}
         onStartWarmup={(enablePerformanceMode) => engineRef.current?.startTutorialWarmup(enablePerformanceMode)}
         onOpenThemes={() => setActiveDrawer('themes')}

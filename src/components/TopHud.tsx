@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DISTORTION_LABELS } from '../game/engine/SpecialRules';
+import { DISTORTION_LABELS, HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD } from '../game/engine/SpecialRules';
 import { SHARED_TOWER_DEPTH } from '../game/services/SharedTower';
 import { getDifficultyProfile, isSpecialMode, MODE_LIST, RESONANCE_COLORS, RUN_PERKS } from '../game/config';
 import { getTodayInfo } from '../game/prng';
@@ -58,6 +58,8 @@ export function TopHud({
 
   const today = getTodayInfo();
   const isTutorial = hud.tutorialStep !== 'OFF';
+  const heat = hud.special?.mode === 'heat' ? hud.special : undefined;
+  const heatPercent = heat ? Math.floor(heat.temperature * 100) : 0;
 
   const visibleModes = unlockState.allModesUnlocked
     ? MODE_LIST.filter((mode) => !isSpecialMode(mode.id))
@@ -561,6 +563,19 @@ export function TopHud({
             )}
             {hud.special.mode === 'community' && (
               <span className="min-w-0">本地赛季 · 剩 {(SHARED_TOWER_DEPTH - hud.special.dug).toLocaleString('zh-CN')} 层</span>
+            )}
+            {heat && (
+              <>
+                <span role="progressbar" aria-label="温度" aria-valuenow={heatPercent}
+                  className="h-2 w-14 shrink-0 overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:w-20">
+                  <span className="block h-full rounded-full bg-gradient-to-r from-[#d99032] to-[#df4942] transition-[width] duration-100"
+                    style={{ width: `${heatPercent}%` }} />
+                </span>
+                <span className="whitespace-nowrap">
+                  {heat.coolingLock > 0 ? `散热 ${(Math.ceil(heat.coolingLock * 10) / 10).toFixed(1)} 秒`
+                    : `温度 ${heatPercent}%${heat.temperature >= HEAT_BONUS_THRESHOLD ? ` · ×${HEAT_BONUS_MULTIPLIER}` : ''}`}
+                </span>
+              </>
             )}
             {hud.special.mode === 'rhythm' && (
               <>

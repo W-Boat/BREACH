@@ -1,54 +1,51 @@
-import { Layers3, Shield, Timer, Zap } from 'lucide-react';
+import { Zap } from 'lucide-react';
 import { RUN_PERKS } from '../game/config';
+import { TUTORIAL_GATE_INDEX } from '../game/engine/TutorialRules';
 import { TOWER_EVENTS } from '../game/engine/TowerEvents';
-import type { PerkId, TutorialStep } from '../game/types';
+import type { EngineHudSnapshot } from '../game/types';
 import { SettingsToggle } from './SettingsToggle';
+import { TowerEventBanner } from './TowerEventBanner';
 
 interface TutorialOverlayProps {
-  step: TutorialStep;
-  depth: number;
-  score: number;
-  combo: number;
-  isHolding: boolean;
+  hud: EngineHudSnapshot;
   towerEventsEnabled: boolean;
   onToggleTowerEvents: () => void;
-  onChoosePerk: (perk: PerkId) => void;
   onShowPerformancePrompt: () => void;
   onStartWarmup: (enablePerformanceMode: boolean) => void;
   onOpenThemes: () => void;
   onSkip: () => void;
 }
 
-const TUTORIAL_RUNWAY_LAYERS = 12;
-const STEPS = ['HOLD_SMASH', 'RELEASE_DODGE', 'PERK_LAYER', 'TOWER_EVENT', 'PERFORMANCE'] as const;
-const TUTORIAL_PERKS = [
-  { id: 'armor_breaker', icon: Layers3 },
-  { id: 'edge_dancer', icon: Shield },
-  { id: 'bullet_time', icon: Timer },
+const STEPS = [
+  ['TAP_SMASH', 'HOLD_SMASH'],
+  ['RELEASE_DODGE'],
+  ['PERK_LAYER'],
+  ['TOWER_EVENT', 'EVENT_COMPLETE'],
+  ['PERFORMANCE'],
 ] as const;
 const HEADER_BUTTON = 'flex min-h-10 cursor-pointer items-center rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm font-bold whitespace-nowrap hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] sm:px-3.5';
 const TITLE = 'text-[clamp(18px,5vw,24px)] leading-snug font-black';
 const STEP_BUTTON = 'pointer-events-auto min-h-11 w-full cursor-pointer rounded-xl border px-3 text-sm font-black sm:text-base';
 
 export function TutorialOverlay({
-  step,
-  depth,
-  score,
-  combo,
-  isHolding,
+  hud,
   towerEventsEnabled,
   onToggleTowerEvents,
-  onChoosePerk,
   onShowPerformancePrompt,
   onStartWarmup,
   onOpenThemes,
   onSkip,
 }: TutorialOverlayProps) {
+  const { tutorialStep: step, tutorialGate, depth, isHolding, activePerkChoices,
+    activePerks, focusedPerkIndex, perkChargeProgress, towerEvent } = hud;
   if (step === 'OFF') return null;
 
-  const stepIndex = STEPS.indexOf(step);
-  const clampedDepth = Math.min(TUTORIAL_RUNWAY_LAYERS, depth);
-  const progressPct = clampedDepth / TUTORIAL_RUNWAY_LAYERS * 100;
+  const stepIndex = STEPS.findIndex((group) => group.some((id) => id === step));
+  const progressPct = Math.min(depth / TUTORIAL_GATE_INDEX * 100, 100);
+  const equippedPerk = RUN_PERKS.find(({ id }) => id === activePerks.at(-1));
+  const gateTitle = tutorialGate === 'safe' ? '安全区对准了，轻点破层'
+    : tutorialGate === 'turning' ? '等安全区转到球下方'
+    : '看到斜纹，马上松手';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between gap-3 px-3 pt-[max(14px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] sm:px-5">
@@ -67,8 +64,8 @@ export function TutorialOverlay({
       <section key={step} aria-labelledby="tutorial-step-title"
         className="animate-dock-up mx-auto w-full max-w-[430px] space-y-3 rounded-3xl border border-[var(--hairline)] bg-[var(--surface)]/96 px-4 py-4 text-center shadow-[0_20px_56px_rgba(10,10,10,0.16)] backdrop-blur-md sm:px-5">
         <div className="grid grid-cols-5 gap-1.5" aria-hidden="true">
-          {STEPS.map((id, index) => {
-            const width = index > stepIndex ? 0 : index === stepIndex && step === 'HOLD_SMASH' ? progressPct : 100;
+          {STEPS.map(([id], index) => {
+            const width = index > stepIndex ? 0 : index === 0 ? progressPct : 100;
             return (
               <span key={id} className="h-1.5 overflow-hidden rounded-full bg-[var(--hairline)]">
                 <span className="block h-full rounded-full bg-[var(--fg)] motion-safe:transition-[width]" style={{ width: `${width}%` }} />
@@ -77,41 +74,42 @@ export function TutorialOverlay({
           })}
         </div>
 
+        {step === 'TAP_SMASH' && (
+          <>
+            <h2 id="tutorial-step-title" className={TITLE}>轻点一下，只破一层</h2>
+            <p className="text-base font-bold">点一下画面，马上松手</p>
+          </>
+        )}
+
         {step === 'HOLD_SMASH' && (
           <>
-            <h2 id="tutorial-step-title" className={TITLE}>
-              {isHolding ? '继续按住，连续破层' : '按住画面，砸穿安全块'}
-            </h2>
-            <p className="text-base font-bold">轻点破一层，按住连续破层</p>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2 text-sm font-bold">
-              <span><strong className="font-mono-num text-lg">{score}</strong> 分</span>
-              {combo >= 2 && <span className="font-mono-num">连击 ×{combo}</span>}
-              <span className="font-mono-num">{clampedDepth} / {TUTORIAL_RUNWAY_LAYERS} 层</span>
-            </div>
+            <h2 id="tutorial-step-title" className={TITLE}>{isHolding ? '继续按住，连续破层' : '按住画面，连续破层'}</h2>
+            <p className="text-base font-bold">按住穿过前方 {TUTORIAL_GATE_INDEX - 1} 层安全块</p>
+            <p className="font-mono-num text-sm font-bold">{depth - 1} / {TUTORIAL_GATE_INDEX - 1} 层</p>
           </>
         )}
 
         {step === 'RELEASE_DODGE' && (
           <>
-            <h2 id="tutorial-step-title" className={TITLE}>遇到斜纹，立刻松手</h2>
-            <div className="mx-auto h-5 w-full max-w-52 rounded border border-[var(--hazard)]"
-              aria-hidden="true"
-              style={{ background: 'repeating-linear-gradient(-45deg, var(--hazard) 0 1px, var(--hazard-bg) 1px 5px)' }} />
-            <p className="text-base font-bold">球回弹后，再找下一个开口</p>
+            <h2 id="tutorial-step-title" className={TITLE}>{gateTitle}</h2>
+            <p className="text-base font-bold">{tutorialGate === 'release' ? '球会回弹，斜纹会转开' : '看球正下方的落点'}</p>
           </>
         )}
 
         {step === 'PERK_LAYER' && (
           <>
             <h2 id="tutorial-step-title" className={TITLE}>强化层 · 三选一</h2>
-            <p className="text-base font-bold">实战长按选区，先点一项试试</p>
-            <div className="pointer-events-auto grid grid-cols-3 gap-1.5" role="group" aria-label="挑一个强化试试">
-              {TUTORIAL_PERKS.map(({ id, icon: Icon }, index) => (
-                <button key={id} type="button" onClick={() => onChoosePerk(id)}
-                  className="arcade-key flex min-h-[4.5rem] min-w-0 cursor-pointer flex-col items-center justify-center gap-1 border-[var(--hairline)] bg-[var(--surface-subtle)] px-1 py-2 text-sm font-black">
-                  <span className="flex items-center gap-1.5"><Icon size={14} aria-hidden="true" /> {index + 1}</span>
-                  {RUN_PERKS.find((perk) => perk.id === id)?.name}
-                </button>
+            <p className="text-base font-bold">看准球下方的编号，按住画面砸穿</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {activePerkChoices.map((perk, index) => (
+                <div key={perk.id}
+                  className={`relative isolate flex min-h-12 min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--hairline)] px-1 py-1 text-sm font-black ${focusedPerkIndex === index ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]' : 'bg-[var(--surface-subtle)]'}`}>
+                  <span className="font-mono-num">{index + 1}</span>
+                  <span>{perk.name}</span>
+                  {focusedPerkIndex === index && perkChargeProgress > 0 && (
+                    <span className="absolute inset-y-0 left-0 -z-10 bg-current/20" style={{ width: `${perkChargeProgress * 100}%` }} />
+                  )}
+                </div>
               ))}
             </div>
           </>
@@ -119,11 +117,16 @@ export function TutorialOverlay({
 
         {step === 'TOWER_EVENT' && (
           <>
-            <h2 id="tutorial-step-title" className={TITLE}>意外事件</h2>
-            <p className="text-base font-bold">连破时，留意底部的事件提示</p>
-            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[var(--inv-bg)] px-3 py-2 text-sm font-bold text-[var(--inv-fg)]">
-              <strong>{TOWER_EVENTS.domino.title}</strong><span>轻点连碎八层</span>
-            </div>
+            <h2 id="tutorial-step-title" className="text-base font-bold">
+              {equippedPerk ? `已获得强化 · ${equippedPerk.name}` : '意外事件'}
+            </h2>
+            {towerEvent && <TowerEventBanner key={towerEvent.sequence} notice={towerEvent} />}
+          </>
+        )}
+
+        {step === 'EVENT_COMPLETE' && (
+          <>
+            <h2 id="tutorial-step-title" className={TITLE}>连锁击碎 {TOWER_EVENTS.domino.layers} 层</h2>
             <SettingsToggle label="启用意外事件" icon={<Zap size={16} />} checked={towerEventsEnabled}
               onToggle={onToggleTowerEvents} className="pointer-events-auto text-sm!" />
             <button type="button" onClick={onShowPerformancePrompt}

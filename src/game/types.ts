@@ -2,7 +2,7 @@ import type { TowerEventId } from './engine/TowerEvents';
 
 export type SpecialMode =
   | 'bank' | 'resonance' | 'rhythm'
-  | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community';
+  | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community' | 'heat';
 export type DistortionRule = 'normal' | 'reverse' | 'release' | 'armor' | 'gravity';
 export type CorePhase = 'exposed' | 'warning' | 'counter';
 export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage' | SpecialMode;
@@ -17,7 +17,8 @@ export type SpecialHud =
   | { mode: 'distortion'; rule: DistortionRule; remaining: number }
   | { mode: 'sonar'; remaining: number }
   | { mode: 'core'; hp: number; phase: CorePhase | null; defeated: number }
-  | { mode: 'community'; dug: number };
+  | { mode: 'community'; dug: number }
+  | { mode: 'heat'; temperature: number; coolingLock: number };
 
 export type GamePhase =
   | 'READY'
@@ -28,7 +29,9 @@ export type GamePhase =
   | 'STAGE_CLEAR'
   | 'GAMEOVER';
 
-export type TutorialStep = 'OFF' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' | 'TOWER_EVENT' | 'PERFORMANCE';
+export type TutorialStep = 'OFF' | 'TAP_SMASH' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' |
+  'TOWER_EVENT' | 'EVENT_COMPLETE' | 'PERFORMANCE';
+export type TutorialGate = 'release' | 'turning' | 'safe';
 
 export type HapticMode = 'off' | 'normal' | 'strong';
 
@@ -377,6 +380,7 @@ export interface EngineHudSnapshot {
   mode: GameMode;
   phase: GamePhase;
   tutorialStep: TutorialStep;
+  tutorialGate?: TutorialGate;
   stageNumber: number;
   stageTarget: number;
   stageName: string;
