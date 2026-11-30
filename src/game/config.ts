@@ -3,6 +3,7 @@ import type {
   CustomThemeConfig,
   DailyMissionDef,
   FxStyleId,
+  EquippedLoadout,
   GameMode,
   OrbSkinId,
   PlayerProfile,
@@ -14,7 +15,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v1.7.0';
+export const APP_VERSION = 'v1.8.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -236,8 +237,16 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
 }
 
 export const DEFAULT_THEME: CustomThemeConfig = {
-  id: 'mono_classic',
-  name: '经典极简黑白',
+  id: 'morning_mint',
+  name: '薄荷晨光',
+  bg: '#F1F6F4',
+  fg: '#203B3C',
+  hazard: '#AB4439',
+};
+
+export const MONO_THEME: CustomThemeConfig = {
+  id: 'mono_ink',
+  name: '经典反差黑白',
   bg: '#FFFFFF',
   fg: '#0A0A0A',
   hazard: '#0A0A0A',
@@ -249,6 +258,22 @@ export const NIGHT_THEME: CustomThemeConfig = {
   bg: '#0E1014',
   fg: '#ECEFF4',
   hazard: '#ECEFF4',
+};
+
+export const NAIWA_THEME: CustomThemeConfig = {
+  id: 'naiwa_custard',
+  name: '奶娃布丁',
+  bg: '#FFF3DE',
+  fg: '#49392F',
+  hazard: '#A34650',
+};
+
+export const NAIWA_DARK_THEME: CustomThemeConfig = {
+  id: 'naiwa_night',
+  name: '奶娃晚安',
+  bg: '#25211E',
+  fg: '#FFEDCF',
+  hazard: '#F3A9AF',
 };
 
 export const SOFT_LIGHT_THEME: CustomThemeConfig = {
@@ -266,6 +291,42 @@ export const SOFT_DARK_THEME: CustomThemeConfig = {
   fg: '#A2BACD',
   hazard: '#D88569',
 };
+
+const TOWER_COLORS: Readonly<Record<string, {
+  slab: string;
+  slabAlt: string;
+  hazardBg: string;
+}>> = {
+  [DEFAULT_THEME.id]: { slab: '#75B99F', slabAlt: '#84AFC7', hazardBg: '#F9DFDA' },
+  [NAIWA_THEME.id]: { slab: '#E7B65A', slabAlt: '#A8BE80', hazardBg: '#FAD8D8' },
+  [NAIWA_DARK_THEME.id]: { slab: '#B78542', slabAlt: '#748B52', hazardBg: '#613D42' },
+};
+
+export function resolveThemePalette(
+  theme: CustomThemeConfig,
+  isOverdrive = false,
+  softMode = false
+): {
+  bg: string;
+  fg: string;
+  hazard: string;
+  slab: string;
+  slabAlt: string;
+  hazardBg: string;
+} {
+  const invert = isOverdrive && !softMode;
+  const bg = invert ? theme.fg : theme.bg;
+  const fg = invert ? theme.bg : theme.fg;
+  const tower = invert ? undefined : TOWER_COLORS[theme.id];
+  return {
+    bg,
+    fg,
+    hazard: invert ? fg : theme.hazard || fg,
+    slab: tower?.slab ?? fg,
+    slabAlt: tower?.slabAlt ?? fg,
+    hazardBg: tower?.hazardBg ?? bg,
+  };
+}
 
 /** 判断任意十六进制颜色是否为深色背景 */
 export function isDarkHexColor(hex: string): boolean {
@@ -288,6 +349,7 @@ export function isDarkHexColor(hex: string): boolean {
 /** 柔和模式下允许使用的低刺激、利落外观白名单（高刺激/花哨特效与纹理将被锁定） */
 export const SOFT_MODE_ALLOWED_ORBS: ReadonlySet<OrbSkinId> = new Set([
   'classic',
+  'naiwa',
   'hollow',
   'hex_core',
   'pixel',
@@ -406,7 +468,7 @@ export function getDifficultyResultQuote(opts: {
 
 export const THEME_PRESETS: CustomThemeConfig[] = [
   DEFAULT_THEME,
-  SOFT_LIGHT_THEME,
+  NAIWA_THEME,
   {
     id: 'paper_ink',
     name: '宣纸炭墨',
@@ -467,13 +529,33 @@ export const THEME_PRESETS: CustomThemeConfig[] = [
   },
 ];
 
+export function getThemeEquipmentKey(profile: PlayerProfile): string {
+  if (profile.naiwaMode) return 'naiwa';
+  if (profile.softMode) return 'soft';
+  return profile.equipped.theme.id;
+}
+
+export function getThemeLoadout(profile: PlayerProfile): EquippedLoadout {
+  const loadout: EquippedLoadout = {
+    ...profile.equipped,
+    orb: profile.naiwaMode ? 'naiwa' : 'classic',
+    fx: 'blocks',
+    tower: 'hatch',
+    ...profile.appearanceOverrides,
+  };
+  if (loadout.orb === 'custom_image' && !loadout.customOrbImage) {
+    loadout.orb = profile.naiwaMode ? 'naiwa' : 'classic';
+  }
+  return loadout;
+}
+
 export const PERK_TRIGGER_DEPTHS = [12, 28, 48, 72, 100, 132, 168];
 
 export const RUN_PERKS: RunPerkDef[] = [
   {
     id: 'heavy_cleave',
     name: '重锤余震',
-    desc: '高点重砸额外多贯穿 1 层安全黑块，并直接震碎铁甲',
+    desc: '高点重砸额外多贯穿 1 层安全块，并直接震碎铁甲',
     tag: '爆发',
     tier: 'core',
   },
@@ -680,8 +762,15 @@ export const ORB_SKINS: SkinItem<OrbSkinId>[] = [
   {
     id: 'classic',
     category: 'orb',
-    name: '纯黑原点',
+    name: '经典原点',
     desc: '经典实心球体，利落几何高光',
+    price: 0,
+  },
+  {
+    id: 'naiwa',
+    category: 'orb',
+    name: '奶娃球球',
+    desc: '圆滚滚的奶蛙，破层时捧腹大笑',
     price: 0,
   },
   {

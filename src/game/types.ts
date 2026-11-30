@@ -90,6 +90,7 @@ export type OrbSkinId =
   | 'radar'
   | 'cube_wire'
   | 'singularity'
+  | 'naiwa'
   | 'custom_image';
 
 export type FxStyleId =
@@ -122,6 +123,8 @@ export interface CustomThemeConfig {
   fg: string;
   hazard: string;
 }
+
+export type ThemeSelection = CustomThemeConfig | 'soft' | 'naiwa';
 
 export interface SkinItem<T extends string = string> {
   id: T;
@@ -240,8 +243,10 @@ export interface PlayerProfile {
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
   softMode: boolean;
+  naiwaMode: boolean;
   autoNightTheme: boolean;
   equipped: EquippedLoadout;
+  appearanceOverrides: Partial<Pick<EquippedLoadout, 'orb' | 'fx' | 'tower'>>;
   unlockedSkins: string[];
   unlockedAchievements: string[];
   claimedAchievements: string[];

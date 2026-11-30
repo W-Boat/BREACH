@@ -48,6 +48,9 @@ export interface GameEngineCallbacks {
   onToast?: (msg: string) => void;
 }
 
+const SHORT_PRESS_WINDOW_MS = 110;
+const TAP_DIVE_SPEED = 4800;
+
 /**
  * 重构后的高操作性核心引擎：
  * - 彻底封死“无脑长按通关”漏洞（狂热高门槛 + 冷却期 + 结束强制起跳 + 相位断层/剪刀门拦截）
@@ -87,6 +90,7 @@ export class GameEngine {
   // Input & Rhythm
   private isHolding = false;
   private pendingTapStrike = false;
+  private critStrike: 'armed' | 'waitingForHold' | null = null;
   private holdStartedAt = 0;
   private inputLockedUntilRelease = false;
   private hasStartedAction = false;
@@ -160,6 +164,8 @@ export class GameEngine {
   private shakeMag = 0;
   private depthPulse = 0;
   private impactFlash = 0;
+  private lastBreachAt = -Infinity;
+  private shieldDeflectedAt = -Infinity;
   private shards: ShardParticle[] = [];
   private ripples: RippleEffect[] = [];
   private floatTexts: FloatTextEffect[] = [];
@@ -237,7 +243,7 @@ export class GameEngine {
   public setPausedByModal(paused: boolean): void {
     this.isPausedByModal = paused;
     if (paused) {
-      this.endHold();
+      this.endHold({ cancelled: true });
     }
   }
 
@@ -348,6 +354,7 @@ export class GameEngine {
     this.phase = 'PLAYING';
     this.isHolding = false;
     this.pendingTapStrike = false;
+    this.critStrike = null;
     this.holdStartedAt = 0;
     this.inputLockedUntilRelease = false;
     this.hasStartedAction = false;
@@ -409,6 +416,8 @@ export class GameEngine {
     this.shakeMag = 0;
     this.depthPulse = 0;
     this.impactFlash = 0;
+    this.lastBreachAt = -Infinity;
+    this.shieldDeflectedAt = -Infinity;
     this.shards = [];
     this.ripples = [];
     this.floatTexts = [];
@@ -455,6 +464,8 @@ export class GameEngine {
     this.reviveUsed = true;
     this.phase = 'PLAYING';
     this.orbAlive = true;
+    this.lastBreachAt = -Infinity;
+    this.shieldDeflectedAt = -Infinity;
     this.isHolding = false;
     this.inputLockedUntilRelease = false;
     this.invulnTimer = this.hasPerk('phantom_step') ? 2.9 : 2.0;
@@ -499,6 +510,10 @@ export class GameEngine {
       this.pendingTapStrike = false;
       this.holdStartedAt = performance.now();
       this.smashedThisHold = 0;
+      this.microFreezeTimer = 0;
+      const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
+      const distAbove = surfaceY - (this.orbY + PHYSICS.ORB_RADIUS);
+      this.critStrike = this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
       // 首帧全速下劈初速度 + 即时弹性压缩，极速跟手零迟滞
       this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED);
       this.orbScaleX = 0.84;
@@ -510,14 +525,15 @@ export class GameEngine {
     }
   }
 
-  public endHold(): void {
+  public endHold({ cancelled = false } = {}): void {
     const wasLocked = this.inputLockedUntilRelease;
     this.inputLockedUntilRelease = false;
 
     // 新手教程第 2 步：从第 1 步长按连破滑出斜纹后及时松手（或试触斜纹后松手）-> 进入热身简易无尽（满 500 分自动收官锁定最终目标）
-    if (this.tutorialStep === 'RELEASE_DODGE' && (this.isHolding || wasLocked)) {
+    if (!cancelled && this.tutorialStep === 'RELEASE_DODGE' && (this.isHolding || wasLocked)) {
       this.isHolding = false;
       this.pendingTapStrike = false;
+      this.critStrike = null;
       this.combo = 0;
       this.siphonComboAwarded = false;
       this.smashedThisHold = 0;
@@ -546,26 +562,26 @@ export class GameEngine {
       return;
     }
 
-    if (!this.isHolding) return;
+    if (!this.isHolding && !(cancelled && this.pendingTapStrike)) return;
 
-    const holdDuration = performance.now() - this.holdStartedAt;
     const smashedBeforeRelease = this.smashedThisHold;
 
-    // 极短轻点缓冲（仅 95ms 内超快单点才补完单层狙击；超过 95ms 松手则立刻急停避险，跟手不滑步！）
+    // 短按早于撞击结束时，仍完成正在下砸的这一层。
     if (
+      !cancelled &&
       smashedBeforeRelease === 0 &&
-      holdDuration < 95 &&
       this.phase === 'PLAYING' &&
-      this.tutorialStep === 'OFF'
+      this.isInShortPressWindow()
     ) {
       this.isHolding = false;
       this.pendingTapStrike = true;
       return;
     }
 
-    this.evaluateNearMissOnRelease();
+    if (!cancelled) this.evaluateNearMissOnRelease();
     this.isHolding = false;
     this.pendingTapStrike = false;
+    this.critStrike = null;
     this.perkChargeProgress = 0;
     this.perkChargingSlot = -1;
     this.combo = 0;
@@ -586,6 +602,44 @@ export class GameEngine {
       }
     }
     this.emitHud(true);
+  }
+
+  private isInShortPressWindow(): boolean {
+    return (
+      this.tutorialStep !== 'RELEASE_DODGE' &&
+      performance.now() - this.holdStartedAt < SHORT_PRESS_WINDOW_MS
+    );
+  }
+
+  private isStrikeActive(): boolean {
+    return (
+      this.pendingTapStrike ||
+      (this.isHolding && (this.smashedThisHold === 0 || !this.isInShortPressWindow()))
+    );
+  }
+
+  private reboundAfterFirstStrike(wasTapStrike: boolean, waitingForHold: boolean): void {
+    if (this.phase !== 'PLAYING' || (!wasTapStrike && !waitingForHold)) return;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+    if (wasTapStrike) {
+      this.pendingTapStrike = false;
+      this.combo = 0;
+      this.siphonComboAwarded = false;
+      this.smashedThisHold = 0;
+      this.emitHud(true);
+    }
+  }
+
+  private cleaveAfterCrit(edgeForgiveness: number): void {
+    const extraLayers = this.hasPerk('heavy_cleave') ? 2 : 1;
+    for (let k = 0; k < extraLayers; k++) {
+      if (this.phase !== 'PLAYING') break;
+      const nextSlab = this.slabs[this.activeIndex];
+      if (!nextSlab || this.isPerkSlab(nextSlab)) break;
+      const nextHit = resolveImpactSegment(nextSlab, this.elapsed, edgeForgiveness);
+      if (!this.isOverdrive && nextHit.type === 'hazard') break;
+      this.smashActiveSlab(nextSlab, nextHit.type, false);
+    }
   }
 
   private isPerkSlab(slab: Slab | undefined): boolean {
@@ -841,6 +895,7 @@ export class GameEngine {
       const slab = this.slabs[this.activeIndex];
       if (!slab || this.isPerkSlab(slab)) break;
       this.depth += 1;
+      this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
       this.spawnSlabShards(slab, true);
       this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.54, 2.4, 'overdrive');
@@ -1092,6 +1147,10 @@ export class GameEngine {
     this.spawnSlabShards(slab, this.isOverdrive || isCrit);
     this.depthPulse = this.softMode ? 0.45 : 1.0;
     this.impactFlash = this.softMode ? 0.24 : 1.0;
+    this.lastBreachAt = this.elapsed;
+    if (this.loadout.orb === 'naiwa') {
+      void this.sound.playNaiwaLaugh();
+    }
 
     // 每次破层触发立体冲击波涟漪（按击中类型分层强化！）
     const slabSurfaceY = slab.index * PHYSICS.SLAB_PITCH;
@@ -1292,6 +1351,7 @@ export class GameEngine {
     if (this.shieldCharges > 0) {
       this.shieldCharges -= 1;
       this.shieldSaves += 1;
+      this.shieldDeflectedAt = this.elapsed;
       this.isHolding = false;
       this.inputLockedUntilRelease = wasHolding;
       this.invulnTimer = 1.25;
@@ -1535,6 +1595,7 @@ export class GameEngine {
         const wasHolding = this.isHolding;
         this.isHolding = false;
         this.pendingTapStrike = false;
+        this.critStrike = null;
         this.inputLockedUntilRelease = wasHolding; // 仅在当前正按住时拦截持续连按，已松手时绝不锁死下次按下！
         this.combo = 0;
         this.siphonComboAwarded = false;
@@ -1569,6 +1630,13 @@ export class GameEngine {
       this.orbTrail.shift();
     }
 
+    const isStriking = this.isStrikeActive();
+    if (isStriking && this.critStrike === 'waitingForHold') {
+      this.critStrike = null;
+      this.cleaveAfterCrit(getDifficultyProfile(this.difficulty).edgeForgiveness);
+      if (this.phase !== 'PLAYING') return;
+    }
+
     const activeSlab = this.slabs[this.activeIndex];
     const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
     const onPerkSlab = this.isPerkSlab(activeSlab);
@@ -1582,11 +1650,10 @@ export class GameEngine {
       this.peakDropWindow = Math.max(0, this.peakDropWindow - dt);
     }
 
-    const isStriking = this.isHolding || this.pendingTapStrike;
-
     if (isStriking) {
+      const wasTapStrike = this.pendingTapStrike && !this.isHolding;
       const distAbove = surfaceWorldY - (this.orbY + PHYSICS.ORB_RADIUS);
-      const isCritDive = this.peakDropWindow > 0 && distAbove > 18 && this.smashedThisHold === 0;
+      const isCritDive = this.critStrike === 'armed';
 
       // 关键手感修复：首击下砸（smashedThisHold === 0）全程保持高速 DIVE_SPEED 直贯板面，绝不提前减速发钝！
       // 连续长按穿透时引入「连破加速流」，连击越高穿透越干脆利落！
@@ -1600,11 +1667,11 @@ export class GameEngine {
           ? PHYSICS.OVERDRIVE_SPEED
           : flowSmashSpeed;
 
-      this.orbVy = targetVy;
+      this.orbVy = wasTapStrike ? TAP_DIVE_SPEED : targetVy;
       this.orbY += this.orbVy * dt;
 
       if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
-        const wasTapStrike = this.pendingTapStrike && !this.isHolding;
+        const waitingForHold = this.isHolding && this.isInShortPressWindow();
         const diffProfile = getDifficultyProfile(this.difficulty);
         const hitSeg = resolveImpactSegment(
           activeSlab,
@@ -1623,16 +1690,10 @@ export class GameEngine {
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
             this.peakDropWindow = 0;
+            this.critStrike = null;
             this.activatePerkFromSlab(activeSlab, slotIdx, true);
             this.smashActiveSlab(activeSlab, hitSeg.type, isCritDive);
-            if (wasTapStrike && this.phase === 'PLAYING') {
-              this.pendingTapStrike = false;
-              this.combo = 0;
-              this.siphonComboAwarded = false;
-              this.smashedThisHold = 0;
-              this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
-              this.emitHud(true);
-            }
+            this.reboundAfterFirstStrike(wasTapStrike, waitingForHold);
             return;
           }
 
@@ -1641,6 +1702,7 @@ export class GameEngine {
             const wasHolding = this.isHolding;
             this.isHolding = false;
             this.pendingTapStrike = false;
+            this.critStrike = null;
             this.inputLockedUntilRelease = wasHolding && this.smashedThisHold > 0;
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
@@ -1667,6 +1729,7 @@ export class GameEngine {
           if (this.perkChargeProgress >= 1) {
             this.perkChargeProgress = 0;
             this.perkChargingSlot = -1;
+            this.critStrike = null;
             this.activatePerkFromSlab(activeSlab, slotIdx, false);
             this.smashActiveSlab(activeSlab, hitSeg.type, true);
           }
@@ -1677,6 +1740,7 @@ export class GameEngine {
 
         if (hitSeg.type === 'hazard' && !canPierceAll) {
           this.pendingTapStrike = false;
+          this.critStrike = null;
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
           this.triggerFatalImpact();
           return;
@@ -1712,36 +1776,18 @@ export class GameEngine {
 
         this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
         this.peakDropWindow = 0;
+        this.critStrike = null;
         this.smashActiveSlab(activeSlab, hitSeg.type, isCritDive);
 
-        if (isCritDive && this.phase === 'PLAYING') {
-          const extraLayers = this.hasPerk('heavy_cleave') ? 2 : 1;
-          for (let k = 0; k < extraLayers; k++) {
-            if (this.phase !== 'PLAYING') break;
-            const nextSlab = this.slabs[this.activeIndex];
-            if (!nextSlab || this.isPerkSlab(nextSlab)) break;
-            const nextHit = resolveImpactSegment(
-              nextSlab,
-              this.elapsed,
-              diffProfile.edgeForgiveness
-            );
-            if (this.isOverdrive || nextHit.type !== 'hazard') {
-              this.smashActiveSlab(nextSlab, nextHit.type, false);
-            } else {
-              break;
-            }
+        // 高点重砸即时命中，持续按住后才追加贯穿。
+        if (isCritDive && this.isHolding && this.phase === 'PLAYING') {
+          if (waitingForHold) {
+            this.critStrike = 'waitingForHold';
+          } else {
+            this.cleaveAfterCrit(diffProfile.edgeForgiveness);
           }
         }
-
-        // 快速轻点单层狙击完成：立刻干脆弹起，绝不误撞下一层！
-        if (wasTapStrike && this.phase === 'PLAYING') {
-          this.pendingTapStrike = false;
-          this.combo = 0;
-          this.siphonComboAwarded = false;
-          this.smashedThisHold = 0;
-          this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
-          this.emitHud(true);
-        }
+        this.reboundAfterFirstStrike(wasTapStrike, waitingForHold);
       }
     } else {
       if (this.perkChargeProgress > 0) {
@@ -1806,7 +1852,7 @@ export class GameEngine {
       blitzTimeLeft: this.blitzTimeLeft,
       perkChargeProgress: this.perkChargeProgress,
       prevBestAtRunStart: this.prevBestAtRunStart,
-      isHolding: this.isHolding || this.pendingTapStrike,
+      isHolding: this.isStrikeActive(),
       isOverdrive: this.isOverdrive,
       overdriveCharge: this.overdriveCharge,
       overdriveTimer: this.overdriveTimer,
@@ -1817,6 +1863,8 @@ export class GameEngine {
       peakReady: Math.min(1, this.peakDropWindow / (this.hasPerk('apex_magnet') ? 0.46 : 0.28)),
       nearMissFlash: this.nearMissFlash,
       impactFlash: this.impactFlash,
+      lastBreachAt: this.lastBreachAt,
+      shieldDeflectedAt: this.shieldDeflectedAt,
       surfaceHitType,
       globalDir: this.globalDir,
       activeIndex: this.activeIndex,

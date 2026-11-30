@@ -1,7 +1,10 @@
 import type { PlatformBridge } from '../types';
+// Very Cute Cartoon Laughter by NicknameLarry (CC0)
+// https://freesound.org/people/NicknameLarry/sounds/513983/
+import naiwaLaughUrl from './naiwa-laugh.mp3';
 
 /**
- * 零依赖 Web Audio 合成音效引擎
+ * 零依赖 Web Audio 音效引擎
  * 支持五声音阶连击音、装甲破甲、脉冲星标、护盾偏折、减速力场、狂热低频与通关和弦
  */
 export class SoundEngine {
@@ -9,6 +12,9 @@ export class SoundEngine {
   private muted = false;
   private droneOsc: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
+  private naiwaLaughBuffer: Promise<AudioBuffer | null> | null = null;
+  private naiwaLaughSource: AudioBufferSourceNode | null = null;
+  private lastNaiwaLaughAt = -Infinity;
   private platform: PlatformBridge;
 
   private readonly pentatonic = [
@@ -31,6 +37,8 @@ export class SoundEngine {
     this.muted = !this.muted;
     if (this.muted) {
       this.stopOverdriveDrone();
+      this.naiwaLaughSource?.stop();
+      this.naiwaLaughSource = null;
     }
     this.platform.setStorage('breach_muted', this.muted ? '1' : '0');
     return this.muted;
@@ -73,6 +81,32 @@ export class SoundEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.05);
+  }
+
+  public async playNaiwaLaugh(): Promise<void> {
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.currentTime - this.lastNaiwaLaughAt < 1) return;
+    this.lastNaiwaLaughAt = ctx.currentTime;
+    this.naiwaLaughBuffer ??= fetch(naiwaLaughUrl)
+      .then((response) => response.ok ? response.arrayBuffer() : null)
+      .then((data) => data ? ctx.decodeAudioData(data) : null)
+      .catch(() => null);
+    const buffer = await this.naiwaLaughBuffer;
+    if (!buffer || this.muted || this.naiwaLaughSource) return;
+
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = 0.3;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.onended = () => {
+      if (this.naiwaLaughSource === source) this.naiwaLaughSource = null;
+      source.disconnect();
+      gain.disconnect();
+    };
+    this.naiwaLaughSource = source;
+    source.start();
   }
 
   public playSmash(combo: number, isOverdrive: boolean, isCrit = false): void {

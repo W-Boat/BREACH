@@ -6,6 +6,8 @@ import {
   generateDailyMissions,
   getDifficultyProfile,
   getStageConfig,
+  getThemeEquipmentKey,
+  getThemeLoadout,
   isSkinAllowedInSoftMode,
   PHYSICS,
 } from '../config';
@@ -14,7 +16,7 @@ import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
   AchievementDef,
   BackendAdapter,
-  CustomThemeConfig,
+  ThemeSelection,
   EquippedLoadout,
   GameMode,
   HapticMode,
@@ -46,6 +48,7 @@ function createInitialProfile(): PlayerProfile {
     perkClaimMode: 'manual',
     hudBuffLayout: 'merged',
     softMode: false,
+    naiwaMode: false,
     autoNightTheme: true,
     equipped: {
       orb: 'classic',
@@ -54,6 +57,7 @@ function createInitialProfile(): PlayerProfile {
       theme: { ...DEFAULT_THEME },
       customOrbImage: null,
     },
+    appearanceOverrides: {},
     unlockedSkins: ['classic', 'blocks', 'hatch'],
     unlockedAchievements: [],
     claimedAchievements: [],
@@ -117,6 +121,13 @@ export class ProgressionStore {
 
     try {
       const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+      const storedTheme = parsed.equipped?.theme;
+      const usesOldDefault =
+        storedTheme?.id === 'mono_classic' &&
+        storedTheme.name === '经典极简黑白' &&
+        storedTheme.bg === '#FFFFFF' &&
+        storedTheme.fg === '#0A0A0A' &&
+        storedTheme.hazard === '#0A0A0A';
       const merged: PlayerProfile = {
         ...fallback,
         ...parsed,
@@ -139,16 +150,19 @@ export class ProgressionStore {
             : DEFAULT_TOWER_WIDTH,
         perkClaimMode: parsed.perkClaimMode === 'auto' ? 'auto' : 'manual',
         hudBuffLayout: parsed.hudBuffLayout === 'split' ? 'split' : 'merged',
-        softMode: parsed.softMode === true,
+        softMode: parsed.softMode === true && parsed.naiwaMode !== true,
+        naiwaMode: parsed.naiwaMode === true,
         autoNightTheme: parsed.autoNightTheme !== false,
         equipped: {
           ...fallback.equipped,
           ...(parsed.equipped || {}),
-          theme: {
-            ...DEFAULT_THEME,
-            ...(parsed.equipped?.theme || {}),
-          },
+          theme: { ...DEFAULT_THEME, ...(usesOldDefault ? undefined : storedTheme) },
           customOrbImage: parsed.equipped?.customOrbImage ?? null,
+        },
+        appearanceOverrides: parsed.appearanceOverrides ?? {
+          orb: parsed.naiwaMode ? 'naiwa' : parsed.equipped?.orb ?? 'classic',
+          fx: parsed.equipped?.fx ?? 'blocks',
+          tower: parsed.equipped?.tower ?? 'hatch',
         },
         stats: {
           ...fallback.stats,
@@ -281,32 +295,38 @@ export class ProgressionStore {
     this.save();
   }
 
-  public setSoftMode(enabled: boolean): void {
-    if (this.profile.softMode === enabled) return;
-    this.profile.softMode = enabled;
-    this.save();
-  }
-
   public setAutoNightTheme(enabled: boolean): void {
     if (this.profile.autoNightTheme === enabled) return;
     this.profile.autoNightTheme = enabled;
     this.save();
   }
 
-  public setCustomTheme(theme: CustomThemeConfig): void {
-    this.profile.equipped = {
-      ...this.profile.equipped,
-      theme: { ...theme },
-    };
+  public selectTheme(selection: ThemeSelection): void {
+    const previousBase = getThemeEquipmentKey(this.profile);
+    this.profile.naiwaMode = selection === 'naiwa';
+    this.profile.softMode = selection === 'soft';
+    if (typeof selection !== 'string') {
+      this.profile.equipped = { ...this.profile.equipped, theme: { ...selection } };
+    }
+    if (getThemeEquipmentKey(this.profile) !== previousBase) {
+      this.profile.appearanceOverrides = {};
+    }
     this.save();
   }
 
+  private setAppearanceOverrides(changes: Partial<Pick<EquippedLoadout, 'orb' | 'fx' | 'tower'>>): void {
+    this.profile.appearanceOverrides = { ...this.profile.appearanceOverrides, ...changes };
+  }
+
   public setCustomOrbImage(dataUrl: string | null): void {
-    this.profile.equipped = {
-      ...this.profile.equipped,
-      customOrbImage: dataUrl,
-      orb: dataUrl ? 'custom_image' : this.profile.equipped.orb === 'custom_image' ? 'classic' : this.profile.equipped.orb,
-    };
+    if (this.profile.softMode) return;
+    const currentOrb = getThemeLoadout(this.profile).orb;
+    this.profile.equipped = { ...this.profile.equipped, customOrbImage: dataUrl };
+    if (dataUrl) {
+      this.setAppearanceOverrides({ orb: 'custom_image' });
+    } else if (currentOrb === 'custom_image') {
+      this.setAppearanceOverrides({ orb: this.profile.naiwaMode ? 'naiwa' : 'classic' });
+    }
     this.save();
   }
 
@@ -335,15 +355,12 @@ export class ProgressionStore {
   public equipSkin(category: 'orb' | 'fx' | 'tower', skinId: string): boolean {
     if (skinId === 'custom_image' && category === 'orb') {
       if (!this.profile.equipped.customOrbImage) return false;
-      this.profile.equipped = { ...this.profile.equipped, orb: 'custom_image' };
+      this.setAppearanceOverrides({ orb: 'custom_image' });
       this.save();
       return true;
     }
     if (!this.profile.unlockedSkins.includes(skinId)) return false;
-    this.profile.equipped = {
-      ...this.profile.equipped,
-      [category]: skinId as EquippedLoadout[typeof category],
-    };
+    this.setAppearanceOverrides({ [category]: skinId });
     this.save();
     return true;
   }
@@ -379,10 +396,7 @@ export class ProgressionStore {
 
     this.profile.crystals -= item.price;
     this.profile.unlockedSkins.push(item.id);
-    this.profile.equipped = {
-      ...this.profile.equipped,
-      [item.category]: skinId,
-    };
+    this.setAppearanceOverrides({ [item.category]: skinId });
     this.evaluateSkinCollectionAchievements();
     this.save();
     return { ok: true };

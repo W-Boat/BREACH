@@ -1,10 +1,8 @@
 import {
-  Eye,
   HelpCircle,
   LayoutGrid,
   Maximize2,
   Monitor,
-  Moon,
   RotateCcw,
   Smartphone,
   Volume2,
@@ -33,9 +31,6 @@ interface SettingsDrawerProps {
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
-  softMode: boolean;
-  autoNightTheme: boolean;
-  osDarkMode: boolean;
   embedded?: boolean;
   onToggleMute: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
@@ -43,8 +38,6 @@ interface SettingsDrawerProps {
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
-  onToggleSoftMode: (enabled: boolean) => void;
-  onToggleAutoNightTheme: (enabled: boolean) => void;
   onReplayTutorial: () => void;
   onClose: () => void;
 }
@@ -240,9 +233,6 @@ export function SettingsDrawer({
   towerWidth,
   perkClaimMode,
   hudBuffLayout,
-  softMode,
-  autoNightTheme,
-  osDarkMode,
   embedded = false,
   onToggleMute,
   onChangeHaptic,
@@ -250,82 +240,17 @@ export function SettingsDrawer({
   onChangeTowerWidth,
   onChangePerkClaimMode,
   onChangeHudBuffLayout,
-  onToggleSoftMode,
-  onToggleAutoNightTheme,
   onReplayTutorial,
   onClose,
 }: SettingsDrawerProps) {
   return (
     <DrawerShell
       title="偏好设置"
-      subtitle="护眼视觉、夜间皮肤、塔身比例与触感偏好"
+      subtitle="塔身比例、声音与触感"
       embedded={embedded}
       onClose={onClose}
     >
       <div className="space-y-4">
-        {/* 柔和护眼模式 + 夜间自动暗黑皮肤 */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Eye className="h-4 w-4 text-[#0A0A0A]" />
-                <h3 className="text-sm font-extrabold text-[#0A0A0A]">柔和护眼模式</h3>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={softMode}
-                onClick={() => onToggleSoftMode(!softMode)}
-                className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
-                  softMode ? 'bg-[#2D4654]' : 'bg-black/15'
-                }`}
-              >
-                <span
-                  className={`block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                    softMode ? 'translate-x-[22px]' : 'translate-x-[3px]'
-                  }`}
-                />
-              </button>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
-              {softMode
-                ? '已开启清爽低刺激配色与利落世界，并锁定花哨碎裂特效与强频闪'
-                : '关闭高反差黑白刺激，切换清雾护眼色板并锁定高刺激特效'}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Moon className="h-4 w-4 text-[#0A0A0A]" />
-                <h3 className="text-sm font-extrabold text-[#0A0A0A]">夜间自动暗黑</h3>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoNightTheme}
-                onClick={() => onToggleAutoNightTheme(!autoNightTheme)}
-                className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
-                  autoNightTheme ? 'bg-[#0A0A0A]' : 'bg-black/15'
-                }`}
-              >
-                <span
-                  className={`block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                    autoNightTheme ? 'translate-x-[22px]' : 'translate-x-[3px]'
-                  }`}
-                />
-              </button>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
-              {autoNightTheme
-                ? osDarkMode
-                  ? '检测到系统处于夜间模式，已自动切入暗黑夜间皮肤'
-                  : '当前系统为浅色模式，进入夜间模式时将自动切入夜间皮肤'
-                : '已关闭自动跟随，始终保留外观工坊中手动选择的皮肤'}
-            </p>
-          </div>
-        </div>
-
         {/* 塔身尺寸与横屏长度调节 + 实时预览 */}
         <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
           <div className="flex items-center justify-between gap-2">

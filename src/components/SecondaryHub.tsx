@@ -3,6 +3,7 @@ import {
   BarChart3,
   Layers,
   Palette,
+  SwatchBook,
   SlidersHorizontal,
   Trophy,
 } from 'lucide-react';
@@ -11,7 +12,7 @@ import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../game/engine/Canvas
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type {
   BackendAdapter,
-  CustomThemeConfig,
+  ThemeSelection,
   GameMode,
   HapticMode,
   HudBuffLayout,
@@ -26,6 +27,7 @@ import { MissionsDrawer } from './MissionsDrawer';
 import { SettingsDrawer } from './SettingsDrawer';
 import { SkinsDrawer } from './SkinsDrawer';
 import { StatsDrawer } from './StatsDrawer';
+import { ThemeDrawer } from './ThemeDrawer';
 
 export type HubTab = Exclude<DrawerType, null>;
 
@@ -43,7 +45,7 @@ interface SecondaryHubProps {
   claimableAchievements: number;
   claimableMissions: number;
   onBuyOrEquipSkin: (skinId: string) => void;
-  onUpdateTheme: (theme: CustomThemeConfig) => void;
+  onSelectTheme: (theme: ThemeSelection) => void;
   onUploadOrbImage: (dataUrl: string | null) => void;
   onClaimAchievement: (id: string) => void;
   onClaimAllAchievements: () => void;
@@ -57,7 +59,6 @@ interface SecondaryHubProps {
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
   osDarkMode: boolean;
-  onToggleSoftMode: (enabled: boolean) => void;
   onToggleAutoNightTheme: (enabled: boolean) => void;
   onReplayTutorial: () => void;
 }
@@ -68,6 +69,7 @@ const HUB_TABS: Array<{
   icon: typeof Layers;
 }> = [
   { id: 'missions', label: '悬赏', icon: Layers },
+  { id: 'themes', label: '主题', icon: SwatchBook },
   { id: 'skins', label: '外观', icon: Palette },
   { id: 'achievements', label: '成就', icon: Award },
   { id: 'stats', label: '战绩', icon: BarChart3 },
@@ -94,7 +96,7 @@ export function SecondaryHub({
   claimableAchievements,
   claimableMissions,
   onBuyOrEquipSkin,
-  onUpdateTheme,
+  onSelectTheme,
   onUploadOrbImage,
   onClaimAchievement,
   onClaimAllAchievements,
@@ -108,13 +110,12 @@ export function SecondaryHub({
   onChangePerkClaimMode,
   onChangeHudBuffLayout,
   osDarkMode,
-  onToggleSoftMode,
   onToggleAutoNightTheme,
   onReplayTutorial,
 }: SecondaryHubProps) {
   const visibleTabs = HUB_TABS.filter((tab) => {
     if (tab.id === activeTab) return true;
-    if (tab.id === 'missions' || tab.id === 'settings') return true;
+    if (tab.id === 'missions' || tab.id === 'themes' || tab.id === 'settings') return true;
     if (tab.id === 'skins') return unlockState.skinsUnlocked;
     if (tab.id === 'achievements') return unlockState.achievementsUnlocked;
     if (tab.id === 'stats' || tab.id === 'leaderboard') {
@@ -256,15 +257,24 @@ export function SecondaryHub({
               />
             )}
 
+            {activeTab === 'themes' && (
+              <ThemeDrawer
+                profile={profile}
+                osDarkMode={osDarkMode}
+                onSelect={onSelectTheme}
+                onToggleAutoNightTheme={onToggleAutoNightTheme}
+                onClose={onClose}
+              />
+            )}
+
             {activeTab === 'skins' && (
               <SkinsDrawer
                 embedded
                 profile={profile}
                 onClose={onClose}
                 onBuyOrEquip={onBuyOrEquipSkin}
-                onUpdateTheme={onUpdateTheme}
                 onUploadOrbImage={onUploadOrbImage}
-                onToggleSoftMode={onToggleSoftMode}
+                onOpenThemes={() => onChangeTab('themes')}
               />
             )}
 
@@ -303,17 +313,12 @@ export function SecondaryHub({
                 towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
                 perkClaimMode={profile.perkClaimMode || 'manual'}
                 hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
-                softMode={profile.softMode === true}
-                autoNightTheme={profile.autoNightTheme !== false}
-                osDarkMode={osDarkMode}
                 onToggleMute={onToggleMute}
                 onChangeHaptic={onChangeHaptic}
                 onChangeTowerLength={onChangeTowerLength}
                 onChangeTowerWidth={onChangeTowerWidth}
                 onChangePerkClaimMode={onChangePerkClaimMode}
                 onChangeHudBuffLayout={onChangeHudBuffLayout}
-                onToggleSoftMode={onToggleSoftMode}
-                onToggleAutoNightTheme={onToggleAutoNightTheme}
                 onReplayTutorial={onReplayTutorial}
                 onClose={onClose}
               />

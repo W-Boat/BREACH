@@ -1,4 +1,4 @@
-import { DEFAULT_THEME, HALF_PI, PHYSICS, TWO_PI } from '../config';
+import { DEFAULT_THEME, HALF_PI, PHYSICS, resolveThemePalette, TWO_PI } from '../config';
 import type {
   CustomThemeConfig,
   EquippedLoadout,
@@ -82,6 +82,8 @@ export interface RenderState {
   peakReady: number;
   nearMissFlash: number;
   impactFlash: number;
+  lastBreachAt: number;
+  shieldDeflectedAt: number;
   surfaceHitType: SegmentType;
   globalDir: number;
   activeIndex: number;
@@ -166,35 +168,6 @@ function getCachedOrbImage(dataUrl: string | null): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-/** 根据主题、狂热反色与柔和模式状态解析渲染色板 */
-function resolvePalette(
-  theme: CustomThemeConfig | undefined,
-  isOverdrive: boolean,
-  softMode = false
-) {
-  const t = theme || DEFAULT_THEME;
-  if (isOverdrive) {
-    // 柔和模式下不执行高刺激全屏反色频闪，保留清爽底色并以柔和强调色提示狂热穿透
-    if (softMode) {
-      return {
-        bg: t.bg,
-        fg: t.fg,
-        hazard: t.fg,
-      };
-    }
-    return {
-      bg: t.fg,
-      fg: t.bg,
-      hazard: t.bg,
-    };
-  }
-  return {
-    bg: t.bg,
-    fg: t.fg,
-    hazard: t.hazard || t.fg,
-  };
-}
-
 /**
  * 2.5D 圆柱塔身与可扩展自定义渲染器
  * 支持自定义配色、自定义上传球体图片、10 款几何球体、6 款碎裂特效与 5 款塔身纹理
@@ -203,7 +176,7 @@ export class CanvasRenderer {
   public render(ctx: CanvasRenderingContext2D, s: RenderState): void {
     const { vw, vh } = s;
     const isSoft = Boolean(s.softMode);
-    const palette = resolvePalette(s.loadout.theme, s.isOverdrive, isSoft);
+    const palette = resolveThemePalette(s.loadout.theme, s.isOverdrive, isSoft);
     const bgColor = palette.bg;
     const fgColor = palette.fg;
     const hazardColor = palette.hazard;
@@ -400,9 +373,7 @@ export class CanvasRenderer {
         cx,
         halfW,
         y,
-        fgColor,
-        bgColor,
-        hazardColor,
+        palette,
         idx === s.activeIndex,
         s.loadout.tower,
         s.elapsed
@@ -702,8 +673,11 @@ export class CanvasRenderer {
       }
 
       if (!blinkHidden) {
+        const showNaiwa = s.loadout.orb === 'naiwa';
+        const [pose, animationTime] = showNaiwa ? getNaiwaAction(s) : ['idle', s.elapsed] as const;
+        const contactOffset = showNaiwa ? (1 - s.orbScaleY) * PHYSICS.ORB_RADIUS : 0;
         ctx.save();
-        ctx.translate(cx, orbScreenY);
+        ctx.translate(cx, orbScreenY + contactOffset);
         ctx.scale(s.orbScaleX, s.orbScaleY);
         drawOrbSkin(
           ctx,
@@ -711,9 +685,10 @@ export class CanvasRenderer {
           PHYSICS.ORB_RADIUS,
           fgColor,
           bgColor,
-          s.elapsed,
+          showNaiwa && isSoft ? 0 : animationTime,
           s.loadout.customOrbImage,
-          topSlab ? Math.sign(topSlab.currentVel) : 1
+          topSlab ? Math.sign(topSlab.currentVel) : 1,
+          pose
         );
         ctx.restore();
       }
@@ -925,14 +900,14 @@ export class CanvasRenderer {
     cx: number,
     halfW: number,
     y: number,
-    fgColor: string,
-    bgColor: string,
-    hazardColor: string,
+    palette: ReturnType<typeof resolveThemePalette>,
     isTopActive: boolean,
     towerStyle: TowerStyleId,
     elapsed: number
   ): void {
     const h = PHYSICS.SLAB_HEIGHT;
+    const { fg: fgColor, bg: bgColor, hazard: hazardColor, hazardBg } = palette;
+    const safeColor = slab.index % 2 === 0 ? palette.slab : palette.slabAlt;
     const segments = getEffectiveSegments(slab, elapsed);
 
     ctx.fillStyle = bgColor;
@@ -959,8 +934,14 @@ export class CanvasRenderer {
         if (segW < 0.5) continue;
 
         if (seg.type === 'safe') {
-          ctx.fillStyle = fgColor;
+          ctx.fillStyle = safeColor;
           ctx.fillRect(x0, y, segW + 0.5, h);
+          if (safeColor !== fgColor) {
+            ctx.fillStyle = '#FFFFFF42';
+            ctx.fillRect(x0, y, segW + 0.5, 4);
+            ctx.fillStyle = '#00000020';
+            ctx.fillRect(x0, y + h - 4, segW + 0.5, 4);
+          }
         } else if (seg.type === 'armor') {
           ctx.save();
           ctx.beginPath();
@@ -1087,7 +1068,7 @@ export class CanvasRenderer {
             segW,
             h,
             hazardColor,
-            bgColor
+            hazardBg
           );
 
           if (slab.breatheAmp > 0) {
@@ -1353,6 +1334,76 @@ export function drawHazardTexture(
   ctx.restore();
 }
 
+type NaiwaPose = 'idle' | 'bounce' | 'dive' | 'laugh' | 'overdrive' | 'shock' | 'look' | 'relief' | 'deflect' | 'celebrate';
+
+function getNaiwaAction(s: RenderState): readonly [NaiwaPose, number] {
+  const sinceBreak = s.elapsed - s.lastBreachAt;
+  const sinceDeflect = s.elapsed - s.shieldDeflectedAt;
+  if (s.phase === 'HITSTOP') return ['shock', 0];
+  if (s.phase === 'STAGE_CLEAR') return ['celebrate', s.elapsed];
+  if (s.isOverdrive) return ['overdrive', s.elapsed];
+  if (s.isHolding) return ['dive', s.elapsed];
+  if (sinceDeflect < 0.45) return ['deflect', sinceDeflect];
+  if (s.nearMissFlash > 0) return ['relief', (1 - s.nearMissFlash) / 4.5];
+  if (sinceBreak < 0.6) return ['laugh', sinceBreak];
+  if (s.peakReady > 0.55) return ['look', (1 - s.peakReady) * 0.48];
+  if (s.orbVy < -80) return ['bounce', s.elapsed];
+  return ['idle', s.elapsed];
+}
+
+const NAIWA_FRAME_WIDTH = 96;
+const NAIWA_FRAME_HEIGHT = 104;
+const NAIWA_ANIMATIONS = {
+  idle: { row: 0, frames: 7, fps: 5 },
+  bounce: { row: 1, frames: 4, fps: 12 },
+  dive: { row: 2, frames: 3, fps: 0 },
+  laugh: { row: 3, frames: 5, fps: 10 },
+  overdrive: { row: 3, frames: 5, fps: 16 },
+  shock: { row: 4, frames: 1, fps: 0 },
+  look: { row: 5, frames: 6, fps: 25 },
+  relief: { row: 6, frames: 6, fps: 24 },
+  deflect: { row: 7, frames: 5, fps: 14 },
+  celebrate: { row: 1, frames: 4, fps: 8 },
+} satisfies Record<NaiwaPose, { row: number; frames: number; fps: number }>;
+
+let naiwaSprite: HTMLImageElement | undefined;
+
+function getNaiwaSprite(): HTMLImageElement {
+  if (!naiwaSprite) {
+    naiwaSprite = new Image();
+    naiwaSprite.src = `${import.meta.env.BASE_URL}assets/naiwa/spritesheet.webp`;
+  }
+  return naiwaSprite;
+}
+
+function drawNaiwaOrb(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  lookDir: number,
+  pose: NaiwaPose,
+  elapsed: number
+): boolean {
+  const sprite = getNaiwaSprite();
+  if (!sprite.complete || !sprite.naturalWidth) return false;
+
+  const { row, frames, fps } = NAIWA_ANIMATIONS[pose];
+  const frame = Math.floor(elapsed * fps);
+  const playsOnce = pose === 'laugh' || pose === 'look' || pose === 'relief' || pose === 'deflect';
+  const column =
+    playsOnce ? Math.min(frame, frames - 1) :
+    pose === 'dive' && elapsed > 0 ? (lookDir > 0 ? 1 : lookDir < 0 ? 2 : 0) :
+    frame % frames;
+  const height = r * 3;
+  const width = height * NAIWA_FRAME_WIDTH / NAIWA_FRAME_HEIGHT;
+  ctx.drawImage(
+    sprite,
+    column * NAIWA_FRAME_WIDTH, row * NAIWA_FRAME_HEIGHT,
+    NAIWA_FRAME_WIDTH, NAIWA_FRAME_HEIGHT,
+    -width / 2, r - height, width, height
+  );
+  return true;
+}
+
 export function drawOrbSkin(
   ctx: CanvasRenderingContext2D,
   skin: OrbSkinId,
@@ -1361,7 +1412,8 @@ export function drawOrbSkin(
   bg: string,
   elapsed: number,
   customImage: string | null = null,
-  lookDir = 1
+  lookDir = 1,
+  naiwaPose: NaiwaPose = 'idle'
 ): void {
   if (skin === 'custom_image') {
     const img = getCachedOrbImage(customImage);
@@ -1383,6 +1435,14 @@ export function drawOrbSkin(
   }
 
   switch (skin) {
+    case 'naiwa': {
+      if (drawNaiwaOrb(ctx, r, lookDir, naiwaPose, elapsed)) break;
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TWO_PI);
+      ctx.fill();
+      break;
+    }
     case 'hollow': {
       ctx.fillStyle = bg;
       ctx.beginPath();
@@ -1725,7 +1785,7 @@ export function renderSkinPreviewCanvas(
   skinId: string,
   theme: CustomThemeConfig = DEFAULT_THEME,
   customImage: string | null = null
-): void {
+): void | (() => void) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = 88;
@@ -1735,15 +1795,32 @@ export function renderSkinPreviewCanvas(
   canvas.height = h * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+  if (category === 'orb') {
+    const showNaiwa = skinId === 'naiwa';
+    const drawPreview = () => {
+      ctx.fillStyle = theme.bg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.save();
+      ctx.translate(w / 2, showNaiwa ? 34 : h / 2);
+      drawOrbSkin(ctx, skinId as OrbSkinId, 15, theme.fg, theme.bg, showNaiwa ? 0 : 0.9, customImage, 1);
+      ctx.restore();
+    };
+    drawPreview();
+    if (showNaiwa) {
+      const sprite = getNaiwaSprite();
+      if (!sprite.complete) {
+        sprite.addEventListener('load', drawPreview, { once: true });
+        return () => sprite.removeEventListener('load', drawPreview);
+      }
+    }
+    return;
+  }
+
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, w, h);
 
-  if (category === 'orb') {
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    drawOrbSkin(ctx, skinId as OrbSkinId, 15, theme.fg, theme.bg, 0.9, customImage, 1);
-    ctx.restore();
-  } else if (category === 'tower') {
+  if (category === 'tower') {
+    const palette = resolveThemePalette(theme);
     const segW = 68;
     const x0 = (w - segW) / 2;
     const y0 = (h - 20) / 2;
@@ -1759,8 +1836,8 @@ export function renderSkinPreviewCanvas(
       y0,
       segW,
       20,
-      theme.hazard || theme.fg,
-      theme.bg
+      palette.hazard,
+      palette.hazardBg
     );
     ctx.strokeStyle = theme.fg;
     ctx.lineWidth = 1.6;

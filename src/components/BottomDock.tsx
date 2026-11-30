@@ -1,4 +1,4 @@
-import { Award, BarChart3, Layers, Palette, SlidersHorizontal, Trophy } from 'lucide-react';
+import { Award, BarChart3, Layers, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
 import { APP_VERSION } from '../game/config';
 import type {
   EngineHudSnapshot,
@@ -6,6 +6,7 @@ import type {
 } from '../game/types';
 
 export type DrawerType =
+  | 'themes'
   | 'skins'
   | 'achievements'
   | 'stats'
@@ -53,6 +54,12 @@ export function BottomDock({
     },
   ];
 
+  dockItems.push({
+    id: 'themes',
+    icon: <SwatchBook strokeWidth={2} className="h-[19px] w-[19px]" />,
+    label: '主题',
+  });
+
   if (unlockState.skinsUnlocked) {
     dockItems.push({
       id: 'skins',
@@ -92,12 +99,12 @@ export function BottomDock({
       ? 'max-w-[168px]'
       : dockItems.length <= 4
       ? 'max-w-[300px]'
-      : 'max-w-[408px]';
+      : 'max-w-[456px]';
 
   const readyPromptText =
     hud.mode === 'stage'
       ? `按住屏幕任意处 · 挑战第 ${hud.stageNumber} 关`
-      : '按住屏幕任意处 · 砸穿黑块';
+      : '轻点破一层 · 长按连续破层';
 
   // 若解锁提示包含前后两句，拆成清晰两行，每行都附带独立高对比度背景胶囊，在黑白塔身上也清晰易读
   const unlockHintLines = unlockState.nextMilestoneHint

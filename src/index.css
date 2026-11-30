@@ -1,29 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-subtle: #f5f5f5;
-  --fg: #0a0a0a;
-  --muted: #6e6e6e;
-  --hairline: rgba(10, 10, 10, 0.14);
-  --border: #0a0a0a;
-  --inv-bg: #0a0a0a;
-  --inv-fg: #ffffff;
+  --bg: #f1f6f4;
+  --surface: #f1f6f4;
+  --surface-subtle: rgba(32, 59, 60, 0.065);
+  --fg: #203b3c;
+  --muted: rgba(32, 59, 60, 0.56);
+  --hairline: rgba(32, 59, 60, 0.16);
+  --border: #203b3c;
+  --inv-bg: #203b3c;
+  --inv-fg: #f1f6f4;
+  --slab: #75b99f;
+  --hazard: #ab4439;
+  --hazard-bg: #f9dfda;
   --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   --font-mono: "JetBrains Mono", "Noto Sans SC", monospace;
-}
-
-body.overdrive-active {
-  --bg: #0a0a0a;
-  --surface: #0a0a0a;
-  --surface-subtle: #171717;
-  --fg: #ffffff;
-  --muted: #a3a3a3;
-  --hairline: rgba(255, 255, 255, 0.2);
-  --border: #ffffff;
-  --inv-bg: #ffffff;
-  --inv-fg: #0a0a0a;
 }
 
 * {

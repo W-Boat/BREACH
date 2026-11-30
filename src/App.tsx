@@ -11,9 +11,14 @@ import {
   computeProgressiveUnlock,
   DEFAULT_THEME,
   getDifficultyProfile,
+  getThemeLoadout,
   isDarkHexColor,
   MODE_LIST,
+  NAIWA_DARK_THEME,
+  NAIWA_THEME,
   NIGHT_THEME,
+  MONO_THEME,
+  resolveThemePalette,
   SOFT_DARK_THEME,
   SOFT_LIGHT_THEME,
 } from './game/config';
@@ -24,7 +29,9 @@ import { defaultPlatformBridge } from './game/services/PlatformBridge';
 import { ProgressionStore } from './game/services/ProgressionStore';
 import type {
   CustomThemeConfig,
+  ThemeSelection,
   EngineHudSnapshot,
+  EquippedLoadout,
   GameMode,
   HapticMode,
   HudBuffLayout,
@@ -89,20 +96,31 @@ function rgbToHex(r: number, g: number, b: number): string {
     .padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
 }
 
-function resolveEffectiveTheme(
+function resolveEffectiveLoadout(
   profile: PlayerProfile,
   osDarkMode: boolean
-): CustomThemeConfig {
+): EquippedLoadout {
+  const loadout = getThemeLoadout(profile);
   const autoNightActive = profile.autoNightTheme !== false && osDarkMode;
+  if (profile.naiwaMode) {
+    return {
+      ...loadout,
+      theme: autoNightActive ? NAIWA_DARK_THEME : NAIWA_THEME,
+    };
+  }
   if (profile.softMode) {
-    return autoNightActive ? SOFT_DARK_THEME : SOFT_LIGHT_THEME;
+    return {
+      ...loadout,
+      theme: autoNightActive ? SOFT_DARK_THEME : SOFT_LIGHT_THEME,
+    };
   }
-  const userTheme = profile.equipped.theme || DEFAULT_THEME;
-  if (autoNightActive) {
-    // 夜间模式下若用户原本未选深色皮肤，自动切换为深空暗黑夜间皮肤
-    return isDarkHexColor(userTheme.bg) ? userTheme : NIGHT_THEME;
-  }
-  return userTheme;
+  const userTheme = loadout.theme || DEFAULT_THEME;
+  return {
+    ...loadout,
+    theme: autoNightActive && !isDarkHexColor(userTheme.bg) && userTheme.id !== MONO_THEME.id
+      ? NIGHT_THEME
+      : userTheme,
+  };
 }
 
 function applyThemeCssVars(
@@ -111,9 +129,7 @@ function applyThemeCssVars(
   softMode: boolean
 ) {
   const root = document.documentElement;
-  const invert = isOverdrive && !softMode;
-  const bg = invert ? theme.fg : theme.bg;
-  const fg = invert ? theme.bg : theme.fg;
+  const { bg, fg, slab, hazard, hazardBg } = resolveThemePalette(theme, isOverdrive, softMode);
   const [br, bgG, bb] = hexToRgb(bg);
   const [fr, fgG, fb] = hexToRgb(fg);
   const bgLum = (0.299 * br + 0.587 * bgG + 0.114 * bb) / 255;
@@ -129,6 +145,9 @@ function applyThemeCssVars(
   root.style.setProperty('--surface', surface);
   root.style.setProperty('--surface-subtle', surfaceSubtle);
   root.style.setProperty('--fg', fg);
+  root.style.setProperty('--slab', slab);
+  root.style.setProperty('--hazard', hazard);
+  root.style.setProperty('--hazard-bg', hazardBg);
   root.style.setProperty('--border', isDark ? `rgba(${fr}, ${fgG}, ${fb}, 0.36)` : fg);
   root.style.setProperty('--inv-bg', fg);
   root.style.setProperty('--inv-fg', bg);
@@ -176,10 +195,11 @@ export default function App() {
   const softModeRef = useRef<boolean>(profile.softMode === true);
   softModeRef.current = profile.softMode === true;
 
-  const effectiveTheme = useMemo(
-    () => resolveEffectiveTheme(profile, osDarkMode),
+  const effectiveLoadout = useMemo(
+    () => resolveEffectiveLoadout(profile, osDarkMode),
     [profile, osDarkMode]
   );
+  const effectiveTheme = effectiveLoadout.theme;
   const isDarkTheme = useMemo(
     () => isDarkHexColor(effectiveTheme.bg),
     [effectiveTheme.bg]
@@ -212,12 +232,9 @@ export default function App() {
   }, [effectiveTheme, hud.isOverdrive, profile.softMode]);
 
   useEffect(() => {
-    engineRef.current?.setLoadout({
-      ...profile.equipped,
-      theme: effectiveTheme,
-    });
+    engineRef.current?.setLoadout(effectiveLoadout);
     engineRef.current?.setSoftMode(profile.softMode === true);
-  }, [profile.equipped, profile.softMode, effectiveTheme]);
+  }, [profile.softMode, effectiveLoadout]);
 
   useEffect(() => {
     services.platform.setHapticMode(services.store.getProfile().hapticMode);
@@ -270,10 +287,7 @@ export default function App() {
     const initDark =
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-    engine.setLoadout({
-      ...initialProfile.equipped,
-      theme: resolveEffectiveTheme(initialProfile, initDark),
-    });
+    engine.setLoadout(resolveEffectiveLoadout(initialProfile, initDark));
     engine.setSoftMode(initialProfile.softMode === true);
 
     if (!initialProfile.tutorialDone) {
@@ -288,13 +302,13 @@ export default function App() {
       if (!activePointersRef.current.has(e.pointerId)) return;
       activePointersRef.current.delete(e.pointerId);
       if (activePointersRef.current.size === 0 && activeKeysRef.current.size === 0) {
-        engine.endHold();
+        engine.endHold({ cancelled: e.type === 'pointercancel' });
       }
     };
     const handleReleaseAll = () => {
       activePointersRef.current.clear();
       activeKeysRef.current.clear();
-      engine.endHold();
+      engine.endHold({ cancelled: true });
     };
     const handleVisibility = () => {
       if (document.hidden) handleReleaseAll();
@@ -461,18 +475,6 @@ export default function App() {
     [services.store, showToast]
   );
 
-  const handleToggleSoftMode = useCallback(
-    (enabled: boolean) => {
-      services.store.setSoftMode(enabled);
-      showToast(
-        enabled
-          ? '已开启柔和护眼模式 · 高刺激特效已锁定'
-          : '已关闭柔和模式 · 恢复自由外观与完整特效'
-      );
-    },
-    [services.store, showToast]
-  );
-
   const handleToggleAutoNightTheme = useCallback(
     (enabled: boolean) => {
       services.store.setAutoNightTheme(enabled);
@@ -531,9 +533,9 @@ export default function App() {
     [services.store, showToast]
   );
 
-  const handleUpdateTheme = useCallback(
-    (theme: CustomThemeConfig) => {
-      services.store.setCustomTheme(theme);
+  const handleSelectTheme = useCallback(
+    (theme: ThemeSelection) => {
+      services.store.selectTheme(theme);
     },
     [services.store]
   );
@@ -641,7 +643,7 @@ export default function App() {
           if (!activePointersRef.current.has(e.pointerId)) return;
           activePointersRef.current.delete(e.pointerId);
           if (activePointersRef.current.size === 0 && activeKeysRef.current.size === 0) {
-            engineRef.current?.endHold();
+            engineRef.current?.endHold({ cancelled: true });
           }
         }}
         onContextMenu={(e) => e.preventDefault()}
@@ -676,8 +678,7 @@ export default function App() {
         score={hud.score}
         combo={hud.combo}
         isHolding={hud.isHolding}
-        softMode={profile.softMode === true}
-        onToggleSoftMode={handleToggleSoftMode}
+        onOpenThemes={() => setActiveDrawer('themes')}
         onSkip={handleSkipTutorial}
       />
 
@@ -741,7 +742,7 @@ export default function App() {
           claimableAchievements={claimable.achievements}
           claimableMissions={claimable.missions}
           onBuyOrEquipSkin={handleBuyOrEquipSkin}
-          onUpdateTheme={handleUpdateTheme}
+          onSelectTheme={handleSelectTheme}
           onUploadOrbImage={handleUploadOrbImage}
           onClaimAchievement={handleClaimAchievement}
           onClaimAllAchievements={handleClaimAllAchievements}
@@ -755,7 +756,6 @@ export default function App() {
           onChangePerkClaimMode={handleChangePerkClaimMode}
           onChangeHudBuffLayout={handleChangeHudBuffLayout}
           osDarkMode={osDarkMode}
-          onToggleSoftMode={handleToggleSoftMode}
           onToggleAutoNightTheme={handleToggleAutoNightTheme}
           onReplayTutorial={handleReplayTutorial}
         />

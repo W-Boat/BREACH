@@ -247,7 +247,7 @@ export function exportMonochromePoster(summary: RunSummary, nickname: string): b
     p.font = '700 22px "Noto Sans SC", sans-serif';
     p.textAlign = 'left';
     p.textBaseline = 'alphabetic';
-    p.fillText('长按砸穿黑块 · 松手避开斜纹 · 连砸六层狂热反色', 72, 1084);
+    p.fillText('长按砸穿安全块 · 松手避开斜纹 · 连砸六层狂热反色', 72, 1084);
 
     p.fillStyle = '#6E6E6E';
     p.font = '500 18px "JetBrains Mono", "Noto Sans SC", monospace';
