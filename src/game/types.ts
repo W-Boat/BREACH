@@ -239,6 +239,8 @@ export interface PlayerProfile {
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
+  softMode: boolean;
+  autoNightTheme: boolean;
   equipped: EquippedLoadout;
   unlockedSkins: string[];
   unlockedAchievements: string[];
@@ -290,6 +292,9 @@ export interface RunSummary {
   perkCount: number;
   prevBest: number;
   isNewBest: boolean;
+  difficulty: number;
+  scoreMult: number;
+  isTutorialRun?: boolean;
   canRevive: boolean;
   reviveCost: number;
   crystalsEarned: number;

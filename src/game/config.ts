@@ -14,7 +14,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v1.6.0';
+export const APP_VERSION = 'v1.7.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -112,15 +112,16 @@ export interface DifficultyProfile {
   overdriveDuration: number;
   overdriveCooldown: number;
   rewardMult: number;
+  scoreMult: number;
 }
 
 /**
- * 将 0-100 剪辑滑杆难度映射为体感差异极其鲜明的 5 档曲线：
- * - LV.1 畅爽 (0–19)  : 0.44×–0.54× 慢速舒缓 + 28–34层直穿跑道 + 超宽安全窗 + 高边缘容错 + 5连极速狂热
- * - LV.2 简单 (20–39) : 0.78×–0.92× 标准舒适 + 12–16层热身跑道 + 温和双斜纹 + 适度容错
- * - LV.3 进阶 (40–64) : 1.24×–1.48× 明显提速 + 仅3层热身 + 全套战术机关 + 标准判定
- * - LV.4 极难 (65–84) : 1.82×–2.18× 高压高速 + 零热身 + 紧密双/三斜纹 + 极窄容错 + 紧促弹跳节拍
- * - LV.5 地狱 (85–100): 2.48×–2.92× 极限修罗场 + 零容错 + 高频呼吸与反旋剪刀门 + 2.4× 高额碎晶
+ * 将 0-100 剪辑滑杆难度映射为体感差异极其鲜明的 5 档曲线（得分倍率与难度深度挂钩）：
+ * - LV.1 畅爽 (0–19)  : 0.44×–0.54× 慢速舒缓 + 0.50×–0.65× 休闲得分
+ * - LV.2 简单 (20–39) : 0.78×–0.92× 标准舒适 + 0.85×–1.05× 标准得分
+ * - LV.3 进阶 (40–64) : 1.24×–1.48× 明显提速 + 1.35×–1.75× 进阶得分
+ * - LV.4 极难 (65–84) : 1.82×–2.18× 高压高速 + 2.10×–2.70× 高压得分
+ * - LV.5 地狱 (85–100): 2.48×–2.92× 极限修罗场 + 3.10×–4.00× 狂暴得分
  */
 export function getDifficultyProfile(raw: number): DifficultyProfile {
   const value = Math.max(0, Math.min(100, Math.round(raw)));
@@ -133,7 +134,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       tierCode: 'LV.1',
       tierLabel: '畅爽解压',
       shortLabel: '畅爽',
-      feelDesc: '超缓转速 · 宽裕容错 · 超长直穿',
+      feelDesc: '超缓转速 · 宽裕容错 · 休闲倍率',
       easyRunwayLayers: Math.round(34 - p * 6),
       speedMult: Number((0.44 + p * 0.1).toFixed(2)),
       hazardDelta: Number((-0.22 + p * 0.03).toFixed(3)),
@@ -143,6 +144,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.85,
       overdriveCooldown: 0.4,
       rewardMult: 1.0,
+      scoreMult: Number((0.5 + p * 0.15).toFixed(2)),
     };
   }
 
@@ -154,7 +156,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       tierCode: 'LV.2',
       tierLabel: '标准简单',
       shortLabel: '简单',
-      feelDesc: '舒适节拍 · 热身跑道 · 适度容错',
+      feelDesc: '舒适节拍 · 热身跑道 · 标准倍率',
       easyRunwayLayers: Math.round(16 - p * 4),
       speedMult: Number((0.78 + p * 0.14).toFixed(2)),
       hazardDelta: Number((-0.09 + p * 0.03).toFixed(3)),
@@ -164,6 +166,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.55,
       overdriveCooldown: 0.95,
       rewardMult: 1.15,
+      scoreMult: Number((0.85 + p * 0.2).toFixed(2)),
     };
   }
 
@@ -175,7 +178,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       tierCode: 'LV.3',
       tierLabel: '进阶节奏',
       shortLabel: '进阶',
-      feelDesc: '明显提速 · 全机关轮换 · 精准切入',
+      feelDesc: '明显提速 · 全机关轮换 · 1.5×得分',
       easyRunwayLayers: Math.round(3 - p * 2),
       speedMult: Number((1.24 + p * 0.24).toFixed(2)),
       hazardDelta: Number((0.05 + p * 0.06).toFixed(3)),
@@ -185,6 +188,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.32,
       overdriveCooldown: 1.65,
       rewardMult: 1.4,
+      scoreMult: Number((1.35 + p * 0.4).toFixed(2)),
     };
   }
 
@@ -196,7 +200,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       tierCode: 'LV.4',
       tierLabel: '高手极难',
       shortLabel: '极难',
-      feelDesc: '零热身高速 · 窄窗高压 · 紧促弹跳',
+      feelDesc: '零热身高速 · 窄窗高压 · 2.4×得分',
       easyRunwayLayers: 0,
       speedMult: Number((1.82 + p * 0.36).toFixed(2)),
       hazardDelta: Number((0.18 + p * 0.06).toFixed(3)),
@@ -206,6 +210,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.12,
       overdriveCooldown: 2.4,
       rewardMult: 1.8,
+      scoreMult: Number((2.1 + p * 0.6).toFixed(2)),
     };
   }
 
@@ -216,7 +221,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
     tierCode: 'LV.5',
     tierLabel: '地狱破层',
     shortLabel: '地狱',
-    feelDesc: '极限变速 · 零容错 · 2.4×碎晶收益',
+    feelDesc: '极限变速 · 零容错 · 3.5×+狂暴得分',
     easyRunwayLayers: 0,
     speedMult: Number((2.48 + p * 0.44).toFixed(2)),
     hazardDelta: Number((0.28 + p * 0.07).toFixed(3)),
@@ -226,6 +231,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
     overdriveDuration: 0.92,
     overdriveCooldown: 3.2,
     rewardMult: 2.4,
+    scoreMult: Number((3.1 + p * 0.9).toFixed(2)),
   };
 }
 
@@ -237,8 +243,170 @@ export const DEFAULT_THEME: CustomThemeConfig = {
   hazard: '#0A0A0A',
 };
 
+export const NIGHT_THEME: CustomThemeConfig = {
+  id: 'obsidian_night',
+  name: '深空暗黑',
+  bg: '#0E1014',
+  fg: '#ECEFF4',
+  hazard: '#ECEFF4',
+};
+
+export const SOFT_LIGHT_THEME: CustomThemeConfig = {
+  id: 'soft_mist',
+  name: '清雾柔和',
+  bg: '#F2F6F4',
+  fg: '#2D4654',
+  hazard: '#C96A50',
+};
+
+export const SOFT_DARK_THEME: CustomThemeConfig = {
+  id: 'soft_night',
+  name: '静夜柔和',
+  bg: '#131920',
+  fg: '#A2BACD',
+  hazard: '#D88569',
+};
+
+/** 判断任意十六进制颜色是否为深色背景 */
+export function isDarkHexColor(hex: string): boolean {
+  const clean = (hex || '#ffffff').replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return false;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.45;
+}
+
+/** 柔和模式下允许使用的低刺激、利落外观白名单（高刺激/花哨特效与纹理将被锁定） */
+export const SOFT_MODE_ALLOWED_ORBS: ReadonlySet<OrbSkinId> = new Set([
+  'classic',
+  'hollow',
+  'hex_core',
+  'pixel',
+]);
+
+export const SOFT_MODE_ALLOWED_FX: ReadonlySet<FxStyleId> = new Set([
+  'blocks',
+  'ink',
+]);
+
+export const SOFT_MODE_ALLOWED_TOWERS: ReadonlySet<TowerStyleId> = new Set([
+  'hatch',
+  'dots',
+  'bars',
+]);
+
+export function isSkinAllowedInSoftMode(
+  category: 'orb' | 'fx' | 'tower',
+  skinId: string
+): boolean {
+  if (category === 'orb') return SOFT_MODE_ALLOWED_ORBS.has(skinId as OrbSkinId);
+  if (category === 'fx') return SOFT_MODE_ALLOWED_FX.has(skinId as FxStyleId);
+  return SOFT_MODE_ALLOWED_TOWERS.has(skinId as TowerStyleId);
+}
+
+/** 结算页面根据难度分档生成极具个性与激励感的语录 */
+export function getDifficultyResultQuote(opts: {
+  difficulty: number;
+  depth: number;
+  isNewBest: boolean;
+  stageCleared: boolean;
+  isTutorialRun?: boolean;
+  seed?: number;
+}): { tag: string; text: string } {
+  if (opts.isTutorialRun) {
+    return {
+      tag: '热身锁定',
+      text: '热身目标分已为你刻下，接下来进入正式塔柱，去刷新属于你的纪录吧！',
+    };
+  }
+
+  const diff = getDifficultyProfile(opts.difficulty);
+  const idx = Math.abs((opts.seed ?? 0) + opts.depth * 7) % 3;
+
+  if (diff.tierIndex === 1) {
+    const quotes = [
+      '一直待在畅爽档可不算真本事，敢不敢把难度往上拉一档试试？',
+      '畅爽模式只是手指热身——把难度滑杆向右推，真正的破层节拍才刚开始！',
+      '在这里顺风顺水可赢不了高倍得分，敢不敢迎战更高难度的塔柱？',
+    ];
+    return { tag: '难度挑衅', text: quotes[idx] };
+  }
+
+  if (diff.tierIndex === 2) {
+    const quotes =
+      opts.depth >= 25
+        ? [
+            '简单难度已经拦不住你了——敢不敢挑战 LV.3 进阶，别只在这里找手感！',
+            '待在简单档刷分算什么真本事？往上拉一档，得分倍率立刻起飞！',
+            '手已经热透了，简单模式只是开胃菜，敢不敢去进阶档见识全机关？',
+          ]
+        : [
+            '简单难度只是起步热身，稳住节奏后记得把难度往上推一档，挑战真本事！',
+            '刚摸清塔柱脾气？等手感上来，别忘了去更高难度拿双倍、三倍高分！',
+            '先在简单档找准松手节拍，下一步就去进阶档检验真正实力！',
+          ];
+    return { tag: '进阶邀战', text: quotes[idx] };
+  }
+
+  if (diff.tierIndex === 3) {
+    const quotes =
+      opts.depth >= 35
+        ? [
+            '进阶高速照样稳如节拍器，已经摸到高手门槛——敢不敢直面 LV.4 极难？',
+            '不躲在简单档养老、凭硬实力杀穿进阶塔柱，这才是真本事的起点！',
+            '全机关轮换也挡不住你的节奏，下一局试试极难档的 2.4× 狂暴倍率吧！',
+          ]
+        : [
+            '敢告别简单舒适区、站上进阶赛场，你已经比大多数人更有锋芒！',
+            '进阶档的速度与机关才是真正的试金石，稳住落点，再冲一局必破纪录！',
+            '不再待在简单档原地踏步——适应这股提速感，高分马上成倍爆发！',
+          ];
+    return { tag: '实力试金', text: quotes[idx] };
+  }
+
+  if (diff.tierIndex === 4) {
+    const quotes =
+      opts.depth >= 28 || opts.isNewBest
+        ? [
+            '零热身、极窄窗还能杀出重围，这份刀尖反应才是货真价实的真本事！',
+            '在高手极难档打出这份战绩，你的指尖已经自带反重力雷达！',
+            '高压高速下每一次松手都精准卡点——距离地狱之门只差临门一脚！',
+          ]
+        : [
+            '敢把滑杆拉到极难档就已经足够硬核，顶住这股压迫感，下次直接撕穿！',
+            '极难档零容错起步，能在这里站稳脚跟的每一层都含金量拉满！',
+            '高手都在这里磨刀——适应这股紧促弹跳节拍，你很快就能统治极难！',
+          ];
+    return { tag: '硬核锋芒', text: quotes[idx] };
+  }
+
+  const quotes =
+    opts.depth >= 18 || opts.isNewBest
+      ? [
+          '在零容错的地狱修罗场杀出这条血路，无需多言，你就是真正的破层怪物！',
+          '3× 以上狂暴倍率、极限变速下依然稳如磐石——这座塔为你立碑！',
+          '敢在地狱档登顶的绝非凡人，这份极限操作配得上最高敬意！',
+        ]
+      : [
+          '直面最凶险的地狱难度毫不退缩，能在这里砸穿的每一层都是硬骨头！',
+          '地狱档没有任何侥幸空间，敢来挑战本身就是顶尖玩家的魄力！',
+          '修罗场从不温柔，记下刚才那一拍的节奏，下一次直接掀翻地狱塔顶！',
+        ];
+  return { tag: '地狱敬意', text: quotes[idx] };
+}
+
 export const THEME_PRESETS: CustomThemeConfig[] = [
   DEFAULT_THEME,
+  SOFT_LIGHT_THEME,
   {
     id: 'paper_ink',
     name: '宣纸炭墨',
@@ -246,13 +414,8 @@ export const THEME_PRESETS: CustomThemeConfig[] = [
     fg: '#181715',
     hazard: '#181715',
   },
-  {
-    id: 'obsidian_night',
-    name: '深空暗黑',
-    bg: '#0E0E10',
-    fg: '#F5F5F5',
-    hazard: '#F5F5F5',
-  },
+  NIGHT_THEME,
+  SOFT_DARK_THEME,
   {
     id: 'crimson_alert',
     name: '赤线警戒',

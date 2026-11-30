@@ -6,6 +6,7 @@ import {
   generateDailyMissions,
   getDifficultyProfile,
   getStageConfig,
+  isSkinAllowedInSoftMode,
   PHYSICS,
 } from '../config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRenderer';
@@ -44,6 +45,8 @@ function createInitialProfile(): PlayerProfile {
     towerWidth: DEFAULT_TOWER_WIDTH,
     perkClaimMode: 'manual',
     hudBuffLayout: 'merged',
+    softMode: false,
+    autoNightTheme: true,
     equipped: {
       orb: 'classic',
       fx: 'blocks',
@@ -136,6 +139,8 @@ export class ProgressionStore {
             : DEFAULT_TOWER_WIDTH,
         perkClaimMode: parsed.perkClaimMode === 'auto' ? 'auto' : 'manual',
         hudBuffLayout: parsed.hudBuffLayout === 'split' ? 'split' : 'merged',
+        softMode: parsed.softMode === true,
+        autoNightTheme: parsed.autoNightTheme !== false,
         equipped: {
           ...fallback.equipped,
           ...(parsed.equipped || {}),
@@ -276,6 +281,18 @@ export class ProgressionStore {
     this.save();
   }
 
+  public setSoftMode(enabled: boolean): void {
+    if (this.profile.softMode === enabled) return;
+    this.profile.softMode = enabled;
+    this.save();
+  }
+
+  public setAutoNightTheme(enabled: boolean): void {
+    if (this.profile.autoNightTheme === enabled) return;
+    this.profile.autoNightTheme = enabled;
+    this.save();
+  }
+
   public setCustomTheme(theme: CustomThemeConfig): void {
     this.profile.equipped = {
       ...this.profile.equipped,
@@ -333,12 +350,19 @@ export class ProgressionStore {
 
   public buyAndEquipSkin(skinId: string): { ok: boolean; reason?: string } {
     if (skinId === 'custom_image') {
+      if (this.profile.softMode) {
+        return { ok: false, reason: '柔和模式下已锁定自定义球体图片，关闭柔和模式后可用' };
+      }
       const ok = this.equipSkin('orb', 'custom_image');
       return ok ? { ok: true } : { ok: false, reason: '请先上传球体图片' };
     }
 
     const item = ALL_SKINS.find((s) => s.id === skinId);
     if (!item) return { ok: false, reason: '外观不存在' };
+
+    if (this.profile.softMode && !isSkinAllowedInSoftMode(item.category, item.id)) {
+      return { ok: false, reason: '柔和模式已锁定高刺激特效与纹理，关闭后可自由切换' };
+    }
 
     if (this.profile.unlockedSkins.includes(skinId)) {
       this.equipSkin(item.category, skinId);
@@ -542,6 +566,9 @@ export class ProgressionStore {
         perkCount: input.perkCount,
         prevBest: 0,
         isNewBest: false,
+        difficulty: this.profile.difficulty,
+        scoreMult: 1.0,
+        isTutorialRun: true,
         canRevive: false,
         reviveCost: PHYSICS.REVIVE_COST,
         crystalsEarned,
@@ -719,6 +746,9 @@ export class ProgressionStore {
       perkCount: input.perkCount,
       prevBest: input.prevBest,
       isNewBest,
+      difficulty: this.profile.difficulty,
+      scoreMult: diffProfile.scoreMult,
+      isTutorialRun: false,
       canRevive:
         !input.reviveUsed &&
         !input.stageCleared &&

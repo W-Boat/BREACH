@@ -14,6 +14,7 @@ interface TopHudProps {
   hud: EngineHudSnapshot;
   profile: PlayerProfile;
   unlockState: ProgressiveUnlockState;
+  isDarkTheme?: boolean;
   onSelectMode: (mode: GameMode) => void;
   onChangeDifficulty: (level: number) => void;
   onOpenStages: () => void;
@@ -33,6 +34,7 @@ export function TopHud({
   hud,
   profile,
   unlockState,
+  isDarkTheme = false,
   onSelectMode,
   onChangeDifficulty,
   onOpenStages,
@@ -715,11 +717,13 @@ export function TopHud({
         </div>
       )}
 
-      {/* 开局顶部：渐进解锁的剪辑黑白风格难度滑动条 */}
+      {/* 开局顶部：渐进解锁的剪辑风格难度滑动条 */}
       {unlockState.difficultyRulerUnlocked && (
         <DifficultyRuler
           value={profile.difficulty ?? 25}
           visualState={showDifficultyRuler ? rulerState : 'hidden'}
+          isDarkTheme={isDarkTheme}
+          softMode={profile.softMode}
           onChangeState={setRulerState}
           onChange={onChangeDifficulty}
         />

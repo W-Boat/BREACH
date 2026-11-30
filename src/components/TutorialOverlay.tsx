@@ -1,3 +1,4 @@
+import { Eye } from 'lucide-react';
 import type { TutorialStep } from '../game/types';
 
 interface TutorialOverlayProps {
@@ -6,6 +7,8 @@ interface TutorialOverlayProps {
   score: number;
   combo: number;
   isHolding: boolean;
+  softMode: boolean;
+  onToggleSoftMode: (enabled: boolean) => void;
   onSkip: () => void;
 }
 
@@ -15,6 +18,7 @@ const TUTORIAL_RUNWAY_LAYERS = 12;
  * 两步全屏交互引导：
  * 1. 长按畅快连砸 12 层黑块，实时累积分数并提示「你现在长按得到的分数将是你将来要达到的目标哦～」
  * 2. 抵达斜纹层立刻松手锁定目标分，无缝进入正式破层！
+ * - 首次引导即可一键勾选「柔和模式」，切换清爽护眼配色与利落低刺激世界
  */
 export function TutorialOverlay({
   step,
@@ -22,6 +26,8 @@ export function TutorialOverlay({
   score,
   combo,
   isHolding,
+  softMode,
+  onToggleSoftMode,
   onSkip,
 }: TutorialOverlayProps) {
   if (step === 'OFF') return null;
@@ -63,7 +69,7 @@ export function TutorialOverlay({
       {/* 底部沉浸式两步交互卡片 */}
       <div
         key={step}
-        className="animate-dock-up mx-auto w-full max-w-[430px] rounded-3xl border border-black/15 bg-[var(--surface)]/96 px-5 py-4 text-center shadow-[0_20px_56px_rgba(10,10,10,0.16)] backdrop-blur-md sm:px-6 sm:py-5"
+        className="animate-dock-up mx-auto w-full max-w-[430px] rounded-3xl border border-[var(--hairline)] bg-[var(--surface)]/96 px-5 py-4 text-center shadow-[0_20px_56px_rgba(10,10,10,0.16)] backdrop-blur-md sm:px-6 sm:py-5"
       >
         {/* 顶部双段步骤条 */}
         <div className="mb-3 grid grid-cols-2 gap-2">
@@ -152,11 +158,50 @@ export function TutorialOverlay({
           </>
         )}
 
+        {/* 新手可选：柔和护眼模式快捷开关（防止高对比黑白刺激，随时可在设置切换） */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto mt-3 flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3 py-2 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--surface)] text-[var(--fg)]">
+              <Eye className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-extrabold text-[var(--fg)]">
+                视觉舒适度 · {softMode ? '柔和模式' : '经典黑白'}
+              </div>
+              <div className="truncate text-[10px] font-medium text-[var(--muted)]">
+                {softMode
+                  ? '已启用清爽护眼配色并锁定高刺激特效'
+                  : '觉得黑白太刺眼？可一键切为柔和清爽模式'}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              e.currentTarget.blur();
+              onToggleSoftMode(!softMode);
+            }}
+            className={`shrink-0 cursor-pointer rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold transition-all active:scale-95 whitespace-nowrap ${
+              softMode
+                ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]'
+                : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)]'
+            }`}
+          >
+            {softMode ? '柔和中 ✓' : '开启柔和'}
+          </button>
+        </div>
+
         {/* 底部极简图例 */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-[var(--hairline)] pt-3 text-[11px] font-semibold text-[var(--fg)]">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-[var(--hairline)] pt-2.5 text-[11px] font-semibold text-[var(--fg)]">
           <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block h-3 w-5 rounded-[3px] border border-[var(--border)] bg-[var(--fg)]" />
-            黑块可砸
+            安全块可砸
           </span>
           <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span

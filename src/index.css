@@ -497,13 +497,13 @@ body,
 .new-best-numeral {
   background-image: linear-gradient(
     112deg,
-    #0a0a0a 0%,
-    #2b2007 26%,
-    #c69624 43%,
-    #fff0a8 50%,
-    #c69624 57%,
-    #2b2007 74%,
-    #0a0a0a 100%
+    #9e7010 0%,
+    #c69624 24%,
+    #f5d061 46%,
+    #fff3b8 52%,
+    #d4a62a 64%,
+    #a87914 84%,
+    #c69624 100%
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;

@@ -7,6 +7,8 @@ export type RulerVisualState = 'expanded' | 'narrow' | 'hidden';
 interface DifficultyRulerProps {
   value: number;
   visualState: RulerVisualState;
+  isDarkTheme?: boolean;
+  softMode?: boolean;
   onChangeState: (next: RulerVisualState) => void;
   onChange: (value: number) => void;
 }
@@ -23,14 +25,59 @@ const TIER_SNAPS: ReadonlyArray<{ tier: 1 | 2 | 3 | 4 | 5; label: string; snap: 
 const EXPANDED_IDLE_MS = 3200;
 const NARROW_IDLE_MS = 3200;
 
+/** 为 5 档难度提供深浅背景皆高对比度且配色和谐的专属进度条强调色 */
+function getTierAccentColor(
+  tier: 1 | 2 | 3 | 4 | 5,
+  isDark: boolean,
+  softMode: boolean
+): string {
+  if (softMode) {
+    const softDark: Record<1 | 2 | 3 | 4 | 5, string> = {
+      1: '#5AB394',
+      2: '#689EC4',
+      3: '#D1A054',
+      4: '#D48162',
+      5: '#C9686B',
+    };
+    const softLight: Record<1 | 2 | 3 | 4 | 5, string> = {
+      1: '#3B8F73',
+      2: '#42769B',
+      3: '#B47E2E',
+      4: '#BF6747',
+      5: '#B54E52',
+    };
+    return isDark ? softDark[tier] : softLight[tier];
+  }
+  if (isDark) {
+    const darkColors: Record<1 | 2 | 3 | 4 | 5, string> = {
+      1: '#34D399',
+      2: '#60A5FA',
+      3: '#F59E0B',
+      4: '#FB7145',
+      5: '#F43F5E',
+    };
+    return darkColors[tier];
+  }
+  const lightColors: Record<1 | 2 | 3 | 4 | 5, string> = {
+    1: '#15803D',
+    2: '#2563EB',
+    3: '#D97706',
+    4: '#EA580C',
+    5: '#DC2626',
+  };
+  return lightColors[tier];
+}
+
 /**
- * 剪辑黑白时间轴风格难度滑动条（5 档强感知分级）
- * - 外层采用圆角同源实底结构 + 无 backdrop-filter 矩形层叠伪影，杜绝圆角外方形阴影
- * - 清晰呈现 LV.1–LV.5 阶梯分区、5 格强度柱、转速/跑道/收益参数与一键吸附档位
+ * 剪辑时间轴风格难度滑动条（5 档强感知分级 + 深浅/柔和主题自适应高对比配色）
+ * - 黑色/深色背景下采用深炭抬升卡面与高对比度分档色进度条，杜绝纯白反色与文字不可见
+ * - 清晰呈现 LV.1–LV.5 阶梯分区、5 格强度柱、转速/得分倍率参数与一键吸附档位
  */
 export function DifficultyRuler({
   value,
   visualState,
+  isDarkTheme = false,
+  softMode = false,
   onChangeState,
   onChange,
 }: DifficultyRulerProps) {
@@ -47,6 +94,7 @@ export function DifficultyRuler({
   }
 
   const profile = getDifficultyProfile(value);
+  const tierColor = getTierAccentColor(profile.tierIndex, isDarkTheme, softMode);
 
   useEffect(() => {
     lastValueRef.current = value;
@@ -135,16 +183,20 @@ export function DifficultyRuler({
     }
   };
 
-  const detailCue = `${profile.speedMult.toFixed(1)}×速 · ${
-    profile.easyRunwayLayers > 0
-      ? `${profile.easyRunwayLayers}层直穿`
-      : `收益×${profile.rewardMult.toFixed(1)}`
-  }`;
+  const detailCue = `${profile.speedMult.toFixed(1)}×速 · 得分×${profile.scoreMult.toFixed(2)}`;
 
   const isExpanded = visualState === 'expanded';
   const isNarrow = visualState === 'narrow';
   const isHidden = visualState === 'hidden';
   const renderNarrow = isNarrow || (isHidden && lastVisibleRef.current === 'narrow');
+
+  const panelShadow = isDarkTheme
+    ? isNarrow
+      ? 'shadow-[0_8px_24px_rgba(0,0,0,0.48)]'
+      : 'shadow-[0_14px_36px_rgba(0,0,0,0.56)]'
+    : isNarrow
+    ? 'shadow-[0_6px_18px_rgba(10,10,10,0.08)]'
+    : 'shadow-[0_10px_28px_rgba(10,10,10,0.1)]';
 
   return (
     <div
@@ -153,23 +205,23 @@ export function DifficultyRuler({
       className={`relative mx-auto transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isHidden
           ? renderNarrow
-            ? 'pointer-events-none mt-0 max-h-0 w-[224px] -translate-y-2 scale-95 opacity-0'
+            ? 'pointer-events-none mt-0 max-h-0 w-[228px] -translate-y-2 scale-95 opacity-0'
             : 'pointer-events-none mt-0 max-h-0 w-full max-w-[432px] -translate-y-2 scale-95 opacity-0'
           : isNarrow
-          ? 'pointer-events-auto mt-2 max-h-[46px] w-[224px] translate-y-0 scale-100 opacity-100'
-          : 'pointer-events-auto mt-2 max-h-[156px] w-full max-w-[432px] translate-y-0 scale-100 opacity-100'
+          ? 'pointer-events-auto mt-2 max-h-[46px] w-[228px] translate-y-0 scale-100 opacity-100'
+          : 'pointer-events-auto mt-2 max-h-[164px] w-full max-w-[432px] translate-y-0 scale-100 opacity-100'
       }`}
     >
-      {/* 外层阴影与边框载体（纯实底+同圆角+无 backdrop-filter，杜绝四角外方形阴影） */}
+      {/* 外层阴影与边框载体（自适应深/浅表面色，杜绝黑底纯白卡面） */}
       <div
-        className={`relative border border-[var(--hairline)] bg-[var(--surface)] transition-[border-radius,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`relative border border-[var(--hairline)] bg-[var(--surface)] text-[var(--fg)] transition-[border-radius,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           isHidden
             ? renderNarrow
               ? 'rounded-full shadow-none'
               : 'rounded-2xl shadow-none'
             : isNarrow
-            ? 'rounded-full shadow-[0_6px_18px_rgba(10,10,10,0.08)] hover:border-[var(--border)]'
-            : 'rounded-2xl shadow-[0_10px_28px_rgba(10,10,10,0.1)]'
+            ? `rounded-full ${panelShadow} hover:border-[var(--border)]`
+            : `rounded-2xl ${panelShadow}`
         }`}
       >
         <div className="relative overflow-hidden rounded-[inherit]">
@@ -184,7 +236,9 @@ export function DifficultyRuler({
             >
               <span className="flex items-center gap-1.5 font-extrabold text-[var(--fg)] whitespace-nowrap">
                 <SlidersHorizontal className="h-3 w-3 opacity-75" />
-                <span className="font-mono-num">{profile.tierCode}</span>
+                <span className="font-mono-num" style={{ color: tierColor }}>
+                  {profile.tierCode}
+                </span>
                 <span>{profile.shortLabel}</span>
               </span>
 
@@ -196,37 +250,43 @@ export function DifficultyRuler({
                     className="w-[3px] rounded-[1px] transition-opacity"
                     style={{
                       height: `${5 + bar * 1.6}px`,
-                      backgroundColor: 'var(--fg)',
-                      opacity: bar <= profile.tierIndex ? 0.95 : 0.16,
+                      backgroundColor: bar <= profile.tierIndex ? tierColor : 'var(--fg)',
+                      opacity: bar <= profile.tierIndex ? 0.96 : 0.18,
                     }}
                   />
                 ))}
               </span>
 
-              <span className="font-mono-num rounded-full bg-[var(--inv-bg)] px-2 py-0.5 text-[10px] font-bold text-[var(--inv-fg)]">
+              <span
+                className="font-mono-num rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
+                style={{ backgroundColor: tierColor }}
+              >
                 {String(profile.value).padStart(3, '0')}
               </span>
             </button>
           ) : (
             <div className="px-3.5 py-2.5">
-              {/* 顶行：档位代码 + 5 格强度指示 + 实时速度/跑道参数 + 收起 */}
+              {/* 顶行：档位代码 + 5 格强度指示 + 实时速度/得分倍率参数 + 收起 */}
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono-num shrink-0 rounded-md bg-[var(--inv-bg)] px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[var(--inv-fg)]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black tracking-wider text-white"
+                    style={{ backgroundColor: tierColor }}
+                  >
                     {profile.tierCode}
                   </span>
                   <span className="font-extrabold tracking-[0.03em] text-[var(--fg)] whitespace-nowrap">
                     {profile.tierLabel}
                   </span>
-                  <span className="flex items-end gap-[2px] shrink-0" aria-hidden="true">
+                  <span className="flex shrink-0 items-end gap-[2px]" aria-hidden="true">
                     {[1, 2, 3, 4, 5].map((bar) => (
                       <span
                         key={bar}
                         className="w-[3px] rounded-[1px]"
                         style={{
                           height: `${5 + bar * 1.6}px`,
-                          backgroundColor: 'var(--fg)',
-                          opacity: bar <= profile.tierIndex ? 0.95 : 0.16,
+                          backgroundColor: bar <= profile.tierIndex ? tierColor : 'var(--fg)',
+                          opacity: bar <= profile.tierIndex ? 0.96 : 0.18,
                         }}
                       />
                     ))}
@@ -236,7 +296,7 @@ export function DifficultyRuler({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <span className="font-mono-num text-[10px] font-bold text-[var(--muted)]">
                     {String(profile.value).padStart(3, '0')}
                   </span>
@@ -254,7 +314,7 @@ export function DifficultyRuler({
                 </div>
               </div>
 
-              {/* 剪辑时间轴刻尺交互轨（内含 5 档明显分区竖线） */}
+              {/* 剪辑时间轴刻尺交互轨（内含 5 档明显分区竖线与高辨识分档进度配色） */}
               <div
                 ref={trackRef}
                 role="slider"
@@ -271,23 +331,32 @@ export function DifficultyRuler({
                 onKeyDown={handleKeyDown}
                 className="relative h-8 w-full cursor-ew-resize touch-none select-none overflow-visible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border)]"
               >
-                <div className="absolute inset-x-0 top-2 bottom-0.5 overflow-hidden rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)]/75">
+                <div className="absolute inset-x-0 top-2 bottom-0.5 overflow-hidden rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)]">
+                  {/* 分档主题色实底柔和渐变填充，深浅背景都层次清晰 */}
                   <div
-                    className={`editor-hatch-fill absolute inset-y-0 left-0 opacity-[0.24] ${
+                    className={`absolute inset-y-0 left-0 ${
                       isDragging
                         ? ''
-                        : 'transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                        : 'transition-[width,background-color] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
-                    style={{ width: `${profile.value}%` }}
+                    style={{
+                      width: `${profile.value}%`,
+                      backgroundColor: tierColor,
+                      opacity: isDarkTheme ? 0.28 : 0.2,
+                    }}
                   />
 
+                  {/* 顶部高饱和分档进度线 */}
                   <div
-                    className={`absolute top-0 left-0 h-[2px] bg-[var(--fg)] ${
+                    className={`absolute top-0 left-0 h-[3px] ${
                       isDragging
                         ? ''
-                        : 'transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                        : 'transition-[width,background-color] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
-                    style={{ width: `${profile.value}%` }}
+                    style={{
+                      width: `${profile.value}%`,
+                      backgroundColor: tierColor,
+                    }}
                   />
 
                   {/* 5 档强视觉分界线（20% / 40% / 65% / 85%） */}
@@ -295,8 +364,12 @@ export function DifficultyRuler({
                     <span
                       key={pct}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 w-[1.5px] bg-[var(--fg)]/35"
-                      style={{ left: `${pct}%` }}
+                      className="pointer-events-none absolute inset-y-0 w-[1.5px]"
+                      style={{
+                        left: `${pct}%`,
+                        backgroundColor: 'var(--fg)',
+                        opacity: isDarkTheme ? 0.28 : 0.24,
+                      }}
                     />
                   ))}
 
@@ -312,8 +385,14 @@ export function DifficultyRuler({
                           className="block w-px shrink-0 transition-opacity duration-150"
                           style={{
                             height: isMajor ? '72%' : isMid ? '48%' : '28%',
-                            backgroundColor: 'var(--fg)',
-                            opacity: isMajor ? (passed ? 0.92 : 0.42) : passed ? 0.56 : 0.18,
+                            backgroundColor: passed ? tierColor : 'var(--fg)',
+                            opacity: passed
+                              ? isMajor
+                                ? 0.98
+                                : 0.72
+                              : isMajor
+                              ? 0.42
+                              : 0.22,
                           }}
                         />
                       );
@@ -331,20 +410,25 @@ export function DifficultyRuler({
                   style={{ left: `${profile.value}%` }}
                 >
                   <div
-                    className={`mx-auto flex h-3 w-3.5 items-center justify-center rounded-t-[3px] rounded-b-[5px] bg-[var(--inv-bg)] shadow-[0_2px_6px_rgba(0,0,0,0.28)] transition-transform duration-150 ${
+                    className={`mx-auto flex h-3 w-3.5 items-center justify-center rounded-t-[3px] rounded-b-[5px] shadow-[0_2px_8px_rgba(0,0,0,0.32)] transition-transform duration-150 ${
                       isDragging ? 'scale-125' : 'scale-100'
                     }`}
+                    style={{ backgroundColor: tierColor }}
                   >
-                    <span className="h-1 w-0.5 bg-[var(--inv-fg)]" />
+                    <span className="h-1 w-0.5 bg-white" />
                   </div>
-                  <div className="mx-auto h-[calc(100%-10px)] w-[2px] bg-[var(--fg)]" />
+                  <div
+                    className="mx-auto h-[calc(100%-10px)] w-[2px]"
+                    style={{ backgroundColor: tierColor }}
+                  />
                 </div>
               </div>
 
-              {/* 底部 5 档阶梯吸附按钮 */}
+              {/* 底部 5 档阶梯吸附按钮（深浅背景下文字均清晰可读） */}
               <div className="mt-1.5 grid grid-cols-5 gap-1">
                 {TIER_SNAPS.map((item) => {
                   const active = profile.tierIndex === item.tier;
+                  const btnAccent = getTierAccentColor(item.tier, isDarkTheme, softMode);
                   return (
                     <button
                       key={item.tier}
@@ -355,9 +439,10 @@ export function DifficultyRuler({
                       }}
                       className={`cursor-pointer rounded-md py-1 text-[10px] font-bold transition-all active:scale-95 ${
                         active
-                          ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)] shadow-[0_2px_8px_rgba(0,0,0,0.16)]'
-                          : 'bg-[var(--surface-subtle)]/70 text-[var(--muted)] hover:text-[var(--fg)]'
+                          ? 'text-white shadow-[0_2px_8px_rgba(0,0,0,0.22)]'
+                          : 'border border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--fg)]/75 hover:text-[var(--fg)]'
                       }`}
+                      style={active ? { backgroundColor: btnAccent } : undefined}
                     >
                       {item.label}
                     </button>
@@ -369,11 +454,13 @@ export function DifficultyRuler({
 
           {/* 底部自动收窄 / 自动隐藏极细倒计时进度条 */}
           {!isHidden && !isDragging && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/35">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/45">
               <div
                 key={`${visualState}-${timerKey}`}
-                className="h-full origin-left bg-[var(--fg)]/45"
+                className="h-full origin-left"
                 style={{
+                  backgroundColor: tierColor,
+                  opacity: 0.65,
                   animation: `rulerCountdown ${
                     isExpanded ? EXPANDED_IDLE_MS : NARROW_IDLE_MS
                   }ms linear forwards`,

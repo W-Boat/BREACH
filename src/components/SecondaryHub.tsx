@@ -56,6 +56,9 @@ interface SecondaryHubProps {
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
+  osDarkMode: boolean;
+  onToggleSoftMode: (enabled: boolean) => void;
+  onToggleAutoNightTheme: (enabled: boolean) => void;
   onReplayTutorial: () => void;
 }
 
@@ -104,6 +107,9 @@ export function SecondaryHub({
   onChangeTowerWidth,
   onChangePerkClaimMode,
   onChangeHudBuffLayout,
+  osDarkMode,
+  onToggleSoftMode,
+  onToggleAutoNightTheme,
   onReplayTutorial,
 }: SecondaryHubProps) {
   const visibleTabs = HUB_TABS.filter((tab) => {
@@ -258,6 +264,7 @@ export function SecondaryHub({
                 onBuyOrEquip={onBuyOrEquipSkin}
                 onUpdateTheme={onUpdateTheme}
                 onUploadOrbImage={onUploadOrbImage}
+                onToggleSoftMode={onToggleSoftMode}
               />
             )}
 
@@ -296,12 +303,17 @@ export function SecondaryHub({
                 towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
                 perkClaimMode={profile.perkClaimMode || 'manual'}
                 hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
+                softMode={profile.softMode === true}
+                autoNightTheme={profile.autoNightTheme !== false}
+                osDarkMode={osDarkMode}
                 onToggleMute={onToggleMute}
                 onChangeHaptic={onChangeHaptic}
                 onChangeTowerLength={onChangeTowerLength}
                 onChangeTowerWidth={onChangeTowerWidth}
                 onChangePerkClaimMode={onChangePerkClaimMode}
                 onChangeHudBuffLayout={onChangeHudBuffLayout}
+                onToggleSoftMode={onToggleSoftMode}
+                onToggleAutoNightTheme={onToggleAutoNightTheme}
                 onReplayTutorial={onReplayTutorial}
                 onClose={onClose}
               />

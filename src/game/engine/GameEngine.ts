@@ -2,6 +2,7 @@ import { SoundEngine } from '../audio/SoundEngine';
 import {
   getDifficultyProfile,
   getStageConfig,
+  isSkinAllowedInSoftMode,
   PHYSICS,
   RUN_PERKS,
   TWO_PI,
@@ -95,6 +96,7 @@ export class GameEngine {
   private towerLength = DEFAULT_TOWER_LENGTH;
   private towerWidth = DEFAULT_TOWER_WIDTH;
   private perkClaimMode: PerkClaimMode = 'manual';
+  private softMode = false;
 
   // Roguelike Perks (无尽破层局内三等分板面无缝强化)
   private activePerks: PerkId[] = [];
@@ -188,6 +190,7 @@ export class GameEngine {
     this.towerLength = initProfile.towerLength ?? DEFAULT_TOWER_LENGTH;
     this.towerWidth = initProfile.towerWidth ?? DEFAULT_TOWER_WIDTH;
     this.perkClaimMode = initProfile.perkClaimMode === 'auto' ? 'auto' : 'manual';
+    this.softMode = initProfile.softMode === true;
 
     this.resize();
   }
@@ -249,6 +252,10 @@ export class GameEngine {
 
   public setPerkClaimMode(mode: PerkClaimMode): void {
     this.perkClaimMode = mode === 'auto' ? 'auto' : 'manual';
+  }
+
+  public setSoftMode(enabled: boolean): void {
+    this.softMode = enabled;
   }
 
   public setDifficulty(level: number): void {
@@ -691,8 +698,10 @@ export class GameEngine {
   }
 
   private addScreenShake(mag: number, duration: number): void {
-    this.shakeMag = Math.max(this.shakeMag, mag);
-    this.shakeTime = Math.max(this.shakeTime, duration);
+    const effMag = this.softMode ? mag * 0.22 : mag;
+    const effDur = this.softMode ? duration * 0.58 : duration;
+    this.shakeMag = Math.max(this.shakeMag, effMag);
+    this.shakeTime = Math.max(this.shakeTime, effDur);
   }
 
   private spawnFloatText(text: string, x: number, y: number, large = false): void {
@@ -736,9 +745,12 @@ export class GameEngine {
     const towerW = this.getTowerW();
     const halfW = towerW * 0.5;
     const screenY = this.getSurfaceY() + (slab.index * PHYSICS.SLAB_PITCH - this.camY);
-    const count = isOverdrive ? 14 : 9;
+    const count = this.softMode ? (isOverdrive ? 6 : 4) : isOverdrive ? 14 : 9;
 
-    const fx = this.loadout.fx;
+    const fx =
+      this.softMode && !isSkinAllowedInSoftMode('fx', this.loadout.fx)
+        ? 'blocks'
+        : this.loadout.fx;
     const shape: ShardParticle['shape'] =
       fx === 'shards'
         ? 'tri'
@@ -760,7 +772,7 @@ export class GameEngine {
         ? 'lightning'
         : 'rect';
 
-    if (fx === 'ink' || fx === 'rings' || fx === 'lightning') {
+    if (!this.softMode && (fx === 'ink' || fx === 'rings' || fx === 'lightning')) {
       this.spawnRipple(
         slab.index * PHYSICS.SLAB_PITCH,
         towerW * 0.68,
@@ -769,26 +781,29 @@ export class GameEngine {
       );
     }
 
+    const speedScale = this.softMode ? 0.62 : 1.0;
+
     for (let i = 0; i < count; i++) {
       const frac = (i + 0.5) / count;
       const x = cx - halfW + frac * towerW;
       const side = frac < 0.5 ? -1 : 1;
       const spread = Math.abs(frac - 0.5) * 2 + 0.25;
-      const speedX = side * (140 + Math.random() * 260) * spread * (isOverdrive ? 1.4 : 1.0);
-      const speedY = -(90 + Math.random() * 210) * (isOverdrive ? 1.25 : 1.0);
+      const speedX =
+        side * (140 + Math.random() * 260) * spread * (isOverdrive ? 1.4 : 1.0) * speedScale;
+      const speedY = -(90 + Math.random() * 210) * (isOverdrive ? 1.25 : 1.0) * speedScale;
 
       this.shards.push({
         x,
         y: screenY + PHYSICS.SLAB_HEIGHT * 0.5,
         vx: speedX,
         vy: speedY,
-        w: 10 + Math.random() * 16,
-        h: 6 + Math.random() * 10,
-        angle: fx === 'glitch' ? 0 : (Math.random() - 0.5) * 0.7,
-        vAngle: fx === 'glitch' ? 0 : side * (4 + Math.random() * 10),
+        w: this.softMode ? 8 + Math.random() * 9 : 10 + Math.random() * 16,
+        h: this.softMode ? 5 + Math.random() * 6 : 6 + Math.random() * 10,
+        angle: fx === 'glitch' ? 0 : (Math.random() - 0.5) * 0.5,
+        vAngle: fx === 'glitch' ? 0 : side * (this.softMode ? 2 + Math.random() * 4 : 4 + Math.random() * 10),
         life: 0,
-        maxLife: 0.52 + Math.random() * 0.3,
-        hatched: Math.random() < 0.26,
+        maxLife: this.softMode ? 0.34 + Math.random() * 0.16 : 0.52 + Math.random() * 0.3,
+        hatched: this.softMode ? false : Math.random() < 0.26,
         shape,
       });
     }
@@ -826,7 +841,7 @@ export class GameEngine {
       const slab = this.slabs[this.activeIndex];
       if (!slab || this.isPerkSlab(slab)) break;
       this.depth += 1;
-      this.score += this.applyScoreMult(2);
+      this.score += this.applyScoreMult(15);
       this.spawnSlabShards(slab, true);
       this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.54, 2.4, 'overdrive');
       this.activeIndex += 1;
@@ -920,13 +935,14 @@ export class GameEngine {
     }
 
     if (dangerImminent) {
-      const scoreBonus = this.hasPerk('edge_dancer') ? 4 : 3;
+      const scoreBonus = this.hasPerk('edge_dancer') ? 32 : 22;
+      const earnedBonus = this.applyScoreMult(scoreBonus);
       const chargeBonus = this.hasPerk('edge_dancer') ? 0.25 : 0.14;
       const shieldReq = this.hasPerk('aegis_loop') ? 2 : PHYSICS.NEAR_MISS_FOR_SHIELD;
 
       this.nearMissCount += 1;
       this.nearMissForShield += 1;
-      this.score += this.applyScoreMult(scoreBonus);
+      this.score += earnedBonus;
       this.nearMissCooldown = 0.38;
       this.nearMissFlash = 1.0;
       this.slowMoTimer = Math.max(this.slowMoTimer, 0.24); // 极爽微子弹时间！
@@ -943,16 +959,20 @@ export class GameEngine {
         this.sound.playShieldDeflect();
         this.spawnFloatText('凝聚护盾', cx, orbScreenY - 38, true);
       } else {
-        this.spawnFloatText(`刀尖擦边 +${scoreBonus}`, cx + 56, orbScreenY - 14, false);
+        this.spawnFloatText(`刀尖擦边 +${earnedBonus}`, cx + 56, orbScreenY - 14, false);
       }
       this.spawnRipple(this.orbY, 54, 1.9, 'shield');
     }
   }
 
   private applyScoreMult(base: number): number {
-    const diffMult = getDifficultyProfile(this.difficulty).rewardMult;
+    // 首次教学热身局固定按 1.0× 计分，保持 500 分热身目标直观稳定
+    if (this.isTutorialRun) {
+      return Math.max(1, Math.round(base));
+    }
+    const diffMult = getDifficultyProfile(this.difficulty).scoreMult;
     const perkMult = this.hasPerk('greed_multiplier') ? 1.6 : 1.0;
-    return Math.round(base * diffMult * perkMult);
+    return Math.max(1, Math.round(base * diffMult * perkMult));
   }
 
   private activatePerkFromSlab(slab: Slab, slotIdx: number, autoClaim = false): void {
@@ -981,13 +1001,15 @@ export class GameEngine {
     this.combo += 1;
     this.smashedThisHold += 1;
 
-    let points = this.isOverdrive ? 2 : 1;
-    if (isCrit) points += this.hasPerk('apex_magnet') ? 7 : 3;
-    if (hitType === 'star') points += 6;
-    if (hitType === 'gate') points += this.hasPerk('needle_sniper') ? 18 : 8;
-    if (hitType === 'armor') points += this.hasPerk('armor_breaker') ? 3 : 2;
-    if (hitType === 'gear' && this.hasPerk('gear_master')) points += 5;
-    if (this.hasPerk('flow_surge') && this.combo >= 8) points += 2;
+    // 与难度倍率直接挂钩的精细计分体系：基准层分 + 连击递进 + 机关/重砸爆发，再乘以难度 scoreMult
+    let points = this.isOverdrive ? 18 : 10;
+    points += Math.min(12, Math.floor(this.combo / 4) * 2);
+    if (isCrit) points += this.hasPerk('apex_magnet') ? 38 : 20;
+    if (hitType === 'star') points += 40;
+    if (hitType === 'gate') points += this.hasPerk('needle_sniper') ? 110 : 60;
+    if (hitType === 'armor') points += this.hasPerk('armor_breaker') ? 24 : 14;
+    if (hitType === 'gear' && this.hasPerk('gear_master')) points += 32;
+    if (this.hasPerk('flow_surge') && this.combo >= 8) points += 12;
 
     this.score += this.applyScoreMult(points);
     if (this.combo > this.maxCombo) {
@@ -1019,11 +1041,12 @@ export class GameEngine {
         this.slowMoTimer = Math.max(this.slowMoTimer, PHYSICS.SLOWMO_DURATION * 1.2);
       }
       this.sound.playStarHit();
+      const gateEarned = this.applyScoreMult(this.hasPerk('needle_sniper') ? 110 : 60);
       if (this.hasPerk('needle_sniper')) {
-        this.spawnFloatText('穿针大师 +18', cx, surfaceY - 46, true);
+        this.spawnFloatText(`穿针大师 +${gateEarned}`, cx, surfaceY - 46, true);
         this.addOverdriveCharge(0.55);
       } else {
-        this.spawnFloatText('穿针引线 +8', cx, surfaceY - 46, true);
+        this.spawnFloatText(`穿针引线 +${gateEarned}`, cx, surfaceY - 46, true);
         this.addOverdriveCharge(0.36);
       }
     } else if (hitType === 'gear') {
@@ -1067,8 +1090,8 @@ export class GameEngine {
     }
 
     this.spawnSlabShards(slab, this.isOverdrive || isCrit);
-    this.depthPulse = 1.0;
-    this.impactFlash = 1.0;
+    this.depthPulse = this.softMode ? 0.45 : 1.0;
+    this.impactFlash = this.softMode ? 0.24 : 1.0;
 
     // 每次破层触发立体冲击波涟漪（按击中类型分层强化！）
     const slabSurfaceY = slab.index * PHYSICS.SLAB_PITCH;
@@ -1758,6 +1781,17 @@ export class GameEngine {
       ? resolveImpactSegment(activeSlab, this.elapsed).type
       : 'safe';
 
+    const effectiveLoadout: EquippedLoadout = this.softMode
+      ? {
+          ...this.loadout,
+          orb: isSkinAllowedInSoftMode('orb', this.loadout.orb) ? this.loadout.orb : 'classic',
+          fx: isSkinAllowedInSoftMode('fx', this.loadout.fx) ? this.loadout.fx : 'blocks',
+          tower: isSkinAllowedInSoftMode('tower', this.loadout.tower)
+            ? this.loadout.tower
+            : 'hatch',
+        }
+      : this.loadout;
+
     this.renderer.render(this.ctx, {
       vw: this.vw,
       vh: this.vh,
@@ -1800,9 +1834,10 @@ export class GameEngine {
       shards: this.shards,
       ripples: this.ripples,
       floatTexts: this.floatTexts,
-      loadout: this.loadout,
+      loadout: effectiveLoadout,
       towerLength: this.towerLength,
       towerWidth: this.towerWidth,
+      softMode: this.softMode,
     });
   }
 }

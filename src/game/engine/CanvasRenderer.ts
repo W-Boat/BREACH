@@ -102,6 +102,7 @@ export interface RenderState {
   loadout: EquippedLoadout;
   towerLength: number;
   towerWidth: number;
+  softMode?: boolean;
 }
 
 export const DEFAULT_TOWER_LENGTH = 65;
@@ -165,10 +166,22 @@ function getCachedOrbImage(dataUrl: string | null): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-/** 根据主题和狂热反色状态解析渲染色板 */
-function resolvePalette(theme: CustomThemeConfig | undefined, isOverdrive: boolean) {
+/** 根据主题、狂热反色与柔和模式状态解析渲染色板 */
+function resolvePalette(
+  theme: CustomThemeConfig | undefined,
+  isOverdrive: boolean,
+  softMode = false
+) {
   const t = theme || DEFAULT_THEME;
   if (isOverdrive) {
+    // 柔和模式下不执行高刺激全屏反色频闪，保留清爽底色并以柔和强调色提示狂热穿透
+    if (softMode) {
+      return {
+        bg: t.bg,
+        fg: t.fg,
+        hazard: t.fg,
+      };
+    }
     return {
       bg: t.fg,
       fg: t.bg,
@@ -189,7 +202,8 @@ function resolvePalette(theme: CustomThemeConfig | undefined, isOverdrive: boole
 export class CanvasRenderer {
   public render(ctx: CanvasRenderingContext2D, s: RenderState): void {
     const { vw, vh } = s;
-    const palette = resolvePalette(s.loadout.theme, s.isOverdrive);
+    const isSoft = Boolean(s.softMode);
+    const palette = resolvePalette(s.loadout.theme, s.isOverdrive, isSoft);
     const bgColor = palette.bg;
     const fgColor = palette.fg;
     const hazardColor = palette.hazard;
@@ -198,13 +212,23 @@ export class CanvasRenderer {
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, vw, vh);
 
-    // 擦边触发时的锐利横向闪光切线
+    // 柔和模式狂热期间，仅展示极轻盈的四周柔光框代替刺眼全屏反色
+    if (isSoft && s.isOverdrive && s.phase === 'PLAYING') {
+      ctx.save();
+      ctx.strokeStyle = fgColor;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, vw - 8, vh - 8);
+      ctx.restore();
+    }
+
+    // 擦边触发时的横向切线（柔和模式下显著淡化防刺眼）
     if (s.nearMissFlash > 0.02) {
       const surfaceY = getSurfaceScreenY(vh, vw, s.towerLength);
       ctx.save();
       ctx.strokeStyle = fgColor;
-      ctx.globalAlpha = s.nearMissFlash * 0.55;
-      ctx.lineWidth = 2;
+      ctx.globalAlpha = s.nearMissFlash * (isSoft ? 0.18 : 0.55);
+      ctx.lineWidth = isSoft ? 1.5 : 2;
       ctx.beginPath();
       ctx.moveTo(0, surfaceY);
       ctx.lineTo(vw, surfaceY);
