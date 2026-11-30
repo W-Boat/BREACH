@@ -4,8 +4,7 @@ export interface DateInfo {
   display: string;
 }
 
-export function getTodayInfo(): DateInfo {
-  const now = new Date();
+export function getTodayInfo(now = new Date()): DateInfo {
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');

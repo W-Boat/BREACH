@@ -31,6 +31,10 @@ export class TowerGenerator {
   private readonly stageNumber: number;
   private readonly isTutorial: boolean;
   private readonly difficulty: number;
+  private readonly runwayDrift: number;
+  private readonly runwayStretch: number;
+  private readonly runwayStarOffset: number;
+  private readonly runwaySpeedScale: number;
 
   private nextIndex = 0;
   private prevSafeMid = 0;
@@ -52,8 +56,12 @@ export class TowerGenerator {
     this.mode = mode;
     this.stageNumber = stageNumber;
     this.isTutorial = isTutorial;
-    this.difficulty = Math.max(0, Math.min(100, Math.round(difficulty)));
+    this.difficulty = mode === 'daily' ? 25 : Math.max(0, Math.min(100, Math.round(difficulty)));
     this.prevSafeMid = this.rng() * TWO_PI;
+    this.runwayDrift = (this.rng() < 0.5 ? -1 : 1) * (0.7 + this.rng() * 0.5);
+    this.runwayStretch = Math.floor(this.rng() * 5) - 2;
+    this.runwayStarOffset = Math.floor(this.rng() * 5) - 2;
+    this.runwaySpeedScale = 0.88 + this.rng() * 0.24;
   }
 
   public nextSlab(): Slab {
@@ -89,9 +97,10 @@ export class TowerGenerator {
     }
 
     const diff = getDifficultyProfile(this.difficulty);
-    const runwayLayers = this.mode === 'stage'
+    const baseRunway = this.mode === 'stage'
       ? Math.min(diff.easyRunwayLayers, 6)
       : diff.easyRunwayLayers;
+    const runwayLayers = baseRunway > 0 ? Math.max(2, baseRunway + this.runwayStretch) : 0;
 
     // 畅爽 / 简单 / 进阶起步：根据档位安排体感差异极大的速度与直穿宽裕度
     if (runwayLayers > 0 && i < runwayLayers) {
@@ -101,12 +110,12 @@ export class TowerGenerator {
           : diff.tierIndex === 2
           ? 0.74
           : 0.56;
-      const safeSpan = safeRatio * TWO_PI;
+      const safeSpan = (safeRatio + (this.rng() - 0.5) * 0.07) * TWO_PI;
       const baseSpeed =
         (diff.tierIndex === 1 ? 0.62 : diff.tierIndex === 2 ? 1.15 : 1.72) *
-        (this.mode === 'blitz' ? 1.12 : 1);
+        (this.mode === 'blitz' ? 1.12 : 1) * this.runwaySpeedScale * Math.sign(this.runwayDrift);
       // 紧贴正前方对齐并伴随轻盈顺势螺旋，长按即可一口气连破
-      const drift = i * (diff.tierIndex === 1 ? 0.025 : diff.tierIndex === 2 ? 0.048 : 0.08);
+      const drift = i * this.runwayDrift * (diff.tierIndex === 1 ? 0.025 : diff.tierIndex === 2 ? 0.048 : 0.08);
       const angle = normalizeAngle(-safeSpan * 0.52 + drift);
       this.prevSafeMid = normalizeAngle(angle + safeSpan * 0.5);
 
@@ -115,7 +124,7 @@ export class TowerGenerator {
         { start: safeSpan, end: TWO_PI, type: 'hazard' },
       ];
 
-      if (i > 2 && i === Math.floor(runwayLayers * 0.55)) {
+      if (i === Math.max(3, Math.floor(runwayLayers * 0.55) + this.runwayStarOffset)) {
         segments = this.injectSegment(segments, 'star', 0.26);
       }
 
@@ -138,7 +147,7 @@ export class TowerGenerator {
       const hSpan = hRatio * TWO_PI;
       const safeSpan = TWO_PI - hSpan;
       this.prevSafeMid = safeSpan * 0.5;
-      const spd = 1.65 * diff.speedMult;
+      const spd = 1.65 * diff.speedMult * this.runwaySpeedScale * Math.sign(this.runwayDrift);
       const segments =
         diff.tierIndex === 5
           ? this.buildTripleHazard(Math.min(0.25, hRatio * 0.34) * TWO_PI)
@@ -154,7 +163,7 @@ export class TowerGenerator {
         baseSpeed: spd,
         currentVel: spd,
         modType: diff.tierIndex === 5 ? 'pulse' : 'steady',
-        modPhase: 0,
+        modPhase: this.rng() * TWO_PI,
         breatheAmp: diff.tierIndex === 5 ? 0.22 : diff.tierIndex === 4 ? 0.12 : 0,
         breatheSpeed: diff.tierIndex === 5 ? 3.8 : diff.tierIndex === 4 ? 2.6 : 0,
         segments,
@@ -486,18 +495,20 @@ export class TowerGenerator {
       return this.buildAdvancedSlab(index, mode);
     }
     const rhythm = mode === 'rhythm';
-    const safeEnd = mode === 'bank' ? TWO_PI * (index < 4 ? 0.91 : 0.76) : TWO_PI * 0.84;
-    const middle = safeEnd / 2;
+    const variation = (this.rng() - 0.5) * 0.12;
+    const safeEnd = TWO_PI * ((mode === 'bank' ? (index < 4 ? 0.91 : 0.76) : 0.84) + variation);
+    const middle = safeEnd * (mode === 'resonance' ? 0.4 + this.rng() * 0.2 : 0.5);
+    const greenFirst = index === 0 || this.rng() < 0.5;
     const segments: SlabSegment[] = mode === 'resonance'
       ? [
-          { start: 0, end: middle, type: 'safe', color: 'green' },
-          { start: middle, end: safeEnd, type: 'safe', color: 'blue' },
+          { start: 0, end: middle, type: 'safe', color: greenFirst ? 'green' : 'blue' },
+          { start: middle, end: safeEnd, type: 'safe', color: greenFirst ? 'blue' : 'green' },
         ]
       : [{ start: 0, end: safeEnd, type: rhythm ? 'armor' : 'safe', hp: rhythm ? 3 : undefined }];
     segments.push({ start: safeEnd, end: TWO_PI, type: 'hazard' });
-    const lead = index < 4 || rhythm;
+    const lead = index < 4;
     const angle = lead ? -middle * 0.7 : -safeEnd * (0.25 + this.rng() * 0.5);
-    const speed = rhythm ? 0 : (0.72 + this.rng() * 0.23) * (index % 4 < 2 ? 1 : -1);
+    const speed = rhythm ? 0 : (0.65 + this.rng() * 0.48) * (index < 4 ? Math.sign(this.runwayDrift) : this.rng() < 0.5 ? 1 : -1);
     return {
       index,
       angle: normalizeAngle(angle),
@@ -516,15 +527,15 @@ export class TowerGenerator {
     const rule = mode === 'distortion' ? getDistortionRule(index) : 'normal';
     const coreDepth = mode === 'core' ? index % 18 : -1;
     const core = coreDepth === 15 ? 'head' : coreDepth > 15 ? 'body' : undefined;
-    const safeSpan = needle ? TWO_PI * NEEDLE_SAFE_RATIO : core ? TWO_PI * 0.23 : TWO_PI * 0.76;
-    const armor = core || rule === 'armor' || (mode === 'freeze' && index % 7 === 4)
-      || (mode === 'sonar' && index % 8 === 6);
+    const safeSpan = TWO_PI * (needle ? NEEDLE_SAFE_RATIO : core ? 0.19 + this.rng() * 0.08 : 0.68 + this.rng() * 0.16);
+    const armor = Boolean(core) || rule === 'armor' || (index >= 3 &&
+      ((mode === 'freeze' && this.rng() < 0.17) || (mode === 'sonar' && this.rng() < 0.12)));
     const segments: SlabSegment[] = [
       { start: 0, end: safeSpan, type: armor ? 'armor' : 'safe', hp: core ? BOSS_ARMOR : armor ? 3 : undefined,
         color: needle ? 'green' : undefined },
       { start: safeSpan, end: TWO_PI, type: 'hazard' },
     ];
-    if (mode === 'freeze' && index % 7 === 6) {
+    if (mode === 'freeze' && index >= 3 && !armor && this.rng() < 0.16) {
       const mid = safeSpan / 2;
       segments.splice(0, 1,
         { start: 0, end: mid - 0.2, type: 'safe' },
@@ -532,7 +543,8 @@ export class TowerGenerator {
         { start: mid + 0.2, end: safeSpan, type: 'safe' }
       );
     }
-    const speed = (needle ? 2.2 : core ? 1.15 : 0.7 + this.rng() * 0.35) * (index % 4 < 2 ? 1 : -1);
+    const speed = (needle ? 1.9 + this.rng() * 0.6 : core ? 1 + this.rng() * 0.3 : 0.65 + this.rng() * 0.55) *
+      (this.rng() < 0.5 ? 1 : -1);
     const aim = rule === 'reverse'
       ? safeSpan + (TWO_PI - safeSpan) * 0.55
       : safeSpan * (index === 0 || core ? 0.5 : 0.2 + this.rng() * 0.6);

@@ -108,6 +108,9 @@ export class GameEngine {
   private peakDropWindow = 0;
   private globalDir = 1; // 转向齿轮会翻转此值
   private difficulty = 25;
+  private selectedDifficulty = 25;
+  private dailyDate: string | undefined;
+  private dailyRotationScale = 1;
   private towerLength = DEFAULT_TOWER_LENGTH;
   private towerWidth = DEFAULT_TOWER_WIDTH;
   private perkClaimMode: PerkClaimMode = 'manual';
@@ -196,6 +199,7 @@ export class GameEngine {
   private shakeTime = 0;
   private shakeMag = 0;
   private depthPulse = 0;
+  private depthMilestoneAt = -Infinity;
   private impactFlash = 0;
   private lastBreachAt = -Infinity;
   private shieldDeflectedAt = -Infinity;
@@ -226,6 +230,7 @@ export class GameEngine {
     const initProfile = store.getProfile();
     this.loadout = initProfile.equipped;
     this.difficulty = initProfile.difficulty ?? 25;
+    this.selectedDifficulty = this.difficulty;
     this.towerLength = initProfile.towerLength ?? DEFAULT_TOWER_LENGTH;
     this.towerWidth = initProfile.towerWidth ?? DEFAULT_TOWER_WIDTH;
     this.perkClaimMode = initProfile.perkClaimMode === 'auto' ? 'auto' : 'manual';
@@ -336,13 +341,12 @@ export class GameEngine {
 
   public setDifficulty(level: number): void {
     const clamped = Math.max(0, Math.min(100, Math.round(level)));
-    if (this.difficulty === clamped) return;
-    this.difficulty = clamped;
-    // 开局前拖动剪辑难度条，立刻实时重生成预览塔身
-    if (!this.hasStartedAction && this.phase === 'PLAYING' && this.tutorialStep === 'OFF') {
-      this.startRun(this.mode, this.stageNumber, false);
-    } else {
-      this.emitHud(true);
+    if (this.selectedDifficulty === clamped) return;
+    this.selectedDifficulty = clamped;
+    if (this.mode === 'stage') {
+      this.startRun('stage', 1);
+    } else if (!this.hasStartedAction && this.phase === 'PLAYING' && this.tutorialStep === 'OFF') {
+      this.startRun(this.mode);
     }
   }
 
@@ -371,10 +375,11 @@ export class GameEngine {
   }
 
   public startRun(mode: GameMode = this.mode, stageNumber?: number, asTutorial = false): void {
+    this.difficulty = this.selectedDifficulty;
     this.mode = mode;
     if (mode === 'stage') {
       const profile = this.store.getProfile();
-      this.stageNumber = stageNumber ?? Math.max(1, profile.stats.highestStageCleared + 1);
+      this.stageNumber = stageNumber ?? profile.trialCleared + 1;
       const cfg = getStageConfig(this.stageNumber);
       this.stageTarget = cfg.targetDepth;
       this.stageName = `第 ${cfg.stage} 关 · ${cfg.name}`;
@@ -390,6 +395,10 @@ export class GameEngine {
     }
 
     const today = getTodayInfo();
+    this.dailyDate = mode === 'daily' ? today.iso : undefined;
+    this.dailyRotationScale = this.dailyDate
+      ? getDifficultyProfile(this.difficulty).speedMult / getDifficultyProfile(25).speedMult
+      : 1;
     this.bestDepth = this.store.getBestForMode(mode);
     this.prevBestAtRunStart = mode === 'stage' ? 0 : this.bestDepth;
     this.passedBestLine = false;
@@ -398,9 +407,7 @@ export class GameEngine {
     if (asTutorial) {
       this.runSeed = 20260888;
     } else if (mode === 'daily') {
-      this.runSeed = hashString(`BREACH-DAILY-V2-${today.iso}`);
-    } else if (mode === 'stage') {
-      this.runSeed = hashString(`BREACH-STAGE-V2-${this.stageNumber}`);
+      this.runSeed = hashString(`BREACH-DAILY-V3-${this.dailyDate}`);
     } else {
       const entropy =
         typeof crypto !== 'undefined' && crypto.getRandomValues
@@ -437,6 +444,7 @@ export class GameEngine {
     this.perkChargingSlot = -1;
 
     this.depth = 0;
+    this.depthMilestoneAt = -Infinity;
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -586,6 +594,9 @@ export class GameEngine {
     this.sound.ensureContext();
     if (this.isPausedByModal) return;
     if (this.phase !== 'PLAYING') return;
+    if (this.mode === 'daily' && !this.hasStartedAction && this.dailyDate !== getTodayInfo().iso) {
+      this.startRun('daily');
+    }
     if (this.mode === 'community') {
       this.sharedTower = this.store.getSharedTower();
       if (this.sharedTower.dug >= SHARED_TOWER_DEPTH) {
@@ -745,6 +756,7 @@ export class GameEngine {
         this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
         this.orbScaleX = 1.16;
         this.orbScaleY = 0.86;
+        this.playBounceSound(true);
         this.platform.vibrate('light');
       } else {
         this.orbVy = Math.min(this.orbVy, 180);
@@ -771,6 +783,7 @@ export class GameEngine {
   private reboundAfterFirstStrike(wasTapStrike: boolean, waitingForHold: boolean): void {
     if (this.phase !== 'PLAYING' || (!wasTapStrike && !waitingForHold)) return;
     this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+    if (this.mode !== 'rhythm') this.playBounceSound(true);
     if (wasTapStrike) {
       this.pendingTapStrike = false;
       this.combo = 0;
@@ -1045,7 +1058,7 @@ export class GameEngine {
       if (this.phase !== 'PLAYING') break;
       const slab = this.slabs[this.activeIndex];
       if (!slab || this.isPerkSlab(slab)) break;
-      this.depth += 1;
+      this.advanceDepth();
       this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
       this.spawnSlabShards(slab, true);
@@ -1181,6 +1194,12 @@ export class GameEngine {
     return Math.max(1, Math.round(base * diffMult * perkMult));
   }
 
+  private playBounceSound(characterOnly = false): void {
+    const { orb } = this.loadout;
+    if (orb === 'slime' || orb === 'dafeiyu') void this.sound.playCharacterBounce(orb);
+    else if (!characterOnly) this.sound.playBounce();
+  }
+
   private activatePerkFromSlab(slab: Slab, slotIdx: number, autoClaim = false): void {
     this.ensurePerkChoicesAssigned();
     const chosen = slab.perkChoices?.[slotIdx];
@@ -1203,7 +1222,7 @@ export class GameEngine {
   }
 
   private smashActiveSlab(slab: Slab, hitType: SegmentType, isCrit: boolean): void {
-    this.depth += 1;
+    this.advanceDepth();
     this.combo += 1;
     this.smashedThisHold += 1;
 
@@ -1460,6 +1479,7 @@ export class GameEngine {
       stageNumber: this.stageNumber,
       stageTarget: this.stageTarget,
       stageCleared: true,
+      difficulty: this.difficulty,
       runSeed: this.runSeed,
       depth: this.depth,
       score: this.score,
@@ -1666,8 +1686,14 @@ export class GameEngine {
     this.sound.playSonar();
   }
 
-  private breakSpecialLayer(slab: Slab): void {
+  private advanceDepth(): void {
+    const previousDigits = Math.max(3, String(this.depth).length);
     this.depth += 1;
+    if (String(this.depth).length > previousDigits) this.depthMilestoneAt = this.elapsed;
+  }
+
+  private breakSpecialLayer(slab: Slab): void {
+    this.advanceDepth();
     this.bestDepth = Math.max(this.bestDepth, this.depth);
     this.activeIndex += 1;
     this.ensureSlabsAhead();
@@ -1821,6 +1847,8 @@ export class GameEngine {
       stageNumber: this.stageNumber,
       stageTarget: this.stageTarget,
       stageCleared: false,
+      difficulty: this.difficulty,
+      dailyDate: this.dailyDate,
       runSeed: this.runSeed,
       depth: this.depth,
       score: this.score,
@@ -1968,7 +1996,8 @@ export class GameEngine {
     }
 
     // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
-    this.elapsed += dt;
+    const awaitingDailyInput = this.mode === 'daily' && !this.hasStartedAction;
+    if (!awaitingDailyInput) this.elapsed += dt;
     if (this.rule === 'release' && this.isHolding) return;
     if (this.mode === 'freeze' && this.hasStartedAction && this.timeRate < 1 && this.elapsed >= this.nextHeartbeatAt) {
       this.nextHeartbeatAt = this.elapsed + 1.2;
@@ -1976,10 +2005,10 @@ export class GameEngine {
     }
     const worldDt = dt * this.timeRate * (this.mode === 'core' && this.slowMoTimer > 0 ? 0.55 : 1);
     const slowFactor = this.slowMoTimer > 0 ? PHYSICS.SLOWMO_FACTOR : 1;
-    const rotEnd = Math.min(this.slabs.length, this.activeIndex + 30);
+    const rotEnd = awaitingDailyInput ? this.activeIndex : Math.min(this.slabs.length, this.activeIndex + 30);
     for (let i = this.activeIndex; i < rotEnd; i++) {
       const slab = this.slabs[i];
-      slab.currentVel = computeSlabVelocity(slab, this.elapsed, slowFactor, this.globalDir);
+      slab.currentVel = computeSlabVelocity(slab, this.elapsed, slowFactor * this.dailyRotationScale, this.globalDir);
       slab.angle = normalizeAngle(slab.angle + slab.currentVel * worldDt);
     }
 
@@ -2108,7 +2137,7 @@ export class GameEngine {
             this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
             this.orbScaleX = 1.24;
             this.orbScaleY = 0.78;
-            this.sound.playBounce();
+            this.playBounceSound();
             this.platform.vibrate('light');
             this.spawnRipple(surfaceWorldY, 46, 1.8, 'bounce');
             this.emitHud(true);
@@ -2217,7 +2246,7 @@ export class GameEngine {
         this.orbScaleX = 1.28;
         this.orbScaleY = 0.74;
         if (this.mode !== 'rhythm') {
-          this.sound.playBounce();
+          this.playBounceSound();
           this.platform.vibrate('light');
         }
         this.spawnRipple(surfaceWorldY, 44, 1.7, 'bounce');
@@ -2287,6 +2316,8 @@ export class GameEngine {
       shakeTime: this.shakeTime,
       shakeMag: this.shakeMag,
       depthPulse: this.depthPulse,
+      depthMilestoneAt: this.depthMilestoneAt,
+      bestDepth: this.bestDepth,
       shards: this.shards,
       ripples: this.ripples,
       floatTexts: this.floatTexts,

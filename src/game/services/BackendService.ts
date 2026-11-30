@@ -1,4 +1,4 @@
-import { getRankTitle } from '../config';
+import { getDifficultyProfile, getRankTitle } from '../config';
 import { createPRNG, getTodayInfo, hashString } from '../prng';
 import type {
   BackendAdapter,
@@ -7,6 +7,8 @@ import type {
   PlayerProfile,
   RunRecord,
 } from '../types';
+
+import { compareScores } from './RankedResults';
 
 const RIVAL_NAMES = [
   '白昼节拍',
@@ -36,12 +38,13 @@ const RIVAL_NAMES = [
  * 根据模式与当日日期生成确定性对手榜，并将玩家真实成绩动态插入排序。
  */
 export class LocalBackendAdapter implements BackendAdapter {
-  public readonly modeLabel = '本地榜单（预留云端接口）';
+  public readonly modeLabel = '本地模拟榜';
   public readonly isRemote = false;
 
   public async fetchLeaderboard(
     mode: GameMode,
-    profile: PlayerProfile
+    profile: PlayerProfile,
+    difficulty?: number
   ): Promise<LeaderboardEntry[]> {
     const today = getTodayInfo();
     const seedKey =
@@ -49,6 +52,8 @@ export class LocalBackendAdapter implements BackendAdapter {
         ? `LB-DAILY-${today.iso}`
         : `LB-SEASON-${mode}-${today.iso.slice(0, 7)}`;
     const rng = createPRNG(hashString(seedKey));
+    const difficultyLevels = [8, 25, 52, 74, 93];
+    if (!difficultyLevels.includes(profile.difficulty)) difficultyLevels[1] = profile.difficulty;
 
     // 生成 18 位具有层次感的对手成绩
     const entries: Omit<LeaderboardEntry, 'rank'>[] = [];
@@ -75,7 +80,10 @@ export class LocalBackendAdapter implements BackendAdapter {
       }
 
       const maxCombo = Math.max(4, Math.min(depth, Math.floor(depth * (0.28 + rng() * 0.35))));
-      const score = Math.floor(depth * (1.3 + rng() * 0.65) + maxCombo * 1.4);
+      const level = difficultyLevels[i % difficultyLevels.length];
+      const baseScore = depth * (mode === 'stage' ? 70 : 13 + rng() * 7) + maxCombo * 5;
+      const score = Math.round(baseScore * getDifficultyProfile(level).scoreMult);
+      if (difficulty !== undefined && level !== difficulty) continue;
 
       entries.push({
         playerId: `rival_${mode}_${i}`,
@@ -83,36 +91,33 @@ export class LocalBackendAdapter implements BackendAdapter {
         title: mode === 'stage' ? `第 ${depth} 关` : getRankTitle(depth),
         depth,
         score,
+        difficulty: level,
         maxCombo,
         isSelf: false,
       });
     }
 
-    // 注入玩家自身真实成绩
-    const selfDepth =
-      mode === 'daily'
-        ? profile.stats.dailyBestDate === today.iso
-          ? profile.stats.dailyBestDepth
-          : 0
-        : mode === 'stage'
-        ? profile.stats.highestStageCleared
-        : profile.stats.bestDepthByMode[mode];
+    const best = Object.values(profile.leaderboardBests)
+      .filter((result) => result.mode === mode &&
+        (difficulty === undefined || result.difficulty === difficulty) &&
+        (mode !== 'daily' || result.date === today.iso))
+      .sort(compareScores)[0];
 
-    const bestModeRun = profile.recentRuns
-      .filter((r) => r.mode === mode)
-      .sort((a, b) => b.depth - a.depth || b.score - a.score)[0];
+    if (best) {
+      const { depth, score, maxCombo, difficulty: level } = best;
+      entries.push({
+        playerId: profile.playerId,
+        nickname: profile.nickname,
+        title: mode === 'stage' ? `第 ${depth} 关` : getRankTitle(depth),
+        depth,
+        score,
+        maxCombo,
+        difficulty: level,
+        isSelf: true,
+      });
+    }
 
-    entries.push({
-      playerId: profile.playerId,
-      nickname: profile.nickname,
-      title: mode === 'stage' ? `第 ${selfDepth} 关` : getRankTitle(selfDepth),
-      depth: selfDepth,
-      score: bestModeRun ? bestModeRun.score : selfDepth * 2,
-      maxCombo: bestModeRun ? bestModeRun.maxCombo : profile.stats.bestCombo,
-      isSelf: true,
-    });
-
-    entries.sort((a, b) => b.depth - a.depth || b.score - a.score);
+    entries.sort(compareScores);
 
     return entries.map((item, idx) => ({
       ...item,
@@ -144,15 +149,19 @@ export class RemoteBackendAdapter implements BackendAdapter {
 
   public async fetchLeaderboard(
     mode: GameMode,
-    profile: PlayerProfile
+    profile: PlayerProfile,
+    difficulty?: number
   ): Promise<LeaderboardEntry[]> {
     try {
-      const res = await fetch(`${this.apiBase}/leaderboard?mode=${encodeURIComponent(mode)}`);
+      const params = new URLSearchParams({ mode });
+      if (difficulty !== undefined) params.set('difficulty', String(difficulty));
+      const res = await fetch(`${this.apiBase}/leaderboard?${params}`);
       if (!res.ok) throw new Error('Network error');
       const data = (await res.json()) as LeaderboardEntry[];
-      return data;
+      return data.filter((entry) => difficulty === undefined || entry.difficulty === difficulty)
+        .sort(compareScores).map((entry, index) => ({ ...entry, rank: index + 1 }));
     } catch {
-      return this.fallback.fetchLeaderboard(mode, profile);
+      return this.fallback.fetchLeaderboard(mode, profile, difficulty);
     }
   }
 

@@ -2,6 +2,12 @@ import type { PlatformBridge } from '../types';
 // Very Cute Cartoon Laughter by NicknameLarry (CC0)
 // https://freesound.org/people/NicknameLarry/sounds/513983/
 import naiwaLaughUrl from './naiwa-laugh.mp3';
+// Slime jump effect by KobatoGames (CC0)
+import slimeJumpUrl from './slime-jump.wav';
+// Hop by AIR-pixel (MIT)
+import dafeiyuHopUrl from './dafeiyu-hop.wav';
+
+const CHARACTER_BOUNCE_URLS = { slime: slimeJumpUrl, dafeiyu: dafeiyuHopUrl };
 
 /**
  * 零依赖 Web Audio 音效引擎
@@ -15,6 +21,8 @@ export class SoundEngine {
   private naiwaLaughBuffer: Promise<AudioBuffer | null> | null = null;
   private naiwaLaughSource: AudioBufferSourceNode | null = null;
   private lastNaiwaLaughAt = -Infinity;
+  private characterBounceBuffers: Partial<Record<keyof typeof CHARACTER_BOUNCE_URLS, Promise<AudioBuffer | null>>> = {};
+  private characterBounceSource: AudioBufferSourceNode | null = null;
   private platform: PlatformBridge;
 
   private readonly pentatonic = [
@@ -39,6 +47,8 @@ export class SoundEngine {
       this.stopOverdriveDrone();
       this.naiwaLaughSource?.stop();
       this.naiwaLaughSource = null;
+      this.characterBounceSource?.stop();
+      this.characterBounceSource = null;
     }
     this.platform.setStorage('breach_muted', this.muted ? '1' : '0');
     return this.muted;
@@ -140,6 +150,33 @@ export class SoundEngine {
       gain.disconnect();
     };
     this.naiwaLaughSource = source;
+    source.start();
+  }
+
+  public async playCharacterBounce(character: keyof typeof CHARACTER_BOUNCE_URLS): Promise<void> {
+    const ctx = this.ensureContext();
+    if (!ctx || this.characterBounceSource) return;
+    const sound = this.characterBounceBuffers[character] ??= fetch(CHARACTER_BOUNCE_URLS[character])
+      .then((response) => response.ok ? response.arrayBuffer() : null)
+      .then((data) => data ? ctx.decodeAudioData(data) : null)
+      .catch(() => null);
+    const buffer = await sound;
+    if (this.muted || this.characterBounceSource) return;
+    if (!buffer) {
+      this.playBounce();
+      return;
+    }
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = 0.3;
+    source.connect(gain).connect(ctx.destination);
+    source.onended = () => {
+      if (this.characterBounceSource === source) this.characterBounceSource = null;
+      source.disconnect();
+      gain.disconnect();
+    };
+    this.characterBounceSource = source;
     source.start();
   }
 

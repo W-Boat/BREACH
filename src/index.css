@@ -11,6 +11,7 @@
   --inv-bg: #203b3c;
   --inv-fg: #f1f6f4;
   --slab: #75b99f;
+  --slab-alt: #84afc7;
   --hazard: #ab4439;
   --hazard-bg: #f9dfda;
   --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
@@ -53,6 +54,68 @@ body,
   cursor: pointer;
 }
 
+.arcade-key {
+  border-width: 1px;
+  border-radius: 0.75rem;
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
+.arcade-key:hover {
+  filter: brightness(0.96);
+}
+
+.arcade-key:focus-visible {
+  outline: 2px solid var(--hazard);
+  outline-offset: 2px;
+}
+
+.arcade-key:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--fg) 24%, transparent);
+}
+
+.arcade-preview {
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--hairline) 1px, transparent 1px);
+  background-size: 7px 7px;
+  border-left: 1px solid var(--hairline);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .game-hub-backdrop {
+    animation: menu-fade-in 150ms ease-out both;
+  }
+
+  .game-hub-panel {
+    animation: menu-enter 240ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+  }
+
+  .game-hub-content {
+    animation: menu-fade-in 125ms ease-out both;
+  }
+
+  .game-hub-backdrop[data-closing='true'] {
+    animation: menu-fade-out 145ms ease-in both;
+  }
+
+  .game-hub-backdrop[data-closing='true'] .game-hub-panel {
+    animation: menu-exit 145ms ease-in both;
+  }
+}
+
+@keyframes menu-enter {
+  from { transform: translateY(14px); }
+  to { transform: translateY(0); }
+}
+
+@keyframes menu-exit {
+  from { transform: translateY(0); }
+  to { transform: translateY(10px); }
+}
+
+@keyframes menu-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes menu-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
 /* Crisp custom scrollbars for drawers */
 .mono-scroll::-webkit-scrollbar {
   width: 5px;
@@ -86,28 +149,6 @@ body,
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes tabSlideFromRight {
-  from {
-    opacity: 0;
-    transform: translateX(30px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes tabSlideFromLeft {
-  from {
-    opacity: 0;
-    transform: translateX(-30px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
   }
 }
 
@@ -288,14 +329,6 @@ body,
   animation: hubSheetIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.animate-tab-right {
-  animation: tabSlideFromRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-tab-left {
-  animation: tabSlideFromLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
 .animate-subtab-in {
   animation: subtabFadeIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -372,17 +405,6 @@ body,
     transparent 0%,
     rgba(10, 10, 10, 0.18) 50%,
     transparent 100%
-  );
-}
-
-/* 剪辑风格黑白斜纹填充 */
-.editor-hatch-fill {
-  background-image: repeating-linear-gradient(
-    -55deg,
-    var(--fg) 0px,
-    var(--fg) 1.5px,
-    transparent 1.5px,
-    transparent 6px
   );
 }
 
@@ -488,13 +510,13 @@ body,
 .new-best-numeral {
   background-image: linear-gradient(
     112deg,
-    #9e7010 0%,
-    #c69624 24%,
+    var(--result-depth-color, #9e7010) 0%,
+    var(--result-depth-color, #c69624) 24%,
     #f5d061 46%,
     #fff3b8 52%,
     #d4a62a 64%,
-    #a87914 84%,
-    #c69624 100%
+    var(--result-depth-color, #a87914) 84%,
+    var(--result-depth-color, #c69624) 100%
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;

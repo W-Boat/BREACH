@@ -73,6 +73,8 @@ export interface RenderState {
   phase: GamePhase;
   elapsed: number;
   depth: number;
+  bestDepth: number;
+  depthMilestoneAt: number;
   combo: number;
   stageNumber: number;
   stageTarget: number;
@@ -294,7 +296,9 @@ export class CanvasRenderer {
       ctx.font = '700 12px "JetBrains Mono", "Noto Sans SC", monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(`已破 ${String(s.depth).padStart(3, '0')} 层`, 0, barY + 8);
+      const depthText = `已破 ${String(s.depth).padStart(3, '0')} 层`;
+      ctx.fillText(depthText, 0, barY + 8);
+      drawDepthMilestone(ctx, depthText, 0, barY + 8, s);
       ctx.restore();
     } else if (s.mode === 'stage') {
       ctx.save();
@@ -327,6 +331,7 @@ export class CanvasRenderer {
       const curStr = String(s.depth).padStart(2, '0');
       const tgtStr = `/${String(s.stageTarget).padStart(2, '0')}`;
       ctx.fillText(curStr, -wmSize * 0.24, 0);
+      drawDepthMilestone(ctx, curStr, -wmSize * 0.24, 0, s, vw * 0.49);
       ctx.font = `500 ${Math.round(wmSize * 0.42)}px "JetBrains Mono", monospace`;
       ctx.fillText(tgtStr, wmSize * 0.62, wmSize * 0.18);
 
@@ -342,16 +347,31 @@ export class CanvasRenderer {
     } else {
       ctx.save();
       const pulseScale = 1 + s.depthPulse * 0.085;
-      const wmSize = Math.min(vw * 0.4, vh * 0.3, compactTop ? 132 : 220);
-      ctx.translate(cx, Math.max(68, surfaceY - (compactTop ? 10 : 18)));
+      const bigText = String(s.depth).padStart(3, '0');
+      const baseSize = Math.min(vw * 0.4, vh * 0.3, compactTop ? 132 : 220);
+      const centerY = Math.max(68, surfaceY - (compactTop ? 10 : 18));
+      const fontFamily = '"JetBrains Mono", "Plus Jakarta Sans", monospace';
+      ctx.font = `400 ${baseSize}px ${fontFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const maxWidth = vw * 0.88 / pulseScale;
+      const fit = Math.min(1, maxWidth / ctx.measureText(bigText).width);
+      ctx.font = `400 ${baseSize * fit}px ${fontFamily}`;
+      const topOfNumber = centerY - ctx.measureText(bigText).actualBoundingBoxAscent * pulseScale;
+
+      ctx.save();
+      ctx.fillStyle = fgColor;
+      ctx.globalAlpha = 0.34;
+      ctx.font = `700 ${vw < 420 ? 10 : 11}px ${fontFamily}`;
+      ctx.fillText(`MAX : ${String(s.bestDepth).padStart(3, '0')}`, cx, topOfNumber - 10, vw * 0.85);
+      ctx.restore();
+
+      ctx.translate(cx, centerY);
       ctx.scale(pulseScale, pulseScale);
       ctx.fillStyle = fgColor;
       ctx.globalAlpha = s.isOverdrive ? 0.12 : 0.075;
-      ctx.font = `400 ${wmSize}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const bigText = String(s.depth).padStart(3, '0');
       ctx.fillText(bigText, 0, 0);
+      drawDepthMilestone(ctx, bigText, 0, 0, s, maxWidth);
       ctx.restore();
     }
 
@@ -716,9 +736,9 @@ export class CanvasRenderer {
       }
 
       if (!blinkHidden) {
-        const showNaiwa = s.loadout.orb === 'naiwa';
-        const [pose, animationTime] = showNaiwa ? getNaiwaAction(s) : ['idle', s.elapsed] as const;
-        const contactOffset = showNaiwa ? (1 - s.orbScaleY) * PHYSICS.ORB_RADIUS : 0;
+        const showCharacter = s.loadout.orb === 'naiwa' || s.loadout.orb === 'slime' || s.loadout.orb === 'dafeiyu';
+        const [pose, animationTime] = showCharacter ? getOrbAction(s) : ['idle', s.elapsed] as const;
+        const contactOffset = showCharacter ? (1 - s.orbScaleY) * PHYSICS.ORB_RADIUS : 0;
         ctx.save();
         ctx.translate(cx, orbScreenY + contactOffset);
         ctx.scale(s.orbScaleX, s.orbScaleY);
@@ -728,7 +748,7 @@ export class CanvasRenderer {
           PHYSICS.ORB_RADIUS,
           fgColor,
           bgColor,
-          showNaiwa && isSoft ? 0 : animationTime,
+          showCharacter && isSoft ? 0 : animationTime,
           s.loadout.customOrbImage,
           topSlab ? Math.sign(topSlab.currentVel) : 1,
           pose
@@ -1184,6 +1204,41 @@ export class CanvasRenderer {
   }
 }
 
+function drawDepthMilestone(
+  ctx: CanvasRenderingContext2D,
+  digits: string,
+  x: number,
+  y: number,
+  state: RenderState,
+  maxWidth?: number
+): void {
+  const age = state.elapsed - state.depthMilestoneAt;
+  const duration = 1.05;
+  if (age < 0 || age >= duration) return;
+
+  const progress = age / duration;
+  const calm = state.softMode || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const width = Math.min(ctx.measureText(digits).width, maxWidth ?? Infinity);
+  ctx.save();
+  ctx.globalAlpha = (calm ? 0.65 : 0.91) * (1 - Math.pow(progress, 2.4));
+  if (calm) {
+    ctx.fillStyle = '#BF8A37';
+  } else {
+    const sweep = x - width * 0.85 + width * 1.7 * progress;
+    const gold = ctx.createLinearGradient(sweep - width * 0.36, y, sweep + width * 0.36, y);
+    gold.addColorStop(0, '#9B691B');
+    gold.addColorStop(0.33, '#E8B94E');
+    gold.addColorStop(0.53, '#FFF2B1');
+    gold.addColorStop(0.8, '#DDA53C');
+    gold.addColorStop(1, '#9B691B');
+    ctx.fillStyle = gold;
+    ctx.shadowColor = '#D7A13985';
+    ctx.shadowBlur = 8 * (1 - progress);
+  }
+  ctx.fillText(digits, x, y, maxWidth);
+  ctx.restore();
+}
+
 function roundRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1403,9 +1458,9 @@ export function drawHazardTexture(
   ctx.restore();
 }
 
-type NaiwaPose = 'idle' | 'bounce' | 'dive' | 'laugh' | 'overdrive' | 'shock' | 'look' | 'relief' | 'deflect' | 'celebrate';
+type OrbPose = 'idle' | 'bounce' | 'dive' | 'laugh' | 'overdrive' | 'shock' | 'look' | 'relief' | 'deflect' | 'celebrate';
 
-function getNaiwaAction(s: RenderState): readonly [NaiwaPose, number] {
+function getOrbAction(s: RenderState): readonly [OrbPose, number] {
   const sinceBreak = s.elapsed - s.lastBreachAt;
   const sinceDeflect = s.elapsed - s.shieldDeflectedAt;
   if (s.phase === 'HITSTOP') return ['shock', 0];
@@ -1433,9 +1488,11 @@ const NAIWA_ANIMATIONS = {
   relief: { row: 6, frames: 6, fps: 24 },
   deflect: { row: 7, frames: 5, fps: 14 },
   celebrate: { row: 1, frames: 4, fps: 8 },
-} satisfies Record<NaiwaPose, { row: number; frames: number; fps: number }>;
+} satisfies Record<OrbPose, { row: number; frames: number; fps: number }>;
 
 let naiwaSprite: HTMLImageElement | undefined;
+let slimeSprite: HTMLImageElement | undefined;
+let dafeiyuSprite: HTMLImageElement | undefined;
 
 function getNaiwaSprite(): HTMLImageElement {
   if (!naiwaSprite) {
@@ -1445,11 +1502,60 @@ function getNaiwaSprite(): HTMLImageElement {
   return naiwaSprite;
 }
 
+function getSlimeSprite(): HTMLImageElement {
+  if (!slimeSprite) {
+    slimeSprite = new Image();
+    slimeSprite.src = `${import.meta.env.BASE_URL}assets/slime/spritesheet.png`;
+  }
+  return slimeSprite;
+}
+
+function getDafeiyuSprite(): HTMLImageElement {
+  if (!dafeiyuSprite) {
+    dafeiyuSprite = new Image();
+    dafeiyuSprite.src = `${import.meta.env.BASE_URL}assets/dafeiyu/spritesheet.webp`;
+  }
+  return dafeiyuSprite;
+}
+
+function drawDafeiyuOrb(ctx: CanvasRenderingContext2D, r: number, lookDir: number, pose: OrbPose, elapsed: number): boolean {
+  const sprite = getDafeiyuSprite();
+  if (!sprite.complete || !sprite.naturalWidth) return false;
+  const facingSide = pose === 'dive' || pose === 'look';
+  const jumping = pose === 'bounce' || pose === 'celebrate';
+  const cheering = pose === 'laugh' || pose === 'overdrive';
+  const row = pose === 'shock' ? 5 : facingSide ? (lookDir < 0 ? 2 : 1) : jumping ? 4 : cheering ? 3 : 0;
+  const frames = [6, 8, 8, 4, 5, 8][row];
+  const frame = Math.floor(elapsed * (row === 0 ? 5 : 12)) % frames;
+  const height = r * 3.1;
+  const width = height * 192 / 208;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite, frame * 192, row * 208, 192, 208, -width / 2, r * 1.2 - height, width, height);
+  ctx.restore();
+  return true;
+}
+
+function drawSlimeOrb(ctx: CanvasRenderingContext2D, r: number, lookDir: number, pose: OrbPose, elapsed: number): boolean {
+  const sprite = getSlimeSprite();
+  if (!sprite.complete || !sprite.naturalWidth) return false;
+  const sideView = pose === 'look' || pose === 'dive';
+  const row = sideView ? (lookDir < 0 ? 3 : 1) : 0;
+  const frame = pose === 'shock' ? 2 : Math.floor(elapsed * (pose === 'idle' ? 5 : 12)) % 4;
+  const width = r * 2.9;
+  const height = width * 0.9;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite, frame * 32 + 6, row * 32 + 7, 20, 18, -width / 2, r - height, width, height);
+  ctx.restore();
+  return true;
+}
+
 function drawNaiwaOrb(
   ctx: CanvasRenderingContext2D,
   r: number,
   lookDir: number,
-  pose: NaiwaPose,
+  pose: OrbPose,
   elapsed: number
 ): boolean {
   const sprite = getNaiwaSprite();
@@ -1482,7 +1588,7 @@ export function drawOrbSkin(
   elapsed: number,
   customImage: string | null = null,
   lookDir = 1,
-  naiwaPose: NaiwaPose = 'idle'
+  pose: OrbPose = 'idle'
 ): void {
   if (skin === 'custom_image') {
     const img = getCachedOrbImage(customImage);
@@ -1504,8 +1610,11 @@ export function drawOrbSkin(
   }
 
   switch (skin) {
+    case 'slime':
+    case 'dafeiyu':
     case 'naiwa': {
-      if (drawNaiwaOrb(ctx, r, lookDir, naiwaPose, elapsed)) break;
+      const drawCharacter = skin === 'slime' ? drawSlimeOrb : skin === 'dafeiyu' ? drawDafeiyuOrb : drawNaiwaOrb;
+      if (drawCharacter(ctx, r, lookDir, pose, elapsed)) break;
       ctx.fillStyle = fg;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, TWO_PI);
@@ -1865,22 +1974,21 @@ export function renderSkinPreviewCanvas(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   if (category === 'orb') {
-    const showNaiwa = skinId === 'naiwa';
+    const sprite = skinId === 'naiwa' ? getNaiwaSprite()
+      : skinId === 'slime' ? getSlimeSprite()
+      : skinId === 'dafeiyu' ? getDafeiyuSprite() : null;
     const drawPreview = () => {
       ctx.fillStyle = theme.bg;
       ctx.fillRect(0, 0, w, h);
       ctx.save();
-      ctx.translate(w / 2, showNaiwa ? 34 : h / 2);
-      drawOrbSkin(ctx, skinId as OrbSkinId, 15, theme.fg, theme.bg, showNaiwa ? 0 : 0.9, customImage, 1);
+      ctx.translate(w / 2, sprite ? 34 : h / 2);
+      drawOrbSkin(ctx, skinId as OrbSkinId, 15, theme.fg, theme.bg, sprite ? 0 : 0.9, customImage, 1);
       ctx.restore();
     };
     drawPreview();
-    if (showNaiwa) {
-      const sprite = getNaiwaSprite();
-      if (!sprite.complete) {
-        sprite.addEventListener('load', drawPreview, { once: true });
-        return () => sprite.removeEventListener('load', drawPreview);
-      }
+    if (sprite && !sprite.complete) {
+      sprite.addEventListener('load', drawPreview, { once: true });
+      return () => sprite.removeEventListener('load', drawPreview);
     }
     return;
   }

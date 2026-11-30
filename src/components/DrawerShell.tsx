@@ -35,14 +35,14 @@ export function DrawerShell({
       }}
       className="animate-hub-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[3px] sm:items-center sm:p-5"
     >
-      <div className="animate-hub-sheet flex h-[100dvh] w-full flex-col overflow-hidden bg-white text-[#0A0A0A] sm:h-auto sm:max-h-[86dvh] sm:max-w-[640px] sm:rounded-3xl sm:border sm:border-black/12 sm:shadow-[0_24px_64px_rgba(10,10,10,0.22)]">
-        <div className="flex items-start justify-between gap-4 border-b border-black/8 px-5 pt-[max(18px,env(safe-area-inset-top))] pb-4 sm:px-6 sm:pt-5">
+      <div className="animate-hub-sheet flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--fg)] sm:h-auto sm:max-h-[86dvh] sm:max-w-[640px] sm:rounded-3xl sm:border sm:border-[var(--hairline)] sm:shadow-[0_24px_64px_rgba(10,10,10,0.22)]">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--hairline)] px-5 pt-[max(18px,env(safe-area-inset-top))] pb-4 sm:px-6 sm:pt-5">
           <div className="min-w-0">
-            <h2 className="text-xl font-black tracking-tight text-[#0A0A0A]">
+            <h2 className="text-xl font-black tracking-tight text-[var(--fg)]">
               {title}
             </h2>
             {subtitle && (
-              <p className="mt-0.5 truncate text-xs font-medium text-neutral-500">
+              <p className="mt-0.5 truncate text-xs font-medium text-[var(--muted)]">
                 {subtitle}
               </p>
             )}
@@ -54,7 +54,7 @@ export function DrawerShell({
               type="button"
               onClick={onClose}
               aria-label="关闭面板"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-black/15 bg-neutral-50 text-[#0A0A0A] transition-colors hover:border-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--fg)] transition-colors hover:border-[var(--fg)] hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

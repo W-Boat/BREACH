@@ -21,8 +21,10 @@ import {
   defaultPlatformBridge,
   getHapticCapabilityInfo,
 } from '../game/services/PlatformBridge';
-import type { HapticMode, HudBuffLayout, PerkClaimMode } from '../game/types';
+import type { HapticMode, HudBuffLayout, MenuLayout, PerkClaimMode } from '../game/types';
 import { DrawerShell } from './DrawerShell';
+import { SwitchIndicator } from './SwitchIndicator';
+import { TowerSwatch } from './TowerSwatch';
 
 interface SettingsDrawerProps {
   muted: boolean;
@@ -31,6 +33,7 @@ interface SettingsDrawerProps {
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
+  menuLayout: MenuLayout;
   embedded?: boolean;
   onToggleMute: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
@@ -38,6 +41,7 @@ interface SettingsDrawerProps {
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
+  onChangeMenuLayout: (layout: MenuLayout) => void;
   onReplayTutorial: () => void;
   onClose: () => void;
 }
@@ -95,129 +99,32 @@ function TowerLivePreview({
       ? 540
       : viewport.vh;
 
-  const isLandscape = simW > simH * 1.15;
   const surfaceY = getSurfaceScreenY(simH, simW, towerLength);
   const towerW = getTowerWidth(simW, simH, towerWidth);
-
-  const surfacePct = (surfaceY / simH) * 100;
-  const widthPct = Math.min(92, (towerW / simW) * 100);
   const visibleLayers = Math.max(2, Math.ceil((simH - surfaceY) / PHYSICS.SLAB_PITCH));
-  const slabHeightPct = (PHYSICS.SLAB_HEIGHT / simH) * 100;
-  const slabGapPct = ((PHYSICS.SLAB_PITCH - PHYSICS.SLAB_HEIGHT) / simH) * 100;
-  const orbSizePct = Math.max(4, Math.min(8.5, ((PHYSICS.ORB_RADIUS * 2) / simH) * 100));
-
-  // 控制预览框高度，同时完整保留横屏 / 竖屏真实长宽比
-  const aspectRatio = Math.max(0.46, Math.min(2.05, simW / simH));
+  const swatchWidth = Math.min(188, Math.max(68, (towerW / simW) * 230));
 
   return (
-    <div className="mt-3 rounded-2xl border border-black/10 bg-white p-3">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span className="font-mono-num text-[11px] font-bold text-neutral-600">
-          实时预览 · 可见约 <strong className="text-[#0A0A0A]">{visibleLayers}</strong> 层
-        </span>
-
-        <div className="inline-flex items-center rounded-lg border border-black/10 bg-neutral-50 p-0.5 text-[10px] font-bold">
-          {(
-            [
-              { id: 'auto', label: '当前', icon: null },
-              { id: 'portrait', label: '竖屏', icon: Smartphone },
-              { id: 'landscape', label: '横屏', icon: Monitor },
-            ] as const
-          ).map((item) => {
-            const active = orientation === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setOrientation(item.id)}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#0A0A0A] text-white'
-                    : 'text-neutral-500 hover:text-[#0A0A0A]'
-                }`}
-              >
-                {Icon && <Icon className="h-2.5 w-2.5" />}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+    <div className="mt-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="font-mono-num text-[11px] font-semibold text-[var(--muted)]">约 {visibleLayers} 层</span>
+        <div className="flex rounded-lg bg-[var(--surface-subtle)] p-0.5" aria-label="塔身预览方向">
+          {([
+            ['auto', '当前', null],
+            ['portrait', '竖屏', Smartphone],
+            ['landscape', '横屏', Monitor],
+          ] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" aria-pressed={id === orientation} onClick={() => setOrientation(id)}
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold aria-pressed:bg-[var(--inv-bg)] aria-pressed:text-[var(--inv-fg)]">
+              {Icon && <Icon size={11} aria-hidden="true" />}
+              {label}
+            </button>
+          ))}
         </div>
       </div>
-
-      {/* 1:1 真实屏幕比例微型视口 */}
-      <div className="flex h-[176px] w-full items-center justify-center rounded-xl bg-neutral-100/80 p-2.5">
-        <div
-          className="relative h-full max-w-full overflow-hidden rounded-xl border border-black/20 bg-white shadow-[0_6px_18px_rgba(10,10,10,0.08)] transition-[aspect-ratio] duration-300"
-          style={{ aspectRatio: `${aspectRatio}` }}
-        >
-          {/* 模拟顶部极简状态栏 */}
-          <div className="pointer-events-none absolute inset-x-2 top-1.5 flex items-center justify-between opacity-35">
-            <span className="h-2 w-10 rounded-full bg-[#0A0A0A]" />
-            <span className="h-2 w-5 rounded-full bg-[#0A0A0A]" />
-          </div>
-
-          {/* 模拟底部纯图标 Dock 占位线 */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-20 flex justify-center opacity-25">
-            <span className="h-2 w-14 rounded-full bg-[#0A0A0A]" />
-          </div>
-
-          {/* 落点高度参考虚线 */}
-          <div
-            className="pointer-events-none absolute inset-x-0 border-t border-dashed border-black/18 transition-[top] duration-150"
-            style={{ top: `${surfacePct}%` }}
-          />
-
-          {/* 顶部弹跳小球 */}
-          <div
-            className="pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-full bg-[#0A0A0A] shadow-[0_3px_8px_rgba(0,0,0,0.22)] transition-[top] duration-150"
-            style={{
-              height: `${orbSizePct}%`,
-              aspectRatio: '1 / 1',
-              top: `calc(${surfacePct}% - ${orbSizePct * 1.45}%)`,
-            }}
-          />
-
-          {/* 真实比例塔身层叠预览 */}
-          <div
-            className="pointer-events-none absolute bottom-0 left-1/2 flex -translate-x-1/2 flex-col transition-[top,width] duration-150"
-            style={{
-              top: `${surfacePct}%`,
-              width: `${widthPct}%`,
-              gap: `${slabGapPct}%`,
-            }}
-          >
-            {Array.from({ length: Math.min(34, visibleLayers + 1) }, (_, idx) => {
-              const hazardRight = idx % 3 === 1;
-              const hazardBoth = idx % 4 === 2;
-              return (
-                <div
-                  key={idx}
-                  className="relative w-full shrink-0 overflow-hidden rounded-[2px] border border-[#0A0A0A] bg-[#0A0A0A]"
-                  style={{
-                    height: `${Math.max(4, (slabHeightPct / (100 - surfacePct)) * 100)}%`,
-                  }}
-                >
-                  {hazardBoth ? (
-                    <>
-                      <span className="editor-hatch-fill absolute inset-y-0 left-0 w-[26%] border-r border-[#0A0A0A] bg-white" />
-                      <span className="editor-hatch-fill absolute inset-y-0 right-0 w-[24%] border-l border-[#0A0A0A] bg-white" />
-                    </>
-                  ) : hazardRight ? (
-                    <span className="editor-hatch-fill absolute inset-y-0 right-0 w-[34%] border-l border-[#0A0A0A] bg-white" />
-                  ) : (
-                    <span className="editor-hatch-fill absolute inset-y-0 left-0 w-[28%] border-r border-[#0A0A0A] bg-white" />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 角落尺寸标尺 */}
-          <div className="pointer-events-none absolute right-1.5 bottom-1.5 z-20 rounded bg-white/90 px-1 py-0.5 font-mono-num text-[8px] font-bold text-neutral-600 shadow-xs">
-            {isLandscape ? '横屏' : '竖屏'} · 宽 {Math.round(widthPct)}%
-          </div>
-        </div>
+      <div className="relative mt-1.5 h-[82px]" aria-label="塔身尺寸预览">
+        <TowerSwatch className="absolute left-1/2 -translate-x-1/2 motion-safe:transition-[width,top] motion-safe:duration-150"
+          style={{ width: swatchWidth, top: Math.round((surfaceY / simH) * 56) }} />
       </div>
     </div>
   );
@@ -233,6 +140,7 @@ export function SettingsDrawer({
   towerWidth,
   perkClaimMode,
   hudBuffLayout,
+  menuLayout,
   embedded = false,
   onToggleMute,
   onChangeHaptic,
@@ -240,6 +148,7 @@ export function SettingsDrawer({
   onChangeTowerWidth,
   onChangePerkClaimMode,
   onChangeHudBuffLayout,
+  onChangeMenuLayout,
   onReplayTutorial,
   onClose,
 }: SettingsDrawerProps) {
@@ -251,12 +160,24 @@ export function SettingsDrawer({
       onClose={onClose}
     >
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-3">
+          <h3 id="menu-layout-label" className="text-sm font-extrabold">界面布局</h3>
+          <div role="group" aria-labelledby="menu-layout-label" className="flex shrink-0 rounded-lg bg-[var(--surface-subtle)] p-0.5">
+            {([['arcade', '街机'], ['classic', '经典']] as const).map(([choice, label]) => (
+              <button key={choice} type="button" aria-pressed={choice === menuLayout} onClick={() => onChangeMenuLayout(choice)}
+                className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-bold aria-pressed:bg-[var(--inv-bg)] aria-pressed:text-[var(--inv-fg)]">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* 塔身尺寸与横屏长度调节 + 实时预览 */}
-        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Maximize2 className="h-4 w-4 text-[#0A0A0A]" />
-              <h3 className="text-sm font-extrabold text-[#0A0A0A]">塔身长度与横屏比例</h3>
+              <Maximize2 className="h-4 w-4 text-[var(--fg)]" />
+              <h3 className="text-sm font-extrabold text-[var(--fg)]">塔身长宽</h3>
             </div>
             {(towerLength !== DEFAULT_TOWER_LENGTH || towerWidth !== DEFAULT_TOWER_WIDTH) && (
               <button
@@ -265,26 +186,21 @@ export function SettingsDrawer({
                   onChangeTowerLength(DEFAULT_TOWER_LENGTH);
                   onChangeTowerWidth(DEFAULT_TOWER_WIDTH);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-neutral-500 transition-colors hover:bg-black/5 hover:text-[#0A0A0A] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 恢复默认
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs text-neutral-500">
-            已按移动端与 PC 屏比例优化默认宽长，拖动滑杆可直接在当前页 1:1 实时预览
-          </p>
-
-          {/* 当前页面内 1:1 实时塔身比例预览 */}
           <TowerLivePreview towerLength={towerLength} towerWidth={towerWidth} />
 
           <div className="mt-3.5 space-y-3" data-no-tab-swipe>
             {/* 纵向塔长 */}
             <div data-no-tab-swipe>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-[#0A0A0A]">纵向塔长（可见层数）</span>
-                <span className="font-mono-num font-bold text-neutral-600">
+                <span className="font-bold text-[var(--fg)]">纵向塔长（可见层数）</span>
+                <span className="font-mono-num font-bold text-[var(--muted)]">
                   {getLengthLabel(towerLength)} · {towerLength}%
                 </span>
               </div>
@@ -299,7 +215,7 @@ export function SettingsDrawer({
                 onTouchStart={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
                 onTouchEnd={(e) => e.stopPropagation()}
-                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-[var(--surface-subtle)] accent-[var(--fg)]"
               />
               <div className="mt-1.5 grid grid-cols-4 gap-1.5">
                 {[
@@ -316,8 +232,8 @@ export function SettingsDrawer({
                       onClick={() => onChangeTowerLength(preset.v)}
                       className={`h-7 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#0A0A0A] text-white'
-                          : 'border border-black/10 bg-white text-neutral-600 hover:border-black/35 hover:text-[#0A0A0A]'
+                          ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]'
+                          : 'border border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--fg)]/45 hover:text-[var(--fg)]'
                       }`}
                     >
                       {preset.label}
@@ -330,8 +246,8 @@ export function SettingsDrawer({
             {/* 横向塔宽 */}
             <div className="pt-1" data-no-tab-swipe>
               <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-bold text-[#0A0A0A]">横向塔宽（移动端 / PC 自适应）</span>
-                <span className="font-mono-num font-bold text-neutral-600">
+                <span className="font-bold text-[var(--fg)]">横向塔宽（移动端 / PC 自适应）</span>
+                <span className="font-mono-num font-bold text-[var(--muted)]">
                   {getWidthLabel(towerWidth)} · {towerWidth}%
                 </span>
               </div>
@@ -346,28 +262,22 @@ export function SettingsDrawer({
                 onTouchStart={(e) => e.stopPropagation()}
                 onTouchMove={(e) => e.stopPropagation()}
                 onTouchEnd={(e) => e.stopPropagation()}
-                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-black/12 accent-[#0A0A0A]"
+                className="h-3 w-full touch-none cursor-pointer appearance-none rounded-full bg-[var(--surface-subtle)] accent-[var(--fg)]"
               />
             </div>
           </div>
         </div>
 
         {/* 局内强化属性领取方式（手动自选 / 自动无感直穿） */}
-        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
           <div className="flex items-center gap-2">
-            <Zap className="h-4 w-4 text-[#0A0A0A]" />
-            <h3 className="text-sm font-extrabold text-[#0A0A0A]">强化属性领取方式</h3>
+            <Zap className="h-4 w-4 text-[var(--fg)]" />
+            <h3 className="text-sm font-extrabold text-[var(--fg)]">强化属性领取方式</h3>
           </div>
-          <p className="mt-1 text-xs text-neutral-500">
-            {perkClaimMode === 'auto'
-              ? '自动领取：连破经过强化层时直接砸穿并自动生效，零停顿彻底不打断进程'
-              : '手动自选：抵达强化层时轻弹防误触，长按刺破 1 / 2 / 3 对应分区，全程不暂停'}
-          </p>
-
-          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-black/10 bg-white p-1">
+          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[var(--inv-bg)] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{
                 width: 'calc((100% - 8px) / 2)',
                 transform: `translateX(${perkClaimMode === 'auto' ? 100 : 0}%)`,
@@ -384,9 +294,10 @@ export function SettingsDrawer({
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onChangePerkClaimMode(opt.id)}
                   className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
-                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                    active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
                   }`}
                 >
                   {opt.label}
@@ -397,21 +308,15 @@ export function SettingsDrawer({
         </div>
 
         {/* 顶部状态与 Buff 显示方式（合并固定单行 +N 气泡 / 分离双栏） */}
-        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
           <div className="flex items-center gap-2">
-            <LayoutGrid className="h-4 w-4 text-[#0A0A0A]" />
-            <h3 className="text-sm font-extrabold text-[#0A0A0A]">顶部 Buff 显示方式</h3>
+            <LayoutGrid className="h-4 w-4 text-[var(--fg)]" />
+            <h3 className="text-sm font-extrabold text-[var(--fg)]">顶部 Buff 显示方式</h3>
           </div>
-          <p className="mt-1 text-xs text-neutral-500">
-            {hudBuffLayout === 'merged'
-              ? '合并固定：将动态状态与当前强化合并为顶部单行（显示最新 3 个 + 圆形 +N 气泡），不遮挡下方方形击中反馈'
-              : '分离双栏：顶部固定栏显示最新 3 个强化 +N 气泡，下方居中独立展示圆形跳动状态胶囊'}
-          </p>
-
-          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-black/10 bg-white p-1">
+          <div className="relative mt-3 grid grid-cols-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[var(--inv-bg)] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{
                 width: 'calc((100% - 8px) / 2)',
                 transform: `translateX(${hudBuffLayout === 'split' ? 100 : 0}%)`,
@@ -428,9 +333,10 @@ export function SettingsDrawer({
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onChangeHudBuffLayout(opt.id)}
                   className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
-                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                    active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
                   }`}
                 >
                   {opt.label}
@@ -441,39 +347,35 @@ export function SettingsDrawer({
         </div>
 
         {/* 震动反馈档位（支持强震动 + 一键实测 + 浏览器权限说明） */}
-        <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+        <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Smartphone className="h-4 w-4 text-[#0A0A0A]" />
-              <h3 className="text-sm font-extrabold text-[#0A0A0A]">触感震动强度</h3>
+              <Smartphone className="h-4 w-4 text-[var(--fg)]" />
+              <h3 className="text-sm font-extrabold text-[var(--fg)]">触感震动强度</h3>
             </div>
             {hapticMode !== 'off' && (
               <button
                 type="button"
                 onClick={() => defaultPlatformBridge.vibrate('burst')}
-                className="rounded-lg border border-black/15 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0A0A0A] transition-colors hover:border-[#0A0A0A] active:scale-95 cursor-pointer"
+                className="rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--fg)] transition-colors hover:border-[var(--fg)] active:scale-95 cursor-pointer"
               >
                 测试震动
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs text-neutral-500">
-            小球每次跳跃与每次破层均触发区分强度的触感震动反馈
-          </p>
-
           {(() => {
             const cap = getHapticCapabilityInfo();
             if (cap.isInIframe) {
               return (
-                <p className="mt-2 rounded-xl bg-black/[0.04] px-3 py-2 text-[11px] leading-relaxed text-neutral-600">
-                  当前处于预览内嵌窗口，手机浏览器默认会拦截内嵌页震动；使用手机浏览器直接打开独立链接即可正常体验完整震动。
+                <p className="mt-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--muted)]">
+                  内嵌预览可能拦截震动。
                 </p>
               );
             }
             if (cap.isIOS && !cap.hasVibrateApi) {
               return (
-                <p className="mt-2 rounded-xl bg-black/[0.04] px-3 py-2 text-[11px] leading-relaxed text-neutral-600">
-                  iOS 浏览器不支持后台连续震动接口，已自动启用 iOS 17.4+ 触摸瞬时 Taptic 反馈（需确保系统「触感反馈」已开启）。
+                <p className="mt-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2 text-[11px] leading-relaxed text-[var(--muted)]">
+                  iOS 触感需在系统设置中开启。
                 </p>
               );
             }
@@ -491,10 +393,10 @@ export function SettingsDrawer({
               opts.findIndex((o) => o.id === hapticMode)
             );
             return (
-              <div className="relative mt-3 grid grid-cols-3 rounded-xl border border-black/10 bg-white p-1">
+              <div className="relative mt-3 grid grid-cols-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[#0A0A0A] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-[var(--inv-bg)] shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
                     width: 'calc((100% - 8px) / 3)',
                     transform: `translateX(${activeIdx * 100}%)`,
@@ -506,9 +408,10 @@ export function SettingsDrawer({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onChangeHaptic(opt.id)}
                       className={`relative z-10 h-9 rounded-lg text-xs font-bold transition-colors duration-200 cursor-pointer ${
-                        active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                        active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
                       }`}
                     >
                       {opt.label}
@@ -524,47 +427,39 @@ export function SettingsDrawer({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
+            role="switch"
+            aria-checked={!muted}
             onClick={onToggleMute}
-            className="flex items-center justify-between rounded-2xl border border-black/12 bg-white p-4 text-left transition-colors hover:border-[#0A0A0A] cursor-pointer"
+            className="flex items-center justify-between rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--fg)] cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-[#0A0A0A]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--fg)]">
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </div>
-              <div>
-                <div className="text-sm font-extrabold">合成音效</div>
-                <div className="text-xs text-neutral-500">
-                  {muted ? '当前已静音' : '五声音阶连击音效开启'}
-                </div>
-              </div>
+              <span className="text-sm font-extrabold">合成音效</span>
             </div>
-            <span className="rounded-lg bg-[#0A0A0A] px-2.5 py-1 text-[11px] font-bold text-white">
-              {muted ? '关' : '开'}
-            </span>
+            <SwitchIndicator checked={!muted} />
           </button>
 
           <button
             type="button"
             onClick={onReplayTutorial}
-            className="flex items-center justify-between rounded-2xl border border-black/12 bg-white p-4 text-left transition-colors hover:border-[#0A0A0A] cursor-pointer"
+            className="flex items-center justify-between rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-4 text-left transition-colors hover:border-[var(--fg)] cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-[#0A0A0A]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--fg)]">
                 <HelpCircle className="h-4 w-4" />
               </div>
-              <div>
-                <div className="text-sm font-extrabold">上手引导</div>
-                <div className="text-xs text-neutral-500">重新体验 2 步交互教学</div>
-              </div>
+              <span className="text-sm font-extrabold">上手引导</span>
             </div>
-            <span className="text-xs font-bold text-[#0A0A0A]">开始</span>
+            <span className="text-xs font-bold text-[var(--fg)]">开始</span>
           </button>
         </div>
 
         {/* 极简版本信息底栏 */}
-        <div className="flex items-center justify-between rounded-2xl border border-black/8 bg-neutral-50/70 px-4 py-2.5 text-xs">
-          <span className="font-bold text-neutral-500">当前版本</span>
-          <span className="font-mono-num rounded-md bg-black/[0.06] px-2 py-0.5 font-extrabold text-[#0A0A0A]">
+        <div className="flex items-center justify-between rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-4 py-2.5 text-xs">
+          <span className="font-bold text-[var(--muted)]">当前版本</span>
+          <span className="font-mono-num rounded-md bg-[var(--surface-subtle)] px-2 py-0.5 font-extrabold text-[var(--fg)]">
             破层 {APP_VERSION}
           </span>
         </div>

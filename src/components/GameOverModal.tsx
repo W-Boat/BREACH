@@ -1,3 +1,5 @@
+import { DifficultySignal } from './DifficultySignal';
+import { getTierAccentColor } from './difficultyAppearance';
 import {
   ArrowRight,
   Check,
@@ -7,7 +9,7 @@ import {
   Share2,
   Zap,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
 import {
   getDifficultyProfile,
   getDifficultyResultQuote,
@@ -31,6 +33,9 @@ interface GameOverModalProps {
   onOpenSkins: () => void;
   onOpenRewards: () => void;
   onOpenSpecial: () => void;
+  onOpenPresetShare: () => void;
+  isDarkTheme: boolean;
+  onOpenRecords?: () => void;
 }
 
 function useCountUp(target: number, durationMs = 460, active = true): number {
@@ -76,6 +81,9 @@ export function GameOverModal({
   onOpenSkins,
   onOpenRewards,
   onOpenSpecial,
+  onOpenPresetShare,
+  isDarkTheme,
+  onOpenRecords,
 }: GameOverModalProps) {
   const [shared, setShared] = useState(false);
 
@@ -100,6 +108,8 @@ export function GameOverModal({
   const rank = summary.stageCleared ? '试炼通关' : getRankTitle(summary.depth);
   const special = isSpecialMode(summary.mode);
   const diffProfile = getDifficultyProfile(summary.difficulty ?? profile.difficulty ?? 25);
+  const tierColor = getTierAccentColor(diffProfile.tierIndex, isDarkTheme, profile.softMode);
+  const depthDigits = String(summary.depth).length;
   const scoreMult = summary.scoreMult ?? diffProfile.scoreMult;
   const diffQuote = getDifficultyResultQuote({
     difficulty: summary.difficulty ?? profile.difficulty ?? 25,
@@ -180,14 +190,6 @@ export function GameOverModal({
           </div>
 
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)] whitespace-nowrap sm:text-sm">
-            {!summary.isTutorialRun && !special && (
-              <>
-                <span className="font-mono-num font-bold text-[var(--fg)]">
-                  {diffProfile.tierCode} {diffProfile.shortLabel}
-                </span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
             <span>{modeTag}</span>
             {summary.crystalsEarned > 0 && (
               <>
@@ -200,45 +202,33 @@ export function GameOverModal({
 
         {/* 核心视觉区：超大「层数」+ 超大「分数」双主指标 + 精炼难度语录 */}
         <main className="my-auto py-5 sm:py-7">
-          <div
-            className={`animate-stagger-1 rounded-3xl border px-5 py-5 sm:px-7 sm:py-6 ${
-              isNewBest
-                ? 'border-[#D4AF37]/45 bg-[#D4AF37]/[0.06]'
-                : 'border-[var(--hairline)] bg-[var(--surface)]'
-            }`}
-          >
-            {/* 主指标一：破层层数 */}
-            <div>
+          <div className="animate-stagger-1">
+            <div style={{ '--result-depth-color': summary.isTutorialRun || special ? 'var(--fg)' : tierColor } as CSSProperties}>
               <div className="flex items-baseline justify-between gap-2 text-xs font-semibold sm:text-sm">
-                <span className="text-[var(--muted)]">破层深度</span>
-                <span
-                  className={`font-mono-num whitespace-nowrap ${
-                    isNewBest ? 'font-bold text-[#C69624]' : 'text-[var(--muted)]'
-                  }`}
-                >
-                  {rank} · {depthContext}
-                </span>
+                <span className="shrink-0 text-[var(--muted)]">破层深度</span>
+                <span className="text-right font-mono-num text-[var(--muted)]">{rank} · {depthContext}</span>
               </div>
-              <div className="mt-1.5 flex items-baseline gap-2.5 leading-none">
-                <span
-                  className={`font-mono-num text-[72px] font-black leading-[0.88] tracking-tight min-[390px]:text-[84px] sm:text-[104px] ${
-                    isNewBest ? 'new-best-numeral' : 'text-[var(--fg)]'
-                  }`}
-                >
-                  {animDepth}
-                </span>
-                <span className="text-xl font-black text-[var(--muted)] sm:text-2xl">
-                  层
-                </span>
+              <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+                <div className="flex min-w-0 items-baseline gap-1.5 leading-none sm:gap-2.5">
+                  <span
+                    style={depthDigits >= 4 ? { fontSize: `clamp(20px, calc((100vw - 170px) / ${depthDigits * 0.64}), 75px)` } : undefined}
+                    className={`font-mono-num min-w-0 break-all text-[58px] font-black leading-[0.88] tracking-tight min-[390px]:text-[68px] sm:text-[86px] ${isNewBest ? 'new-best-numeral' : 'text-[var(--result-depth-color)]'}`}>
+                    {animDepth}
+                  </span>
+                  <span className="text-xl font-black text-[var(--muted)] sm:text-2xl">层</span>
+                </div>
+                {!summary.isTutorialRun && !special && (
+                  <span title={`难度 ${diffProfile.value}`}
+                    className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-1.5 py-1 text-[10px] font-extrabold sm:px-2 sm:text-xs"
+                    style={{ borderColor: tierColor, backgroundColor: `color-mix(in srgb, ${tierColor} 14%, var(--surface))` }}>
+                    <DifficultySignal tier={diffProfile.tierIndex} color={tierColor} />
+                    <span className="font-mono-num whitespace-nowrap">{diffProfile.tierCode} {diffProfile.shortLabel}</span>
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* 建筑细线分隔 */}
-            <div
-              className={`my-4 border-t sm:my-5 ${
-                isNewBest ? 'border-[#D4AF37]/25' : 'border-[var(--hairline)]'
-              }`}
-            />
+            <div className="my-4 border-t border-[var(--hairline)] sm:my-5" />
 
             {/* 主指标二：综合分数 */}
             <div>
@@ -374,14 +364,28 @@ export function GameOverModal({
           </div>
 
           {/* 底部极简次要文本入口（不抢主按钮重心） */}
-          <div className="flex items-center justify-center gap-3 pt-1 text-xs font-semibold text-[var(--muted)] sm:text-sm">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs font-semibold text-[var(--muted)] sm:text-sm">
             <button
               type="button"
               onClick={special ? onOpenSpecial : onOpenSkins}
               className="py-1 underline-offset-4 transition-colors hover:text-[var(--fg)] hover:underline cursor-pointer whitespace-nowrap"
             >
-              {special ? '特殊玩法' : skinsUnlocked ? '外观工坊' : '每日悬赏'}
+              {special ? '特殊' : skinsUnlocked ? '外观工坊' : '每日悬赏'}
             </button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={onOpenPresetShare}
+              className="cursor-pointer py-1 underline-offset-4 hover:text-[var(--fg)] hover:underline">
+              分享配置
+            </button>
+            {onOpenRecords && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={onOpenRecords}
+                  className="cursor-pointer py-1 underline-offset-4 hover:text-[var(--fg)] hover:underline">
+                  战绩
+                </button>
+              </>
+            )}
             {claimableTotal > 0 && (
               <>
                 <span aria-hidden="true">·</span>

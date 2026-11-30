@@ -1,19 +1,16 @@
-import {
-  Award,
-  BarChart3,
-  Gamepad2,
-  Layers,
-  Palette,
-  SwatchBook,
-  SlidersHorizontal,
-  Trophy,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Share2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { ClassicMenuRail, GAME_MENU_ITEMS, getGameMenuItems, getMenuBadge } from './GameMenuNav';
 import { SpecialModesPanel } from './SpecialModesPanel';
+import { SpecialModeIntro } from './SpecialModeIntro';
+import { APP_VERSION } from '../game/config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../game/engine/CanvasRenderer';
+import type { GameShareConfig } from '../game/services/GameShare';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type {
   BackendAdapter,
+  CustomThemeConfig,
+  MenuLayout,
   ThemeSelection,
   GameMode,
   HapticMode,
@@ -21,12 +18,16 @@ import type {
   PerkClaimMode,
   PlayerProfile,
   ProgressiveUnlockState,
+  SpecialMode,
 } from '../game/types';
 import { AchievementsDrawer } from './AchievementsDrawer';
 import type { DrawerType } from './BottomDock';
 import { LeaderboardDrawer } from './LeaderboardDrawer';
 import { MissionsDrawer } from './MissionsDrawer';
+import { PlayerAvatar } from './PlayerAvatar';
+import { PlayerIdentityEditor } from './PlayerIdentityEditor';
 import { SettingsDrawer } from './SettingsDrawer';
+import { ShareConfigDrawer } from './ShareConfigDrawer';
 import { SkinsDrawer } from './SkinsDrawer';
 import { StatsDrawer } from './StatsDrawer';
 import { ThemeDrawer } from './ThemeDrawer';
@@ -41,6 +42,13 @@ interface SecondaryHubProps {
   onClose: () => void;
   profile: PlayerProfile;
   currentMode: GameMode;
+  effectiveTheme: CustomThemeConfig;
+  currentShare: GameShareConfig;
+  pendingShare: GameShareConfig | null;
+  onApplyShare: (config: GameShareConfig, total: number) => string | null;
+  onCancelImport: () => void;
+  specialIntroMode: SpecialMode | null;
+  onConfirmSpecialIntro: () => void;
   missionsInitialTab?: 'missions' | 'stages';
   store: ProgressionStore;
   backend: BackendAdapter;
@@ -61,31 +69,12 @@ interface SecondaryHubProps {
   onChangeTowerWidth: (val: number) => void;
   onChangePerkClaimMode: (mode: PerkClaimMode) => void;
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
+  onChangeMenuLayout: (layout: MenuLayout) => void;
   osDarkMode: boolean;
   onToggleAutoNightTheme: (enabled: boolean) => void;
   onReplayTutorial: () => void;
 }
 
-const HUB_TABS: Array<{
-  id: HubTab;
-  label: string;
-  icon: typeof Layers;
-}> = [
-  { id: 'special', label: '特殊玩法', icon: Gamepad2 },
-  { id: 'missions', label: '悬赏', icon: Layers },
-  { id: 'themes', label: '主题', icon: SwatchBook },
-  { id: 'skins', label: '外观', icon: Palette },
-  { id: 'achievements', label: '成就', icon: Award },
-  { id: 'stats', label: '战绩', icon: BarChart3 },
-  { id: 'leaderboard', label: '排行', icon: Trophy },
-  { id: 'settings', label: '设置', icon: SlidersHorizontal },
-];
-
-/**
- * 极简无顶栏二级页面中心
- * - 移除顶栏，点击空白遮罩区域即可关闭（移动端顶部留出轻盈空白点击区，桌面端点击四周关闭）
- * - 底部常驻纯图标滑动胶囊导航栏，提升建筑级高级感
- */
 export function SecondaryHub({
   activeTab,
   unlockState,
@@ -94,6 +83,13 @@ export function SecondaryHub({
   onClose,
   profile,
   currentMode,
+  effectiveTheme,
+  currentShare,
+  pendingShare,
+  onApplyShare,
+  onCancelImport,
+  specialIntroMode,
+  onConfirmSpecialIntro,
   missionsInitialTab = 'missions',
   store,
   backend,
@@ -114,298 +110,266 @@ export function SecondaryHub({
   onChangeTowerWidth,
   onChangePerkClaimMode,
   onChangeHudBuffLayout,
+  onChangeMenuLayout,
   osDarkMode,
   onToggleAutoNightTheme,
   onReplayTutorial,
 }: SecondaryHubProps) {
-  const visibleTabs = HUB_TABS.filter((tab) => {
-    if (tab.id === activeTab) return true;
-    if (tab.id === 'special' || tab.id === 'missions' || tab.id === 'themes' || tab.id === 'settings') return true;
-    if (tab.id === 'skins') return unlockState.skinsUnlocked;
-    if (tab.id === 'achievements') return unlockState.achievementsUnlocked;
-    if (tab.id === 'stats' || tab.id === 'leaderboard') {
-      return unlockState.statsAndLeaderboardUnlocked;
-    }
-    return true;
-  });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const isMenu = activeTab === 'menu';
+  const isSpecial = activeTab === 'special';
+  const isSpecialIntro = activeTab === 'special-intro';
+  const isProfile = activeTab === 'profile';
+  const classic = profile.menuLayout === 'classic' && !isSpecial && !isSpecialIntro;
+  const profileReturnTab = classic ? 'settings' : 'menu';
+  const [closing, setClosing] = useState(false);
+  const title = isMenu ? '游戏菜单' : isProfile ? '编辑玩家资料' : isSpecial ? '特殊玩法' : isSpecialIntro ? '特殊玩法教学' : activeTab === 'share' ? '分享配置'
+    : GAME_MENU_ITEMS.find((item) => item.id === activeTab)?.label;
 
-  const prevIdxRef = useRef<number>(
-    Math.max(
-      0,
-      visibleTabs.findIndex((t) => t.id === activeTab)
-    )
-  );
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const [direction, setDirection] = useState<'right' | 'left'>('right');
-
-  const activeIdx = Math.max(
-    0,
-    visibleTabs.findIndex((t) => t.id === activeTab)
-  );
-
-  const handleSelectTab = (next: HubTab) => {
-    if (next === activeTab) return;
-    const prevIdx = visibleTabs.findIndex((t) => t.id === activeTab);
-    const nextIdx = visibleTabs.findIndex((t) => t.id === next);
-    setDirection(nextIdx >= prevIdx ? 'right' : 'left');
-    prevIdxRef.current = nextIdx;
-    onChangeTab(next);
-  };
-
-  const isSwipeBlockedTarget = (
-    target: EventTarget | null,
-    boundary: HTMLElement
-  ): boolean => {
-    if (!(target instanceof HTMLElement)) return false;
-    if (
-      target.closest(
-        'input, textarea, select, [role="slider"], [data-no-tab-swipe]'
-      )
-    ) {
-      return true;
-    }
-    let node: HTMLElement | null = target;
-    while (node && node !== boundary) {
-      if (node.scrollWidth > node.clientWidth + 2) {
-        const style = window.getComputedStyle(node);
-        if (
-          style.overflowX === 'auto' ||
-          style.overflowX === 'scroll'
-        ) {
-          return true;
-        }
-      }
-      node = node.parentElement;
-    }
-    return false;
-  };
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1) {
-      touchStartRef.current = null;
-      return;
-    }
-    if (isSwipeBlockedTarget(e.target, e.currentTarget)) {
-      touchStartRef.current = null;
-      return;
-    }
-    const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
-  };
-
-  const handleTouchCancel = () => {
-    touchStartRef.current = null;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || e.changedTouches.length !== 1) return;
-    if (isSwipeBlockedTarget(e.target, e.currentTarget)) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - start.x;
-    const dy = t.clientY - start.y;
-    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
-      if (dx < 0 && activeIdx < visibleTabs.length - 1) {
-        handleSelectTab(visibleTabs[activeIdx + 1].id);
-      } else if (dx > 0 && activeIdx > 0) {
-        handleSelectTab(visibleTabs[activeIdx - 1].id);
-      }
-    }
+  const counts = { missions: claimableMissions, achievements: claimableAchievements };
+  const requestClose = () => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) onClose();
+    else setClosing(true);
   };
 
   useEffect(() => {
-    const nextIdx = activeIdx;
-    if (nextIdx !== -1 && nextIdx !== prevIdxRef.current) {
-      setDirection(nextIdx >= prevIdxRef.current ? 'right' : 'left');
-      prevIdxRef.current = nextIdx;
-    }
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = 0;
-    }
-  }, [activeTab, activeIdx]);
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      const previousFocus = previousFocusRef.current;
+      if (previousFocus?.isConnected && !previousFocus.closest('[aria-hidden="true"]')) {
+        previousFocus.focus();
+      }
+    };
+  }, []);
 
-  const tabAriaLabel = HUB_TABS.find((t) => t.id === activeTab)?.label || '功能面板';
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [activeTab]);
+
+  const { orb, customOrbImage } = currentShare.appearance;
+  const ballAvatar = { orb, image: customOrbImage, theme: effectiveTheme };
+  const showIdentity = isMenu || (classic && activeTab === 'settings');
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={tabAriaLabel}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      aria-labelledby="game-panel-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) requestClose();
       }}
-      className="animate-hub-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/42 pt-[max(48px,calc(env(safe-area-inset-top)+24px))] backdrop-blur-[4px] sm:items-center sm:p-5"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          requestClose();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]'
+        )).filter((element) => element.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }}
+      data-closing={closing}
+      className="game-hub-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/48 px-2 pt-[max(12px,env(safe-area-inset-top))] pb-[max(8px,env(safe-area-inset-bottom))] sm:items-center sm:p-5"
     >
-      <div className="animate-hub-sheet flex h-full w-full flex-col overflow-hidden rounded-t-3xl bg-white text-[#0A0A0A] shadow-[0_24px_64px_rgba(10,10,10,0.24)] sm:h-[min(86dvh,780px)] sm:max-w-[680px] sm:rounded-3xl sm:border sm:border-black/12">
-        {/* 中部带方向滑入动画与左右手势切页的内容视口（无顶栏，留白呼吸感） */}
-        <div
-          ref={scrollRef}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchCancel}
-          className="mono-scroll flex-1 overflow-x-hidden overflow-y-auto px-5 py-5 sm:px-6 sm:py-6"
-        >
-          <div
-            key={activeTab}
-            className={direction === 'right' ? 'animate-tab-right' : 'animate-tab-left'}
-          >
-            {activeTab === 'special' && (
-              <SpecialModesPanel
-                active={currentMode}
-                sharedTower={store.getSharedTower()}
-                onSelect={(mode) => {
-                  onClose();
-                  onSelectMode(mode);
-                }}
-              />
-            )}
-
-            {activeTab === 'missions' && (
-              <MissionsDrawer
-                embedded
-                initialTab={missionsInitialTab}
-                profile={profile}
-                onClose={onClose}
-                onClaimMission={onClaimMission}
-                onStartStage={onStartStage}
-              />
-            )}
-
-            {activeTab === 'themes' && (
-              <ThemeDrawer
-                profile={profile}
-                sharedThemes={store.getSharedTowerThemes()}
-                osDarkMode={osDarkMode}
-                onSelect={onSelectTheme}
-                onToggleAutoNightTheme={onToggleAutoNightTheme}
-                onClose={onClose}
-              />
-            )}
-
-            {activeTab === 'skins' && (
-              <SkinsDrawer
-                embedded
-                profile={profile}
-                onClose={onClose}
-                onBuyOrEquip={onBuyOrEquipSkin}
-                onUploadOrbImage={onUploadOrbImage}
-                onOpenThemes={() => onChangeTab('themes')}
-              />
-            )}
-
-            {activeTab === 'achievements' && (
-              <AchievementsDrawer
-                embedded
-                profile={profile}
-                store={store}
-                onClose={onClose}
-                onClaim={onClaimAchievement}
-                onClaimAll={onClaimAllAchievements}
-              />
-            )}
-
-            {activeTab === 'stats' && (
-              <StatsDrawer embedded profile={profile} onClose={onClose} />
-            )}
-
-            {activeTab === 'leaderboard' && (
-              <LeaderboardDrawer
-                embedded
-                initialMode={currentMode}
-                profile={profile}
-                backend={backend}
-                onClose={onClose}
-                onUpdateNickname={onUpdateNickname}
-              />
-            )}
-
-            {activeTab === 'settings' && (
-              <SettingsDrawer
-                embedded
-                muted={muted}
-                hapticMode={profile.hapticMode}
-                towerLength={profile.towerLength ?? DEFAULT_TOWER_LENGTH}
-                towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
-                perkClaimMode={profile.perkClaimMode || 'manual'}
-                hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
-                onToggleMute={onToggleMute}
-                onChangeHaptic={onChangeHaptic}
-                onChangeTowerLength={onChangeTowerLength}
-                onChangeTowerWidth={onChangeTowerWidth}
-                onChangePerkClaimMode={onChangePerkClaimMode}
-                onChangeHudBuffLayout={onChangeHudBuffLayout}
-                onReplayTutorial={onReplayTutorial}
-                onClose={onClose}
-              />
-            )}
-          </div>
+      <div
+        className={`game-hub-panel relative flex max-h-[calc(100%-46px)] w-full flex-col rounded-2xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)] shadow-[0_8px_0_rgba(0,0,0,0.18),0_26px_64px_rgba(0,0,0,0.24)] sm:max-h-[82dvh] ${classic ? 'h-full sm:h-[min(82dvh,680px)] sm:max-w-[640px]' : 'sm:max-w-[560px]'}`}
+        onAnimationEnd={(event) => {
+          if (closing && event.target === event.currentTarget) onClose();
+        }}
+      >
+        <h2 id="game-panel-title" ref={headingRef} tabIndex={-1} className="sr-only">{title}</h2>
+        <div className="absolute right-0 bottom-full mb-2 flex items-center gap-1.5 text-[var(--fg)]">
+          {!isMenu && !isSpecial && (!classic || isProfile) && (
+            <button type="button" onClick={() => onChangeTab(isSpecialIntro ? 'special' : isProfile ? profileReturnTab : 'menu')}
+              aria-label={isSpecialIntro ? '返回特殊玩法' : isProfile && classic ? '返回设置' : '返回游戏菜单'}
+              className="arcade-key inline-flex h-9 cursor-pointer items-center gap-1 border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs font-bold">
+              <ChevronLeft size={16} aria-hidden="true" />
+              {isSpecialIntro ? '特殊' : isProfile && classic ? '设置' : '菜单'}
+            </button>
+          )}
+          <button type="button" onClick={requestClose} aria-label="关闭面板"
+            className="arcade-key grid size-9 cursor-pointer place-items-center border-[var(--hairline)] bg-[var(--surface)]">
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
 
-        {/* 底部纯图标高级感导航栏（带 GPU 丝滑滑动胶囊，悬浮显示提示与角标） */}
-        <nav
-          role="tablist"
-          aria-label="二级页面导航"
-          className="shrink-0 border-t border-black/8 bg-neutral-50/95 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] backdrop-blur-md sm:px-5 sm:py-2.5"
-        >
-          <div
-            className="relative grid"
-            style={{ gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))` }}
-          >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-2xl bg-[#0A0A0A] shadow-[0_6px_16px_rgba(10,10,10,0.2)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                width: `calc(100% / ${visibleTabs.length})`,
-                transform: `translateX(${activeIdx * 100}%)`,
+        <div key={activeTab} ref={scrollRef} className="game-hub-content mono-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain rounded-[inherit] p-3 sm:p-5">
+          {showIdentity && (
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <button type="button" onClick={() => onChangeTab('profile')} aria-label={`编辑 ${profile.nickname} 的昵称和头像`}
+                className="flex min-w-0 cursor-pointer items-center gap-2 rounded-xl pr-2 text-left hover:bg-[var(--surface-subtle)] focus-visible:outline-2 focus-visible:outline-offset-2">
+                <PlayerAvatar {...ballAvatar} image={profile.avatarImage ?? ballAvatar.image} />
+                <span className="truncate text-sm font-black" title={profile.nickname}>{profile.nickname}</span>
+                <Pencil size={12} aria-hidden="true" className="shrink-0 text-[var(--muted)]" />
+              </button>
+              {isMenu && (
+                <button type="button" onClick={() => onChangeTab('share')}
+                  className="arcade-key inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs font-bold">
+                  <Share2 size={15} aria-hidden="true" /> 分享配置
+                </button>
+              )}
+            </div>
+          )}
+
+          {isMenu && (
+              <nav className="grid grid-cols-2 gap-x-2.5 gap-y-3" aria-label="游戏菜单">
+                {getGameMenuItems(unlockState).map(({ id, label, icon: Icon, tint }) => {
+                  const count = getMenuBadge(id, counts);
+                  return (
+                    <button key={id} type="button" onClick={() => onChangeTab(id)}
+                      style={{
+                        backgroundColor: `color-mix(in srgb, ${tint} 33%, var(--surface))`,
+                        borderColor: `color-mix(in srgb, ${tint} 53%, var(--hairline))`,
+                      }}
+                      className="arcade-key flex min-h-14 min-w-0 cursor-pointer items-center gap-2 px-3 text-left text-sm font-black text-[var(--fg)]">
+                      <Icon size={19} aria-hidden="true" className="shrink-0" />
+                      <span className="flex-1">{label}</span>
+                      {count > 0 ? (
+                        <span className="font-mono-num rounded bg-[var(--inv-bg)] px-1 text-[10px] text-[var(--inv-fg)]"
+                          aria-label={`${count} 项可领`}>{count}</span>
+                      ) : <ChevronRight size={14} aria-hidden="true" className="shrink-0 opacity-65" />}
+                    </button>
+                  );
+                })}
+              </nav>
+          )}
+
+          {isProfile && (
+            <PlayerIdentityEditor nickname={profile.nickname} avatarImage={profile.avatarImage} ballAvatar={ballAvatar}
+              onSave={(nickname, avatarImage) => {
+                if (store.updatePlayerIdentity(nickname, avatarImage)) onChangeTab(profileReturnTab);
+              }} />
+          )}
+
+          {activeTab === 'share' && (
+            <ShareConfigDrawer current={currentShare} initialImport={pendingShare}
+              getQuote={(config) => store.getShareUnlockQuote(config)} onApply={onApplyShare} onCancel={onCancelImport} />
+          )}
+
+          {activeTab === 'about' && (
+            <div className="space-y-3 border-l-4 border-[var(--slab)] px-4 py-4 sm:px-6">
+              <div className="space-y-2 text-[clamp(15px,4.6vw,26px)] leading-snug font-black">
+                <p>屏息，蓄力，一砸到底<br />看准，切入，碎尽万重</p>
+                <p>无惧深渊，无畏合围，无问归途<br />一念下坠，一击破壁，一路生风</p>
+              </div>
+              <p className="text-xs font-bold text-[var(--muted)] sm:text-sm">「始于心墙合围，成于孤身破局」</p>
+              <p className="font-mono-num text-xs font-bold text-[var(--muted)]">破层 {APP_VERSION}</p>
+            </div>
+          )}
+
+          {activeTab === 'special' && (
+            <SpecialModesPanel
+              active={currentMode}
+              sharedTower={store.getSharedTower()}
+              onSelect={(mode) => {
+                onClose();
+                onSelectMode(mode);
               }}
             />
-            {visibleTabs.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              const badgeCount =
-                tab.id === 'missions'
-                  ? claimableMissions
-                  : tab.id === 'achievements'
-                  ? claimableAchievements
-                  : 0;
+          )}
 
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-label={tab.label}
-                  title={tab.label}
-                  aria-selected={active}
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={`relative z-10 flex h-11 items-center justify-center rounded-2xl transition-colors duration-200 active:scale-[0.94] cursor-pointer ${
-                    active ? 'text-white' : 'text-neutral-500 hover:text-[#0A0A0A]'
-                  }`}
-                >
-                  <Icon
-                    strokeWidth={active ? 2.2 : 1.9}
-                    className={`h-[19px] w-[19px] transition-transform duration-200 ${
-                      active ? 'scale-105' : 'scale-100'
-                    }`}
-                  />
-                  {badgeCount > 0 && (
-                    <span
-                      className={`font-mono-num absolute top-1.5 right-[calc(50%-18px)] min-w-[15px] rounded-full px-1 text-center text-[9px] leading-[15px] font-bold transition-colors ${
-                        active ? 'bg-white text-[#0A0A0A]' : 'bg-[#0A0A0A] text-white'
-                      }`}
-                    >
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {isSpecialIntro && specialIntroMode && <SpecialModeIntro mode={specialIntroMode} onStart={onConfirmSpecialIntro} />}
+
+          {activeTab === 'missions' && (
+            <MissionsDrawer
+              embedded
+              initialTab={missionsInitialTab}
+              profile={profile}
+              onClose={onClose}
+              onClaimMission={onClaimMission}
+              onStartStage={onStartStage}
+            />
+          )}
+
+          {activeTab === 'themes' && (
+            <ThemeDrawer
+              profile={profile}
+              effectiveTheme={effectiveTheme}
+              sharedThemes={store.getSharedTowerThemes()}
+              osDarkMode={osDarkMode}
+              onSelect={onSelectTheme}
+              onToggleAutoNightTheme={onToggleAutoNightTheme}
+              onOpenShare={() => onChangeTab('share')}
+            />
+          )}
+
+          {activeTab === 'skins' && (
+            <SkinsDrawer
+              embedded
+              profile={profile}
+              onClose={onClose}
+              onBuyOrEquip={onBuyOrEquipSkin}
+              onUploadOrbImage={onUploadOrbImage}
+              onOpenThemes={() => onChangeTab('themes')}
+            />
+          )}
+
+          {activeTab === 'achievements' && (
+            <AchievementsDrawer
+              embedded
+              profile={profile}
+              store={store}
+              onClose={onClose}
+              onClaim={onClaimAchievement}
+              onClaimAll={onClaimAllAchievements}
+            />
+          )}
+
+          {activeTab === 'stats' && (
+            <StatsDrawer embedded profile={profile} onClose={onClose} />
+          )}
+
+          {activeTab === 'leaderboard' && (
+            <LeaderboardDrawer
+              embedded
+              initialMode={currentMode}
+              profile={profile}
+              backend={backend}
+              onClose={onClose}
+              onUpdateNickname={onUpdateNickname}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsDrawer
+              embedded
+              muted={muted}
+              hapticMode={profile.hapticMode}
+              towerLength={profile.towerLength ?? DEFAULT_TOWER_LENGTH}
+              towerWidth={profile.towerWidth ?? DEFAULT_TOWER_WIDTH}
+              perkClaimMode={profile.perkClaimMode || 'manual'}
+              menuLayout={profile.menuLayout}
+              hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
+              onToggleMute={onToggleMute}
+              onChangeHaptic={onChangeHaptic}
+              onChangeTowerLength={onChangeTowerLength}
+              onChangeTowerWidth={onChangeTowerWidth}
+              onChangePerkClaimMode={onChangePerkClaimMode}
+              onChangeHudBuffLayout={onChangeHudBuffLayout}
+              onChangeMenuLayout={onChangeMenuLayout}
+              onReplayTutorial={onReplayTutorial}
+              onClose={onClose}
+            />
+          )}
+        </div>
+        {classic && (
+          <div className="shrink-0 rounded-b-[inherit] border-t border-[var(--hairline)] bg-[var(--surface)] px-3 py-1.5">
+            <ClassicMenuRail unlockState={unlockState} counts={counts} active={activeTab} onSelect={onChangeTab} />
           </div>
-        </nav>
+        )}
       </div>
     </div>
   );
 }
-

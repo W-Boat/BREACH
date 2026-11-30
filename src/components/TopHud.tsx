@@ -20,9 +20,11 @@ interface TopHudProps {
   onSelectMode: (mode: GameMode) => void;
   onChangeDifficulty: (level: number) => void;
   onOpenStages: () => void;
+  onOpenSpecial: () => void;
 }
 
 const MODE_BAR_INTRO_KEY = 'breach_top_modebar_intro_v1';
+const MODE_TAB_CLASS = 'relative z-10 h-9 cursor-pointer rounded-xl px-0.5 text-[clamp(11px,3.4vw,14px)] leading-none font-extrabold whitespace-nowrap transition-colors active:scale-[0.97]';
 const MODE_BAR_INTRO_MS = 3800;
 const MODE_BAR_IDLE_MS = 3200;
 
@@ -40,6 +42,7 @@ export function TopHud({
   onSelectMode,
   onChangeDifficulty,
   onOpenStages,
+  onOpenSpecial,
 }: TopHudProps) {
   const [rulerState, setRulerState] = useState<RulerVisualState>('hidden');
   const [modeBarOpen, setModeBarOpen] = useState(false);
@@ -60,10 +63,10 @@ export function TopHud({
     ? MODE_LIST.filter((mode) => !isSpecialMode(mode.id))
     : unlockState.dailyModeUnlocked
     ? MODE_LIST.filter((m) => m.id === 'endless' || m.id === 'daily')
-    : isSpecialMode(hud.mode) ? MODE_LIST.filter((m) => m.id === 'endless') : [];
+    : MODE_LIST.filter((m) => m.id === 'endless');
+  const modeTabCount = visibleModes.length + 1;
 
   const canSwitchModes =
-    (visibleModes.length > 1 || isSpecialMode(hud.mode)) &&
     !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
 
   // 统一协调开局待机态的模式条首次亮相与难度条自动露面（杜绝先后抢占导致难度面板连跳两次）
@@ -83,7 +86,7 @@ export function TopHud({
     wasReadyForRulerRef.current = true;
 
     let showedModeIntro = false;
-    if (visibleModes.length > 1 && !introPlayedThisSessionRef.current) {
+    if (!introPlayedThisSessionRef.current) {
       introPlayedThisSessionRef.current = true;
       let alreadySeen = false;
       try {
@@ -192,10 +195,8 @@ export function TopHud({
       ? Math.min(100, Math.round((hud.depth / hud.stageTarget) * 100))
       : 0;
 
-  const activeModeIndex = Math.max(
-    0,
-    visibleModes.findIndex((m) => m.id === hud.mode)
-  );
+  const specialSelected = isSpecialMode(hud.mode);
+  const activeModeIndex = specialSelected ? visibleModes.length : visibleModes.findIndex((mode) => mode.id === hud.mode);
 
   const tutorialGoal = profile.tutorialGoalScore || 0;
   const showTutorialGoalChase =
@@ -525,22 +526,13 @@ export function TopHud({
             </button>
           )}
 
-          <div
-            className={`items-center rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/92 px-3 py-1.5 shadow-[0_6px_20px_rgba(10,10,10,0.06)] backdrop-blur-md sm:px-3.5 ${
-              hud.mode === 'stage' ? 'hidden sm:flex' : 'flex'
-            }`}
-          >
-            <div className="flex flex-col items-end leading-tight whitespace-nowrap">
-              <span className="text-[10px] font-medium text-[var(--muted)]">
-                {hud.mode === 'stage' ? '已通' : '最高'}
-              </span>
-              <span className="font-mono-num text-sm font-bold text-[var(--fg)]">
-                {hud.mode === 'stage'
-                  ? `${profile.stats.highestStageCleared} 关`
-                  : String(hud.bestDepth).padStart(3, '0')}
-              </span>
-            </div>
-          </div>
+          {hud.mode === 'stage' ? (
+            <span className="font-mono-num hidden shrink-0 pt-1 text-[11px] font-bold text-[var(--muted)] sm:inline">
+              已通 {profile.trialCleared} 关
+            </span>
+          ) : (
+            <span className="sr-only">最高层数 {hud.bestDepth}</span>
+          )}
         </div>
       </div>
 
@@ -709,13 +701,13 @@ export function TopHud({
                 role="tablist"
                 aria-label="玩法模式"
                 className="relative grid w-full"
-                style={{ gridTemplateColumns: `repeat(${visibleModes.length}, minmax(0, 1fr))` }}
+                style={{ gridTemplateColumns: `repeat(${modeTabCount}, minmax(0, 1fr))` }}
               >
-                {!isSpecialMode(hud.mode) && <div
+                {activeModeIndex >= 0 && <div
                   aria-hidden="true"
                   className="pointer-events-none absolute top-0 bottom-0 left-0 rounded-xl bg-[var(--inv-bg)] shadow-[0_3px_12px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                   style={{
-                    width: `calc(100% / ${visibleModes.length})`,
+                    width: `calc(100% / ${modeTabCount})`,
                     transform: `translateX(${activeModeIndex * 100}%)`,
                   }}
                 />}
@@ -727,12 +719,13 @@ export function TopHud({
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      tabIndex={modeBarOpen ? 0 : -1}
                       onClick={(e) => {
                         e.stopPropagation();
                         e.currentTarget.blur();
                         handlePickMode(m.id);
                       }}
-                      className={`relative z-10 h-9 rounded-xl px-2 text-xs font-bold tracking-[0.03em] transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] ${
+                      className={`${MODE_TAB_CLASS} ${
                         active ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'
                       }`}
                     >
@@ -740,6 +733,21 @@ export function TopHud({
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-haspopup="dialog"
+                  aria-selected={specialSelected}
+                  tabIndex={modeBarOpen ? 0 : -1}
+                  onClick={() => {
+                    setModeBarOpen(false);
+                    setModeBarIsIntro(false);
+                    onOpenSpecial();
+                  }}
+                  className={`${MODE_TAB_CLASS} ${specialSelected ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'}`}
+                >
+                  特殊
+                </button>
               </div>
 
               {/* 自动隐藏极细倒计时线 */}

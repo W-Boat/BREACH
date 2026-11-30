@@ -110,6 +110,8 @@ export type OrbSkinId =
   | 'cube_wire'
   | 'singularity'
   | 'naiwa'
+  | 'slime'
+  | 'dafeiyu'
   | 'custom_image';
 
 export type FxStyleId =
@@ -141,6 +143,9 @@ export interface CustomThemeConfig {
   bg: string;
   fg: string;
   hazard: string;
+  slab?: string;
+  slabAlt?: string;
+  hazardBg?: string;
 }
 
 export type ThemeSelection = CustomThemeConfig | 'soft' | 'naiwa';
@@ -205,6 +210,7 @@ export interface StageConfig {
 export interface RunRecord {
   id: string;
   timestamp: number;
+  dailyDate?: string;
   mode: GameMode;
   stageNumber?: number;
   depth: number;
@@ -249,10 +255,12 @@ export interface PlayerStats {
 
 export type PerkClaimMode = 'auto' | 'manual';
 export type HudBuffLayout = 'merged' | 'split';
+export type MenuLayout = 'arcade' | 'classic';
 
 export interface PlayerProfile {
   playerId: string;
   nickname: string;
+  avatarImage: string | null;
   crystals: number;
   tutorialDone: boolean;
   tutorialGoalScore: number;
@@ -262,12 +270,17 @@ export interface PlayerProfile {
   towerWidth: number;
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
+  menuLayout: MenuLayout;
   softMode: boolean;
   naiwaMode: boolean;
   autoNightTheme: boolean;
   equipped: EquippedLoadout;
   appearanceOverrides: Partial<Pick<EquippedLoadout, 'orb' | 'fx' | 'tower'>>;
   unlockedSkins: string[];
+  purchasedThemeIds: string[];
+  trialCleared: number;
+  seenSpecialModes: SpecialMode[];
+  leaderboardBests: Record<string, RankedResult>;
   unlockedAchievements: string[];
   claimedAchievements: string[];
   missionDate: string;
@@ -288,6 +301,7 @@ export interface ProgressiveUnlockState {
 }
 
 export interface LeaderboardEntry {
+  difficulty?: number;
   rank: number;
   playerId: string;
   nickname: string;
@@ -296,6 +310,15 @@ export interface LeaderboardEntry {
   score: number;
   maxCombo: number;
   isSelf?: boolean;
+}
+
+export interface RankedResult {
+  mode: GameMode;
+  difficulty: number;
+  date: string;
+  depth: number;
+  score: number;
+  maxCombo: number;
 }
 
 export interface RunSummary {
@@ -375,7 +398,7 @@ export interface PlatformBridge {
 export interface BackendAdapter {
   readonly modeLabel: string;
   readonly isRemote: boolean;
-  fetchLeaderboard(mode: GameMode, profile: PlayerProfile): Promise<LeaderboardEntry[]>;
+  fetchLeaderboard(mode: GameMode, profile: PlayerProfile, difficulty?: number): Promise<LeaderboardEntry[]>;
   submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }>;
   syncProfile(profile: PlayerProfile): Promise<{ syncedAt: number; status: 'local' | 'synced' }>;
 }

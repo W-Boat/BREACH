@@ -13,6 +13,7 @@ import {
   getDifficultyProfile,
   getThemeLoadout,
   isDarkHexColor,
+  isSpecialMode,
   MINT_DARK_THEME,
   MODE_LIST,
   NAIWA_DARK_THEME,
@@ -26,6 +27,7 @@ import {
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from './game/engine/CanvasRenderer';
 import { GameEngine } from './game/engine/GameEngine';
 import { createBackendService } from './game/services/BackendService';
+import { createGameShare, parseGameShare, SHARE_PARAMETER, type GameShareConfig } from './game/services/GameShare';
 import { defaultPlatformBridge } from './game/services/PlatformBridge';
 import { ProgressionStore } from './game/services/ProgressionStore';
 import type {
@@ -34,8 +36,10 @@ import type {
   EngineHudSnapshot,
   EquippedLoadout,
   GameMode,
+  SpecialMode,
   HapticMode,
   HudBuffLayout,
+  MenuLayout,
   PerkClaimMode,
   PlayerProfile,
   RunSummary,
@@ -119,7 +123,7 @@ function resolveEffectiveLoadout(
   const nightTheme = userTheme.id === DEFAULT_THEME.id ? MINT_DARK_THEME : NIGHT_THEME;
   return {
     ...loadout,
-    theme: autoNightActive && !isDarkHexColor(userTheme.bg) && userTheme.id !== MONO_THEME.id
+    theme: autoNightActive && !isDarkHexColor(userTheme.bg) && userTheme.id !== MONO_THEME.id && userTheme.id !== 'custom'
       ? nightTheme
       : userTheme,
   };
@@ -131,7 +135,7 @@ function applyThemeCssVars(
   softMode: boolean
 ) {
   const root = document.documentElement;
-  const { bg, fg, slab, hazard, hazardBg } = resolveThemePalette(theme, isOverdrive, softMode);
+  const { bg, fg, slab, slabAlt, hazard, hazardBg } = resolveThemePalette(theme, isOverdrive, softMode);
   const [br, bgG, bb] = hexToRgb(bg);
   const [fr, fgG, fb] = hexToRgb(fg);
   const bgLum = (0.299 * br + 0.587 * bgG + 0.114 * bb) / 255;
@@ -148,6 +152,7 @@ function applyThemeCssVars(
   root.style.setProperty('--surface-subtle', surfaceSubtle);
   root.style.setProperty('--fg', fg);
   root.style.setProperty('--slab', slab);
+  root.style.setProperty('--slab-alt', slabAlt);
   root.style.setProperty('--hazard', hazard);
   root.style.setProperty('--hazard-bg', hazardBg);
   root.style.setProperty('--border', isDark ? `rgba(${fr}, ${fgG}, ${fb}, 0.36)` : fg);
@@ -190,6 +195,8 @@ export default function App() {
   const [hud, setHud] = useState<EngineHudSnapshot>(INITIAL_HUD);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerType>(null);
+  const [pendingShare, setPendingShare] = useState<GameShareConfig | null>(null);
+  const [specialIntroMode, setSpecialIntroMode] = useState<SpecialMode | null>(null);
   const [missionsInitialTab, setMissionsInitialTab] = useState<'missions' | 'stages'>('missions');
   const [muted, setMuted] = useState<boolean>(() => services.sound.isMuted());
   const [toast, setToast] = useState<string | null>(null);
@@ -217,6 +224,13 @@ export default function App() {
       toastTimerRef.current = null;
     }, 2200);
   }, []);
+
+  const openSpecialIntro = useCallback((mode: GameMode) => {
+    if (!isSpecialMode(mode) || services.store.hasSeenSpecialMode(mode)) return false;
+    setSpecialIntroMode(mode);
+    setActiveDrawer('special-intro');
+    return true;
+  }, [services.store]);
 
   // 实时监听系统深浅色切换：夜间模式自动进入夜间皮肤
   useEffect(() => {
@@ -285,6 +299,28 @@ export default function App() {
 
     engineRef.current = engine;
 
+    const url = new URL(window.location.href);
+    const shared = url.searchParams.has(SHARE_PARAMETER);
+    const imported = shared ? parseGameShare(window.location.href) : null;
+    let importedMode: GameMode | undefined;
+    if (shared) {
+      if (imported) {
+        if (services.store.getShareUnlockQuote(imported).items.length > 0) {
+          setPendingShare(imported);
+          setActiveDrawer('share');
+        } else {
+          services.store.applyGameShare(imported, 0);
+          importedMode = imported.mode;
+          showToast('已应用分享配置');
+        }
+      } else {
+        showToast('分享链接无效');
+      }
+      if (!imported || importedMode) {
+        url.searchParams.delete(SHARE_PARAMETER);
+        window.history.replaceState(window.history.state, '', url);
+      }
+    }
     const initialProfile = services.store.getProfile();
     const initDark =
       typeof window !== 'undefined' &&
@@ -292,7 +328,10 @@ export default function App() {
     engine.setLoadout(resolveEffectiveLoadout(initialProfile, initDark));
     engine.setSoftMode(initialProfile.softMode === true);
 
-    if (!initialProfile.tutorialDone) {
+    if (importedMode) {
+      const showIntro = openSpecialIntro(importedMode);
+      engine.startRun(showIntro ? 'endless' : importedMode);
+    } else if (!initialProfile.tutorialDone) {
       engine.startInteractiveTutorial();
     } else {
       engine.startRun('endless');
@@ -334,7 +373,7 @@ export default function App() {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [services, showToast]);
+  }, [services, showToast, openSpecialIntro]);
 
   useEffect(() => {
     engineRef.current?.setPausedByModal(activeDrawer !== null);
@@ -353,8 +392,9 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeDrawer !== null) {
-        if (e.code === 'Escape') setActiveDrawer(null);
+      if (activeDrawer !== null) return;
+
+      if (e.target instanceof HTMLElement && e.target.closest('button, a, input, textarea, select, [role="slider"]')) {
         return;
       }
 
@@ -393,17 +433,29 @@ export default function App() {
 
   const handleSelectMode = useCallback(
     (mode: GameMode) => {
+      if (openSpecialIntro(mode)) return;
       if (mode === hud.mode && summary === null) return;
       setSummary(null);
       engineRef.current?.startRun(mode);
       const meta = MODE_LIST.find((m) => m.id === mode);
       if (meta) showToast(`已切换：${meta.name}`);
     },
-    [hud.mode, summary, showToast]
+    [hud.mode, summary, openSpecialIntro, showToast]
   );
+
+  const handleConfirmSpecialIntro = useCallback(() => {
+    if (!specialIntroMode) return;
+    services.store.markSpecialModeSeen(specialIntroMode);
+    setActiveDrawer(null);
+    setSpecialIntroMode(null);
+    handleSelectMode(specialIntroMode);
+  }, [services.store, specialIntroMode, handleSelectMode]);
 
   const handleChangeDifficulty = useCallback(
     (level: number) => {
+      if (services.store.getProfile().difficulty !== level && hud.mode === 'stage') {
+        setSummary(null);
+      }
       services.store.setDifficulty(level);
       const tier = getDifficultyProfile(level).tierIndex;
       if (tier !== lastDiffTierRef.current) {
@@ -411,8 +463,28 @@ export default function App() {
         services.platform.vibrate('light');
       }
     },
-    [services.store, services.platform]
+    [services.store, services.platform, hud.mode]
   );
+
+  const clearPendingShare = useCallback(() => {
+    setPendingShare(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has(SHARE_PARAMETER)) {
+      url.searchParams.delete(SHARE_PARAMETER);
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, []);
+
+  const handleApplyShare = useCallback((config: GameShareConfig, total: number) => {
+    const error = services.store.applyGameShare(config, total);
+    if (error) return error;
+    clearPendingShare();
+    setSummary(null);
+    setActiveDrawer(null);
+    if (!openSpecialIntro(config.mode)) engineRef.current?.startRun(config.mode);
+    showToast('已应用分享配置');
+    return null;
+  }, [services.store, clearPendingShare, showToast, openSpecialIntro]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = services.sound.toggleMute();
@@ -464,13 +536,18 @@ export default function App() {
     handleChangePerkClaimMode(next);
   }, [profile.perkClaimMode, handleChangePerkClaimMode]);
 
+  const handleChangeMenuLayout = useCallback(
+    (layout: MenuLayout) => services.store.setMenuLayout(layout),
+    [services.store]
+  );
+
   const handleChangeHudBuffLayout = useCallback(
     (layout: HudBuffLayout) => {
       services.store.setHudBuffLayout(layout);
       showToast(
         layout === 'merged'
-          ? '顶部 Buff 已合并固定（最新 3 项 +N 气泡）'
-          : '顶部 Buff 已切为分离双栏显示'
+          ? '已切换为单栏'
+          : '已切换为双栏'
       );
     },
     [services.store, showToast]
@@ -665,6 +742,7 @@ export default function App() {
         unlockState={unlockState}
         isDarkTheme={isDarkTheme}
         onSelectMode={handleSelectMode}
+        onOpenSpecial={() => setActiveDrawer('special')}
         onChangeDifficulty={handleChangeDifficulty}
         onOpenStages={() => {
           setMissionsInitialTab('stages');
@@ -697,16 +775,16 @@ export default function App() {
           />
         )}
 
-      {/* 局前渐进式纯图标底部入口栏 + 带高对比度背景的开局引导与解锁提示（开砸后自动退场） */}
+      {/* 局前提示与游戏菜单 */}
       <BottomDock
         hud={hud}
-        unlockState={unlockState}
         showReadyPrompt={showReadyPrompt}
-        claimableAchievements={claimable.achievements}
-        claimableMissions={claimable.missions}
-        onOpenDrawer={(drawer) => {
+        layout={profile.menuLayout}
+        unlockState={unlockState}
+        counts={claimable}
+        onOpenDrawer={(tab) => {
           setMissionsInitialTab('missions');
-          setActiveDrawer(drawer);
+          setActiveDrawer(tab);
         }}
       />
 
@@ -726,18 +804,31 @@ export default function App() {
           setActiveDrawer(claimable.missions > 0 ? 'missions' : 'achievements')
         }
         onOpenSpecial={() => setActiveDrawer('special')}
+        onOpenPresetShare={() => setActiveDrawer('share')}
+        isDarkTheme={isDarkTheme}
+        onOpenRecords={unlockState.statsAndLeaderboardUnlocked ? () => setActiveDrawer('stats') : undefined}
       />
 
-      {/* 无顶栏极简二级页面中心（点击空白处关闭，底栏纯图标切换） */}
+      {/* 菜单与选关面板 */}
       {activeDrawer !== null && (
         <SecondaryHub
           activeTab={activeDrawer}
           unlockState={unlockState}
           onChangeTab={(tab) => setActiveDrawer(tab)}
           onSelectMode={handleSelectMode}
-          onClose={() => setActiveDrawer(null)}
+          onClose={() => {
+            if (activeDrawer === 'share') clearPendingShare();
+            setActiveDrawer(null);
+          }}
           profile={profile}
           currentMode={hud.mode}
+          effectiveTheme={effectiveTheme}
+          currentShare={createGameShare(hud.mode, profile, effectiveLoadout)}
+          pendingShare={pendingShare}
+          onApplyShare={handleApplyShare}
+          onCancelImport={clearPendingShare}
+          specialIntroMode={specialIntroMode}
+          onConfirmSpecialIntro={handleConfirmSpecialIntro}
           missionsInitialTab={missionsInitialTab}
           store={services.store}
           backend={services.backend}
@@ -758,6 +849,7 @@ export default function App() {
           onChangeTowerWidth={handleChangeTowerWidth}
           onChangePerkClaimMode={handleChangePerkClaimMode}
           onChangeHudBuffLayout={handleChangeHudBuffLayout}
+          onChangeMenuLayout={handleChangeMenuLayout}
           osDarkMode={osDarkMode}
           onToggleAutoNightTheme={handleToggleAutoNightTheme}
           onReplayTutorial={handleReplayTutorial}
@@ -766,7 +858,9 @@ export default function App() {
 
       {/* 极简非阻塞圆角提示条（全宽 flex 居中，杜绝 translate 叠加偏移） */}
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(22px,env(safe-area-inset-bottom))] z-[60] flex justify-center px-4">
+        <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${activeDrawer
+          ? 'top-[max(14px,env(safe-area-inset-top))]'
+          : 'bottom-[max(22px,env(safe-area-inset-bottom))]'}`}>
           <div
             key={toast}
             role="status"

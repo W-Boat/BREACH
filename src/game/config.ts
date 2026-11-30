@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v1.8.0';
+export const APP_VERSION = 'v2.0.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -119,11 +119,7 @@ export interface DifficultyProfile {
 
 /**
  * 将 0-100 剪辑滑杆难度映射为体感差异极其鲜明的 5 档曲线（得分倍率与难度深度挂钩）：
- * - LV.1 畅爽 (0–19)  : 0.44×–0.54× 慢速舒缓 + 0.50×–0.65× 休闲得分
- * - LV.2 简单 (20–39) : 0.78×–0.92× 标准舒适 + 0.85×–1.05× 标准得分
- * - LV.3 进阶 (40–64) : 1.24×–1.48× 明显提速 + 1.35×–1.75× 进阶得分
- * - LV.4 极难 (65–84) : 1.82×–2.18× 高压高速 + 2.10×–2.70× 高压得分
- * - LV.5 地狱 (85–100): 2.48×–2.92× 极限修罗场 + 3.10×–4.00× 狂暴得分
+ * 得分倍率：畅爽 0.30–0.45，简单 0.58–0.80，进阶 1.05–1.55，极难 2.20–3.20，地狱 4.00–6.50。
  */
 export function getDifficultyProfile(raw: number): DifficultyProfile {
   const value = Math.max(0, Math.min(100, Math.round(raw)));
@@ -146,7 +142,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.85,
       overdriveCooldown: 0.4,
       rewardMult: 1.0,
-      scoreMult: Number((0.5 + p * 0.15).toFixed(2)),
+      scoreMult: Number((0.3 + p * 0.15).toFixed(2)),
     };
   }
 
@@ -168,7 +164,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.55,
       overdriveCooldown: 0.95,
       rewardMult: 1.15,
-      scoreMult: Number((0.85 + p * 0.2).toFixed(2)),
+      scoreMult: Number((0.58 + p * 0.22).toFixed(2)),
     };
   }
 
@@ -190,7 +186,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.32,
       overdriveCooldown: 1.65,
       rewardMult: 1.4,
-      scoreMult: Number((1.35 + p * 0.4).toFixed(2)),
+      scoreMult: Number((1.05 + p * 0.5).toFixed(2)),
     };
   }
 
@@ -212,7 +208,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
       overdriveDuration: 1.12,
       overdriveCooldown: 2.4,
       rewardMult: 1.8,
-      scoreMult: Number((2.1 + p * 0.6).toFixed(2)),
+      scoreMult: Number((2.2 + p).toFixed(2)),
     };
   }
 
@@ -233,7 +229,7 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
     overdriveDuration: 0.92,
     overdriveCooldown: 3.2,
     rewardMult: 2.4,
-    scoreMult: Number((3.1 + p * 0.9).toFixed(2)),
+    scoreMult: Number((4 + p * 2.5).toFixed(2)),
   };
 }
 
@@ -332,9 +328,9 @@ export function resolveThemePalette(
     bg,
     fg,
     hazard: invert ? fg : theme.hazard || fg,
-    slab: tower?.slab ?? fg,
-    slabAlt: tower?.slabAlt ?? fg,
-    hazardBg: tower?.hazardBg ?? bg,
+    slab: invert ? fg : theme.slab ?? tower?.slab ?? fg,
+    slabAlt: invert ? fg : theme.slabAlt ?? tower?.slabAlt ?? fg,
+    hazardBg: invert ? bg : theme.hazardBg ?? tower?.hazardBg ?? bg,
   };
 }
 
@@ -360,6 +356,8 @@ export function isDarkHexColor(hex: string): boolean {
 export const SOFT_MODE_ALLOWED_ORBS: ReadonlySet<OrbSkinId> = new Set([
   'classic',
   'naiwa',
+  'slime',
+  'dafeiyu',
   'hollow',
   'hex_core',
   'pixel',
@@ -812,6 +810,20 @@ export const ORB_SKINS: SkinItem<OrbSkinId>[] = [
     category: 'orb',
     name: '奶娃球球',
     desc: '圆滚滚的奶蛙，破层时捧腹大笑',
+    price: 0,
+  },
+  {
+    id: 'slime',
+    category: 'orb',
+    name: '像素史莱姆',
+    desc: '像素果冻，回弹时咕啵一声',
+    price: 0,
+  },
+  {
+    id: 'dafeiyu',
+    category: 'orb',
+    name: '像素大肥鱼',
+    desc: '蓝色像素鲸鱼娘，回弹时叮一下',
     price: 0,
   },
   {

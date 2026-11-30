@@ -90,16 +90,16 @@ export function AchievementsDrawer({
       onClose={onClose}
     >
       {/* 顶部黑曜总览横幅卡片 */}
-      <div className="mb-5 rounded-2xl bg-[#0A0A0A] p-5 text-white shadow-[0_12px_32px_rgba(10,10,10,0.18)]">
+      <div className="mb-5 rounded-2xl bg-[var(--inv-bg)] p-5 text-[var(--inv-fg)] shadow-[0_12px_32px_rgba(10,10,10,0.18)]">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-xs font-medium text-neutral-400">勋章收集进度</div>
+            <div className="text-xs font-medium text-[var(--inv-fg)]/75">勋章收集进度</div>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="font-mono-num text-3xl font-bold">{unlockedTotal}</span>
-              <span className="font-mono-num text-sm text-neutral-400">
+              <span className="font-mono-num text-sm text-[var(--inv-fg)]/75">
                 / {ACHIEVEMENTS.length} 枚
               </span>
-              <span className="ml-1 font-mono-num text-xs font-semibold text-neutral-300">
+              <span className="ml-1 font-mono-num text-xs font-semibold text-[var(--inv-fg)]/75">
                 ({completionPct}%)
               </span>
             </div>
@@ -109,20 +109,20 @@ export function AchievementsDrawer({
             <button
               type="button"
               onClick={onClaimAll}
-              className="h-10 rounded-xl bg-white px-4 text-xs font-extrabold text-[#0A0A0A] transition-transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer whitespace-nowrap"
+              className="h-10 rounded-xl bg-[var(--surface)] px-4 text-xs font-extrabold text-[var(--fg)] transition-transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer whitespace-nowrap"
             >
               一键领取全部（{claimableCount}）
             </button>
           ) : (
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/20 bg-white/10">
-              <Crown className="h-5 w-5 text-white" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--inv-fg)]/20 bg-[var(--inv-fg)]/10">
+              <Crown className="h-5 w-5 text-[var(--inv-fg)]" />
             </div>
           )}
         </div>
 
-        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-white/15">
+        <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[var(--inv-fg)]/15">
           <div
-            className="progress-bar-fill progress-bar-fill-inv h-full rounded-full bg-white"
+            className="progress-bar-fill progress-bar-fill-inv h-full rounded-full bg-[var(--surface)]"
             style={{ width: `${completionPct}%` }}
           />
         </div>
@@ -142,10 +142,10 @@ export function AchievementsDrawer({
           tabs.findIndex((t) => t.id === filter)
         );
         return (
-          <div className="relative mb-4 grid grid-cols-5 rounded-2xl bg-neutral-100 p-1">
+          <div className="relative mb-4 grid grid-cols-5 rounded-2xl bg-[var(--surface-subtle)] p-1">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[#0A0A0A] shadow-[0_2px_10px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[var(--inv-bg)] shadow-[0_2px_10px_rgba(0,0,0,0.16)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{
                 width: 'calc((100% - 8px) / 5)',
                 transform: `translateX(${activeIdx * 100}%)`,
@@ -159,7 +159,7 @@ export function AchievementsDrawer({
                   type="button"
                   onClick={() => setFilter(t.id)}
                   className={`relative z-10 h-9 rounded-xl text-xs font-bold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
-                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                    active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
                   }`}
                 >
                   {t.label}
@@ -183,8 +183,8 @@ export function AchievementsDrawer({
               key={ach.id}
               className={`flex flex-col justify-between rounded-2xl border p-4 transition-all ${
                 unlocked
-                  ? 'border-[#0A0A0A] bg-[#0A0A0A] text-white shadow-[0_8px_24px_rgba(10,10,10,0.16)]'
-                  : 'border-black/12 bg-white text-[#0A0A0A]'
+                  ? 'border-[var(--fg)] bg-[var(--inv-bg)] text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(10,10,10,0.16)]'
+                  : 'border-[var(--hairline)] bg-[var(--surface)] text-[var(--fg)]'
               }`}
             >
               <div>
@@ -192,8 +192,8 @@ export function AchievementsDrawer({
                   <div
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
                       unlocked
-                        ? 'border-white/25 bg-white text-[#0A0A0A]'
-                        : 'border-black/10 bg-neutral-100 text-neutral-500'
+                        ? 'border-[var(--inv-fg)]/25 bg-[var(--surface)] text-[var(--fg)]'
+                        : 'border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--muted)]'
                     }`}
                   >
                     <BadgeEmblem icon={ach.badgeIcon} className="h-5 w-5" />
@@ -201,7 +201,7 @@ export function AchievementsDrawer({
 
                   <span
                     className={`font-mono-num text-xs font-bold whitespace-nowrap ${
-                      unlocked ? 'text-neutral-300' : 'text-neutral-500'
+                      unlocked ? 'text-[var(--inv-fg)]/75' : 'text-[var(--muted)]'
                     }`}
                   >
                     +{ach.reward} 碎晶
@@ -213,7 +213,7 @@ export function AchievementsDrawer({
                 </h3>
                 <p
                   className={`mt-1 text-xs leading-relaxed ${
-                    unlocked ? 'text-neutral-300' : 'text-neutral-500'
+                    unlocked ? 'text-[var(--inv-fg)]/75' : 'text-[var(--muted)]'
                   }`}
                 >
                   {ach.desc}
@@ -225,26 +225,26 @@ export function AchievementsDrawer({
                   <button
                     type="button"
                     onClick={() => onClaim(ach.id)}
-                    className="h-9 w-full rounded-xl bg-white text-xs font-extrabold text-[#0A0A0A] transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
+                    className="h-9 w-full rounded-xl bg-[var(--surface)] text-xs font-extrabold text-[var(--fg)] transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
                   >
                     领取 +{ach.reward} 碎晶
                   </button>
                 ) : claimed ? (
-                  <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 text-xs font-bold text-neutral-200">
+                  <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[var(--inv-fg)]/20 bg-[var(--inv-fg)]/10 text-xs font-bold text-[var(--inv-fg)]/85">
                     <Check className="h-3.5 w-3.5" />
                     已收入囊中
                   </div>
                 ) : (
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between font-mono-num text-[11px] text-neutral-500">
+                    <div className="mb-1.5 flex items-center justify-between font-mono-num text-[11px] text-[var(--muted)]">
                       <span>
                         {current} / {ach.target} {ach.unit}
                       </span>
                       <span>{pct}%</span>
                     </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
                       <div
-                        className="progress-bar-fill h-full rounded-full bg-[#0A0A0A]"
+                        className="progress-bar-fill h-full rounded-full bg-[var(--inv-bg)]"
                         style={{ width: `${pct}%` }}
                       />
                     </div>

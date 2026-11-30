@@ -1,5 +1,7 @@
 import { ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { DifficultySignal } from './DifficultySignal';
+import { getTierAccentColor } from './difficultyAppearance';
 import { getDifficultyProfile } from '../game/config';
 
 export type RulerVisualState = 'expanded' | 'narrow' | 'hidden';
@@ -24,49 +26,6 @@ const TIER_SNAPS: ReadonlyArray<{ tier: 1 | 2 | 3 | 4 | 5; label: string; snap: 
 ];
 const EXPANDED_IDLE_MS = 3200;
 const NARROW_IDLE_MS = 3200;
-
-/** 为 5 档难度提供深浅背景皆高对比度且配色和谐的专属进度条强调色 */
-function getTierAccentColor(
-  tier: 1 | 2 | 3 | 4 | 5,
-  isDark: boolean,
-  softMode: boolean
-): string {
-  if (softMode) {
-    const softDark: Record<1 | 2 | 3 | 4 | 5, string> = {
-      1: '#5AB394',
-      2: '#689EC4',
-      3: '#D1A054',
-      4: '#D48162',
-      5: '#C9686B',
-    };
-    const softLight: Record<1 | 2 | 3 | 4 | 5, string> = {
-      1: '#3B8F73',
-      2: '#42769B',
-      3: '#B47E2E',
-      4: '#BF6747',
-      5: '#B54E52',
-    };
-    return isDark ? softDark[tier] : softLight[tier];
-  }
-  if (isDark) {
-    const darkColors: Record<1 | 2 | 3 | 4 | 5, string> = {
-      1: '#34D399',
-      2: '#60A5FA',
-      3: '#F59E0B',
-      4: '#FB7145',
-      5: '#F43F5E',
-    };
-    return darkColors[tier];
-  }
-  const lightColors: Record<1 | 2 | 3 | 4 | 5, string> = {
-    1: '#15803D',
-    2: '#2563EB',
-    3: '#D97706',
-    4: '#EA580C',
-    5: '#DC2626',
-  };
-  return lightColors[tier];
-}
 
 /**
  * 剪辑时间轴风格难度滑动条（5 档强感知分级 + 深浅/柔和主题自适应高对比配色）
@@ -241,19 +200,7 @@ export function DifficultyRuler({
               </span>
 
               {/* 5 格强度柱 */}
-              <span className="flex items-end gap-[2px]" aria-hidden="true">
-                {[1, 2, 3, 4, 5].map((bar) => (
-                  <span
-                    key={bar}
-                    className="w-[3px] rounded-[1px] transition-opacity"
-                    style={{
-                      height: `${5 + bar * 1.6}px`,
-                      backgroundColor: bar <= profile.tierIndex ? tierColor : 'var(--fg)',
-                      opacity: bar <= profile.tierIndex ? 0.96 : 0.18,
-                    }}
-                  />
-                ))}
-              </span>
+              <DifficultySignal tier={profile.tierIndex} color={tierColor} />
 
               <span
                 className="font-mono-num rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
@@ -276,19 +223,7 @@ export function DifficultyRuler({
                   <span className="font-extrabold tracking-[0.03em] text-[var(--fg)] whitespace-nowrap">
                     {profile.tierLabel}
                   </span>
-                  <span className="flex shrink-0 items-end gap-[2px]" aria-hidden="true">
-                    {[1, 2, 3, 4, 5].map((bar) => (
-                      <span
-                        key={bar}
-                        className="w-[3px] rounded-[1px]"
-                        style={{
-                          height: `${5 + bar * 1.6}px`,
-                          backgroundColor: bar <= profile.tierIndex ? tierColor : 'var(--fg)',
-                          opacity: bar <= profile.tierIndex ? 0.96 : 0.18,
-                        }}
-                      />
-                    ))}
-                  </span>
+                  <DifficultySignal tier={profile.tierIndex} color={tierColor} />
                   <span className="truncate font-mono-num text-[10px] font-semibold text-[var(--muted)]">
                     {detailCue}
                   </span>

@@ -11,6 +11,7 @@ import {
   TOWER_SKINS,
 } from '../game/config';
 import { renderSkinPreviewCanvas } from '../game/engine/CanvasRenderer';
+import { cropSquareImage } from '../game/services/ImageUpload';
 import type { CustomThemeConfig, PlayerProfile, SkinItem } from '../game/types';
 import { DrawerShell } from './DrawerShell';
 
@@ -48,33 +49,13 @@ export function SkinsDrawer({
   const loadout = getThemeLoadout(profile);
   const currentTheme = profile.naiwaMode ? NAIWA_THEME : softMode ? SOFT_LIGHT_THEME : loadout.theme || DEFAULT_THEME;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        // 居中裁剪并压缩为 128x128 轻量 DataURL，适配本地存储
-        const size = 128;
-        const off = document.createElement('canvas');
-        off.width = size;
-        off.height = size;
-        const ctx = off.getContext('2d');
-        if (!ctx) return;
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        const dataUrl = off.toDataURL('image/webp', 0.86);
-        onUploadOrbImage(dataUrl);
-      };
-      if (typeof reader.result === 'string') {
-        img.src = reader.result;
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (file) {
+      const image = await cropSquareImage(file).catch(() => null);
+      if (image) onUploadOrbImage(image);
+    }
   };
 
   return (
@@ -86,22 +67,22 @@ export function SkinsDrawer({
           : `已解锁 ${unlockedCount} / ${items.length}`
       }
       rightMeta={
-        <div className="rounded-xl bg-neutral-100 px-3 py-1.5 text-xs font-semibold text-neutral-600 whitespace-nowrap">
-          碎晶 <strong className="font-mono-num text-sm text-[#0A0A0A]">{profile.crystals}</strong>
+        <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] whitespace-nowrap">
+          碎晶 <strong className="font-mono-num text-sm text-[var(--fg)]">{profile.crystals}</strong>
         </div>
       }
       embedded={embedded}
       onClose={onClose}
     >
       {softMode && (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[#2D4654]/20 bg-[#EDF4F0] px-3.5 py-2.5 text-[#1F3542]">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[var(--fg)]">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2D4654] text-white">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--inv-bg)] text-[var(--inv-fg)]">
               <Eye className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               <div className="text-xs font-extrabold">柔和护眼模式生效中</div>
-              <div className="mt-0.5 text-[11px] leading-snug text-[#466170]">
+              <div className="mt-0.5 text-[11px] leading-snug text-[var(--muted)]">
                 可更换适合柔和模式的球体、特效和纹理。
               </div>
             </div>
@@ -109,7 +90,7 @@ export function SkinsDrawer({
           <button
             type="button"
             onClick={onOpenThemes}
-            className="shrink-0 cursor-pointer rounded-xl border border-[#2D4654]/30 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1F3542] transition-colors hover:bg-[#2D4654] hover:text-white whitespace-nowrap"
+            className="shrink-0 cursor-pointer rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] whitespace-nowrap"
           >
             前往主题
           </button>
@@ -119,13 +100,13 @@ export function SkinsDrawer({
       {/* 仅在外观工坊内展示碎晶余额与解锁进度 */}
       {embedded && (
         <div className="mb-4 flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-neutral-500">
+          <span className="text-xs font-semibold text-[var(--muted)]">
             {tab === 'custom'
               ? '自定义图片与全局色彩方案'
               : `已解锁 ${unlockedCount} / ${items.length}`}
           </span>
-          <div className="rounded-xl bg-neutral-100 px-3 py-1.5 text-xs font-semibold text-neutral-600 whitespace-nowrap">
-            碎晶 <strong className="font-mono-num text-sm text-[#0A0A0A]">{profile.crystals}</strong>
+          <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--muted)] whitespace-nowrap">
+            碎晶 <strong className="font-mono-num text-sm text-[var(--fg)]">{profile.crystals}</strong>
           </div>
         </div>
       )}
@@ -143,10 +124,10 @@ export function SkinsDrawer({
           tabs.findIndex((t) => t.id === tab)
         );
         return (
-          <div className="relative mb-5 grid grid-cols-4 rounded-2xl bg-neutral-100 p-1">
+          <div className="relative mb-5 grid grid-cols-4 rounded-2xl bg-[var(--surface-subtle)] p-1">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[#0A0A0A] shadow-[0_2px_10px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[var(--inv-bg)] shadow-[0_2px_10px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               style={{
                 width: 'calc((100% - 8px) / 4)',
                 transform: `translateX(${activeIdx * 100}%)`,
@@ -160,7 +141,7 @@ export function SkinsDrawer({
                   type="button"
                   onClick={() => setTab(t.id)}
                   className={`relative z-10 h-9 rounded-xl text-xs font-bold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
-                    active ? 'text-white' : 'text-neutral-600 hover:text-[#0A0A0A]'
+                    active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
                   }`}
                 >
                   {t.label}
@@ -175,21 +156,21 @@ export function SkinsDrawer({
         softMode ? (
           <div
             key="custom-soft-locked"
-            className="animate-subtab-in rounded-2xl border border-dashed border-[#2D4654]/30 bg-[#F2F6F4] p-6 text-center"
+            className="animate-subtab-in rounded-2xl border border-dashed border-[var(--hairline)] bg-[var(--surface)] p-6 text-center"
           >
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#2D4654]/12 text-[#2D4654]">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--surface-subtle)] text-[var(--fg)]">
               <Lock className="h-5 w-5" />
             </div>
-            <h3 className="mt-3 text-sm font-extrabold text-[#1F3542]">
+            <h3 className="mt-3 text-sm font-extrabold text-[var(--fg)]">
               柔和模式暂停使用球体贴图
             </h3>
-            <p className="mx-auto mt-1.5 max-w-[300px] text-xs leading-relaxed text-[#4C6573]">
+            <p className="mx-auto mt-1.5 max-w-[300px] text-xs leading-relaxed text-[var(--muted)]">
               切换主题后即可上传或装备球体贴图。
             </p>
             <button
               type="button"
               onClick={onOpenThemes}
-              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#2D4654] px-4 text-xs font-bold text-white transition-opacity hover:opacity-90"
+              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--inv-bg)] px-4 text-xs font-bold text-[var(--inv-fg)] transition-opacity hover:opacity-90"
             >
               前往主题
             </button>
@@ -197,11 +178,11 @@ export function SkinsDrawer({
         ) : (
         <div key="custom" className="animate-subtab-in space-y-5">
           {/* 自定义图片球体卡片 */}
-          <div className="rounded-2xl border border-black/12 bg-neutral-50/70 p-4">
+          <div className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-sm font-extrabold text-[#0A0A0A]">自定义球体图片</h3>
-                <p className="mt-0.5 text-xs text-neutral-500">
+                <h3 className="text-sm font-extrabold text-[var(--fg)]">自定义球体图片</h3>
+                <p className="mt-0.5 text-xs text-[var(--muted)]">
                   上传任意本地头像或图案，自动裁切为圆形球体并实时应用到局内
                 </p>
               </div>
@@ -225,7 +206,7 @@ export function SkinsDrawer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0A0A0A] px-4 text-xs font-bold text-white transition-colors hover:bg-neutral-800 cursor-pointer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--inv-bg)] px-4 text-xs font-bold text-[var(--inv-fg)] transition-colors hover:opacity-90 cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 {loadout.customOrbImage ? '更换图片' : '上传球体图片'}
@@ -237,7 +218,7 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       onClick={() => onBuyOrEquip('custom_image')}
-                      className="h-10 rounded-xl border border-[#0A0A0A] bg-white px-3.5 text-xs font-bold text-[#0A0A0A] hover:bg-neutral-100 cursor-pointer"
+                      className="h-10 rounded-xl border border-[var(--fg)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--fg)] hover:bg-[var(--surface-subtle)] cursor-pointer"
                     >
                       使用此图片
                     </button>
@@ -245,7 +226,7 @@ export function SkinsDrawer({
                   <button
                     type="button"
                     onClick={() => onUploadOrbImage(null)}
-                    className="inline-flex h-10 items-center gap-1 rounded-xl border border-black/15 bg-white px-3 text-xs font-semibold text-neutral-600 hover:border-[#0A0A0A] hover:text-[#0A0A0A] cursor-pointer"
+                    className="inline-flex h-10 items-center gap-1 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--muted)] hover:border-[var(--fg)] hover:text-[var(--fg)] cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     清除
@@ -280,37 +261,37 @@ export function SkinsDrawer({
                 key={item.id}
                 className={`flex flex-col justify-between rounded-2xl border p-4 transition-all ${
                   lockedBySoftMode
-                    ? 'border-black/10 bg-neutral-50/70 opacity-68'
+                    ? 'border-[var(--hairline)] bg-[var(--surface-subtle)] opacity-68'
                     : equipped
-                    ? 'border-2 border-[#0A0A0A] bg-neutral-50/90'
-                    : 'border-black/12 bg-white hover:border-black/30'
+                    ? 'border-2 border-[var(--fg)] bg-[var(--surface-subtle)]'
+                    : 'border-[var(--hairline)] bg-[var(--surface)] hover:border-[var(--fg)]/45'
                 }`}
               >
-                <div className="flex items-start gap-3">
+                <div className="flex items-center gap-3">
                   <SkinPreview
                     category={item.category}
                     skinId={item.id}
                     theme={currentTheme}
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="truncate text-sm font-extrabold">{item.name}</h3>
+                  <div className="min-w-0 flex-1 py-0.5">
+                    <div className="flex items-baseline justify-between gap-1.5">
+                      <h3 className="truncate text-sm leading-tight font-extrabold">{item.name}</h3>
                       {lockedBySoftMode ? (
-                        <span className="inline-flex items-center gap-0.5 rounded-md bg-black/8 px-1.5 py-0.5 text-[10px] font-bold text-neutral-600 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--muted)] whitespace-nowrap">
                           <Lock className="h-2.5 w-2.5" />
                           柔和锁定
                         </span>
                       ) : equipped ? (
-                        <span className="text-[11px] font-bold text-[#0A0A0A] whitespace-nowrap">
+                        <span className="text-[11px] font-bold text-[var(--fg)] whitespace-nowrap">
                           使用中
                         </span>
                       ) : softMode ? (
-                        <span className="rounded-md bg-[#E4F0EA] px-1.5 py-0.5 text-[10px] font-bold text-[#2D4654] whitespace-nowrap">
+                        <span className="rounded-md bg-[#E4F0EA] px-1.5 py-0.5 text-[10px] font-bold text-[var(--fg)] whitespace-nowrap">
                           柔和可用
                         </span>
                       ) : null}
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-neutral-500">
+                    <p className="mt-1 text-xs leading-snug text-[var(--muted)]">
                       {item.desc}
                     </p>
                   </div>
@@ -318,7 +299,7 @@ export function SkinsDrawer({
 
                 <div className="mt-3.5">
                   {lockedBySoftMode ? (
-                    <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-dashed border-black/20 bg-neutral-100/80 px-2 text-center text-[11px] font-semibold text-neutral-500">
+                    <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--hairline)] bg-[var(--surface-subtle)] px-2 text-center text-[11px] font-semibold text-[var(--muted)]">
                       <Lock className="h-3 w-3 shrink-0" />
                       <span>柔和模式已锁定高刺激特效</span>
                     </div>
@@ -326,7 +307,7 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       disabled
-                      className="h-9 w-full rounded-xl bg-[#0A0A0A] text-xs font-bold text-white"
+                      className="h-9 w-full rounded-xl bg-[var(--inv-bg)] text-xs font-bold text-[var(--inv-fg)]"
                     >
                       已装备
                     </button>
@@ -334,12 +315,12 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       onClick={() => onBuyOrEquip(item.id)}
-                      className="h-9 w-full rounded-xl border border-[#0A0A0A] bg-white text-xs font-bold text-[#0A0A0A] transition-colors hover:bg-[#0A0A0A] hover:text-white cursor-pointer"
+                      className="h-9 w-full rounded-xl border border-[var(--fg)] bg-[var(--surface)] text-xs font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer"
                     >
                       立即装备
                     </button>
                   ) : lockedByAch ? (
-                    <div className="flex h-9 items-center justify-center rounded-xl border border-dashed border-black/25 bg-neutral-50 px-2 text-center text-[11px] font-medium text-neutral-600">
+                    <div className="flex h-9 items-center justify-center rounded-xl border border-dashed border-[var(--hairline)] bg-[var(--surface-subtle)] px-2 text-center text-[11px] font-medium text-[var(--muted)]">
                       {item.unlockHint}
                     </div>
                   ) : (
@@ -349,8 +330,8 @@ export function SkinsDrawer({
                       onClick={() => onBuyOrEquip(item.id)}
                       className={`h-9 w-full rounded-xl border text-xs font-bold transition-colors ${
                         affordable
-                          ? 'border-[#0A0A0A] bg-white text-[#0A0A0A] hover:bg-[#0A0A0A] hover:text-white cursor-pointer'
-                          : 'cursor-not-allowed border-black/10 bg-neutral-100 text-neutral-400'
+                          ? 'border-[var(--fg)] bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer'
+                          : 'cursor-not-allowed border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--muted)]'
                       }`}
                     >
                       {item.price === 0 ? '免费装备' : affordable
@@ -390,7 +371,7 @@ function SkinPreview({
   return (
     <canvas
       ref={ref}
-      className="h-[56px] w-[88px] shrink-0 rounded-xl border border-black/12"
+      className="aspect-[11/7] h-auto w-[76px] shrink-0 rounded-xl border border-[var(--hairline)] sm:w-[88px]"
       aria-hidden="true"
     />
   );
