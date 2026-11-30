@@ -1,4 +1,4 @@
-import { Award, BarChart3, Layers, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
+import { Award, Gamepad2, BarChart3, Layers, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
 import { APP_VERSION } from '../game/config';
 import type {
   EngineHudSnapshot,
@@ -11,6 +11,7 @@ export type DrawerType =
   | 'achievements'
   | 'stats'
   | 'leaderboard'
+  | 'special'
   | 'missions'
   | 'settings'
   | null;
@@ -53,6 +54,12 @@ export function BottomDock({
       badgeCount: claimableMissions,
     },
   ];
+
+  dockItems.push({
+    id: 'special',
+    icon: <Gamepad2 strokeWidth={2} className="h-[19px] w-[19px]" />,
+    label: '特殊玩法',
+  });
 
   dockItems.push({
     id: 'themes',
@@ -99,11 +106,14 @@ export function BottomDock({
       ? 'max-w-[168px]'
       : dockItems.length <= 4
       ? 'max-w-[300px]'
-      : 'max-w-[456px]';
+      : 'max-w-[488px]';
 
   const readyPromptText =
     hud.mode === 'stage'
       ? `按住屏幕任意处 · 挑战第 ${hud.stageNumber} 关`
+      : hud.mode === 'bank' ? '轻点入账 · 长按滚分'
+      : hud.mode === 'resonance' ? '瞄准同色安全块'
+      : hud.mode === 'rhythm' ? '点一下开拍，跟着鼓点轻点'
       : '轻点破一层 · 长按连续破层';
 
   // 若解锁提示包含前后两句，拆成清晰两行，每行都附带独立高对比度背景胶囊，在黑白塔身上也清晰易读

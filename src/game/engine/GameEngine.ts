@@ -1,6 +1,10 @@
 import { SoundEngine } from '../audio/SoundEngine';
 import {
+  BANK_DURATION,
   getDifficultyProfile,
+  isSpecialMode,
+  RHYTHM_BEAT_SECONDS,
+  RHYTHM_HIT_WINDOW,
   getStageConfig,
   isSkinAllowedInSoftMode,
   PHYSICS,
@@ -19,6 +23,9 @@ import type {
   PlatformBridge,
   RunPerkDef,
   RunSummary,
+  ResonanceColor,
+  SlabSegment,
+  SpecialHud,
   SegmentType,
   Slab,
   TutorialStep,
@@ -140,6 +147,19 @@ export class GameEngine {
   private microFreezeTimer = 0; // 穿针引线/重砸爽感极短顿帧
   private nearMissFlash = 0;
   private invulnTimer = 0;
+  private bankTime = BANK_DURATION;
+  private pendingBankScore = 0;
+  private bankMultiplier = 1;
+  private resonanceColor: ResonanceColor | null = null;
+  private resonanceChain = 0;
+  private resonanceLives = 3;
+  private rhythmTime = 0;
+  private rhythmPressure = 0;
+  private nextBeatSound = 0;
+  private lastRotatedBeat = 0;
+  private lastScoredBeat = -1;
+  private lastCheckedBeat = -1;
+  private beatAtPress = -1;
   private blitzTimeLeft: number = PHYSICS.BLITZ_DURATION;
   private waveBanner: string | null = null;
   private waveBannerTimer = 0;
@@ -202,7 +222,21 @@ export class GameEngine {
   }
 
   private getSurfaceY(): number {
-    return getSurfaceScreenY(this.vh, this.vw, this.towerLength);
+    return getSurfaceScreenY(this.vh, this.vw, this.towerLength) - this.getRhythmRise();
+  }
+
+  private getRhythmRise(): number {
+    return this.mode === 'rhythm' ? this.rhythmPressure * Math.min(98, this.vh * 0.15) : 0;
+  }
+
+  private getSpecialHud(): SpecialHud | undefined {
+    if (this.mode === 'bank') return { mode: 'bank', time: this.bankTime, pending: this.pendingBankScore, multiplier: this.bankMultiplier };
+    if (this.mode === 'resonance') return { mode: 'resonance', color: this.resonanceColor, chain: this.resonanceChain, lives: this.resonanceLives };
+    if (this.mode === 'rhythm') return {
+      mode: 'rhythm',
+      beat: (this.rhythmTime / RHYTHM_BEAT_SECONDS) % 1,
+      pressure: this.rhythmPressure,
+    };
   }
 
   private getTowerW(): number {
@@ -394,6 +428,19 @@ export class GameEngine {
     this.nearMissFlash = 0;
     this.invulnTimer = 0;
     this.blitzTimeLeft = PHYSICS.BLITZ_DURATION;
+    this.bankTime = BANK_DURATION;
+    this.pendingBankScore = 0;
+    this.bankMultiplier = 1;
+    this.resonanceColor = null;
+    this.resonanceChain = 0;
+    this.resonanceLives = 3;
+    this.rhythmTime = 0;
+    this.rhythmPressure = 0;
+    this.nextBeatSound = 0;
+    this.lastRotatedBeat = 0;
+    this.lastScoredBeat = -1;
+    this.lastCheckedBeat = -1;
+    this.beatAtPress = -1;
     this.waveBanner = mode === 'stage' ? this.stageName : null;
     this.waveBannerTimer = mode === 'stage' ? 2.2 : 0;
 
@@ -456,7 +503,7 @@ export class GameEngine {
   }
 
   public reviveWithCrystals(): boolean {
-    if (this.phase !== 'GAMEOVER' || this.reviveUsed) return false;
+    if (this.phase !== 'GAMEOVER' || this.reviveUsed || isSpecialMode(this.mode)) return false;
     if (!this.store.spendCrystals(PHYSICS.REVIVE_COST)) {
       return false;
     }
@@ -513,7 +560,13 @@ export class GameEngine {
       this.microFreezeTimer = 0;
       const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
       const distAbove = surfaceY - (this.orbY + PHYSICS.ORB_RADIUS);
-      this.critStrike = this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
+      this.critStrike = !isSpecialMode(this.mode) && this.peakDropWindow > 0 && distAbove > 18 ? 'armed' : null;
+      if (this.mode === 'rhythm') {
+        const beat = Math.round(this.rhythmTime / RHYTHM_BEAT_SECONDS);
+        const error = Math.abs(this.rhythmTime - beat * RHYTHM_BEAT_SECONDS);
+        this.beatAtPress = error <= RHYTHM_HIT_WINDOW && beat > this.lastScoredBeat ? beat : -1;
+        return;
+      }
       // 首帧全速下劈初速度 + 即时弹性压缩，极速跟手零迟滞
       this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED);
       this.orbScaleX = 0.84;
@@ -564,7 +617,18 @@ export class GameEngine {
 
     if (!this.isHolding && !(cancelled && this.pendingTapStrike)) return;
 
+    if (this.mode === 'rhythm') {
+      this.isHolding = false;
+      const quick = this.isInShortPressWindow();
+      this.pendingTapStrike = !cancelled && this.phase === 'PLAYING';
+      if (!this.pendingTapStrike || !quick) this.beatAtPress = -1;
+      return;
+    }
+
     const smashedBeforeRelease = this.smashedThisHold;
+    if (this.mode === 'bank' && this.pendingBankScore > 0) {
+      this.settleBankScore(!cancelled);
+    }
 
     // 短按早于撞击结束时，仍完成正在下砸的这一层。
     if (
@@ -578,7 +642,7 @@ export class GameEngine {
       return;
     }
 
-    if (!cancelled) this.evaluateNearMissOnRelease();
+    if (!cancelled && !isSpecialMode(this.mode)) this.evaluateNearMissOnRelease();
     this.isHolding = false;
     this.pendingTapStrike = false;
     this.critStrike = null;
@@ -612,6 +676,7 @@ export class GameEngine {
   }
 
   private isStrikeActive(): boolean {
+    if (this.mode === 'rhythm') return this.pendingTapStrike;
     return (
       this.pendingTapStrike ||
       (this.isHolding && (this.smashedThisHold === 0 || !this.isInShortPressWindow()))
@@ -697,6 +762,7 @@ export class GameEngine {
     return {
       mode: this.mode,
       phase: this.phase,
+      special: this.getSpecialHud(),
       tutorialStep: this.tutorialStep,
       stageNumber: this.stageNumber,
       stageTarget: this.stageTarget,
@@ -733,7 +799,7 @@ export class GameEngine {
     const now = performance.now();
     const upcomingPerk = this.isPerkSlab(this.slabs[this.activeIndex]);
     const needsHighPrecision =
-      (this.mode === 'blitz' && this.hasStartedAction) ||
+      ((this.mode === 'blitz' || isSpecialMode(this.mode)) && this.hasStartedAction) ||
       this.tutorialStep !== 'OFF' ||
       this.isOverdrive ||
       this.slowMoTimer > 0 ||
@@ -1333,6 +1399,132 @@ export class GameEngine {
     }, 520);
   }
 
+  private specialFeedback(message: string): void {
+    this.spawnFloatText(message, this.vw * 0.5, this.getSurfaceY() - 54, true);
+  }
+
+  private settleBankScore(bank: boolean): void {
+    const amount = this.pendingBankScore;
+    this.pendingBankScore = 0;
+    this.bankMultiplier = 1;
+    if (amount === 0) return;
+    if (bank) this.score = Math.min(Number.MAX_SAFE_INTEGER, this.score + amount);
+    this.specialFeedback(bank ? `落袋 +${amount.toLocaleString('zh-CN')}` : `烧掉 ${amount.toLocaleString('zh-CN')} 分`);
+  }
+
+  private hitSpecialSlab(slab: Slab, hit: SlabSegment, tap: boolean): void {
+    this.orbY = slab.index * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS;
+    if (hit.type === 'hazard') {
+      if (this.mode === 'bank') {
+        if (!this.pendingBankScore) this.specialFeedback('撞上斜纹');
+        this.settleBankScore(false);
+      } else if (this.mode === 'resonance') {
+        this.resonanceLives -= 1;
+        this.resonanceChain = 0;
+        this.resonanceColor = null;
+        this.specialFeedback(`撞上斜纹 · 剩 ${this.resonanceLives} 命`);
+      } else {
+        this.rhythmPressure = Math.min(1, this.rhythmPressure + 0.16);
+        this.specialFeedback('撞上斜纹 · 塔身上升');
+      }
+      this.sound.playPenalty();
+      this.platform.vibrate('medium');
+      this.endHold({ cancelled: true });
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.88;
+      if (this.resonanceLives === 0 || this.rhythmPressure >= 1) this.finishRunAsGameOver();
+      this.emitHud(true);
+      return;
+    }
+
+    if (this.mode === 'rhythm') {
+      const onBeat = this.beatAtPress >= 0;
+      if (onBeat) {
+        this.lastScoredBeat = this.beatAtPress;
+        this.critCount += 1;
+        this.sound.playRhythmBeat(0, true, true);
+        this.platform.vibrate('medium');
+      }
+      this.beatAtPress = -1;
+      if (hit.type === 'armor' && !onBeat && (hit.hp ?? 3) > 1) {
+        hit.hp = (hit.hp ?? 3) - 1;
+        this.sound.playArmorCrack();
+        this.specialFeedback(`护甲剩 ${hit.hp} 格`);
+        this.reboundAfterFirstStrike(true, false);
+        return;
+      }
+      this.rhythmPressure = Math.max(0, this.rhythmPressure - (onBeat ? 0.24 : 0.12));
+      this.score += onBeat ? 25 : 10;
+      if (onBeat) this.specialFeedback('准拍暴击');
+    } else if (this.mode === 'bank') {
+      if (tap) {
+        this.score += 10;
+      } else {
+        this.bankMultiplier = 2 ** Math.min(this.smashedThisHold, 42);
+        this.pendingBankScore = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          this.pendingBankScore + 10 * this.bankMultiplier
+        );
+      }
+    } else {
+      this.resonanceChain = hit.color === this.resonanceColor ? this.resonanceChain + 1 : 1;
+      this.resonanceColor = hit.color ?? null;
+      this.score += 10 * 2 ** (this.resonanceChain - 1);
+    }
+
+    this.combo += 1;
+    this.maxCombo = Math.max(this.maxCombo, this.combo, this.resonanceChain);
+    this.smashedThisHold += 1;
+    this.breakSpecialLayer(slab);
+    this.sound.playSmash(this.combo, false);
+    if (this.loadout.orb === 'naiwa') void this.sound.playNaiwaLaugh();
+
+    if (this.resonanceChain === 5) {
+      this.resonanceChain = 0;
+      this.resonanceColor = null;
+      for (let i = 0; i < 6; i++) {
+        this.breakSpecialLayer(this.slabs[this.activeIndex]);
+        this.score += 10;
+      }
+      this.addScreenShake(9, 0.18);
+      this.sound.playRhythmBeat(0, true, true);
+      this.platform.vibrate('burst');
+      this.specialFeedback('共振爆破 · 炸穿 6 层');
+    }
+    this.reboundAfterFirstStrike(tap, this.isHolding && this.isInShortPressWindow());
+    this.emitHud(true);
+  }
+
+  private breakSpecialLayer(slab: Slab): void {
+    this.depth += 1;
+    this.bestDepth = Math.max(this.bestDepth, this.depth);
+    this.activeIndex += 1;
+    this.ensureSlabsAhead();
+    this.lastBreachAt = this.elapsed;
+    this.spawnSlabShards(slab, false);
+    this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, 64, 2, 'smash');
+  }
+
+  private updateRhythm(dt: number): void {
+    this.rhythmTime += dt;
+    const soundTime = this.nextBeatSound * RHYTHM_BEAT_SECONDS;
+    if (soundTime - this.rhythmTime <= 0.06) {
+      this.sound.playRhythmBeat(soundTime - this.rhythmTime, this.nextBeatSound % 2 === 0);
+      this.nextBeatSound += 1;
+    }
+    const beat = Math.floor(this.rhythmTime / RHYTHM_BEAT_SECONDS);
+    if (beat > this.lastRotatedBeat) {
+      this.lastRotatedBeat = beat;
+      for (let i = this.activeIndex; i < this.slabs.length; i++) {
+        this.slabs[i].angle = normalizeAngle(-TWO_PI * 0.84 * 0.35 + (beat % 18) * Math.PI / 9);
+      }
+    }
+    const checkedBeat = Math.floor((this.rhythmTime - 0.21) / RHYTHM_BEAT_SECONDS);
+    if (checkedBeat > this.lastCheckedBeat) {
+      this.lastCheckedBeat = checkedBeat;
+      if (this.lastScoredBeat < checkedBeat) this.rhythmPressure = Math.min(1, this.rhythmPressure + 0.065);
+    }
+  }
+
   private triggerFatalImpact(): void {
     const wasHolding = this.isHolding;
 
@@ -1431,6 +1623,7 @@ export class GameEngine {
 
   private finishRunAsGameOver(): void {
     this.phase = 'GAMEOVER';
+    this.settleBankScore(false);
     this.isHolding = false;
     this.pendingTapStrike = false;
     this.inputLockedUntilRelease = false;
@@ -1563,6 +1756,21 @@ export class GameEngine {
 
     if (this.phase !== 'PLAYING') return;
 
+    if (this.hasStartedAction && this.mode === 'bank') {
+      this.bankTime = Math.max(0, this.bankTime - dt);
+      if (this.bankTime <= 0) {
+        this.finishRunAsGameOver();
+        return;
+      }
+    } else if (this.hasStartedAction && this.mode === 'rhythm') {
+      this.updateRhythm(dt);
+      if (this.rhythmPressure >= 1) {
+        this.finishRunAsGameOver();
+        return;
+      }
+    }
+    if (this.hasStartedAction && isSpecialMode(this.mode)) this.emitHud();
+
     // 极速 60 秒倒计时
     if (this.mode === 'blitz' && this.hasStartedAction && this.tutorialStep === 'OFF') {
       this.blitzTimeLeft = Math.max(0, this.blitzTimeLeft - dt);
@@ -1676,7 +1884,7 @@ export class GameEngine {
         const hitSeg = resolveImpactSegment(
           activeSlab,
           this.elapsed,
-          this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
+          isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
         );
 
         // 无尽模式三等分「强化层」：支持自动无感直穿领取 / 手动长按 0.22s 刺破 1/2/3 分区，全程绝不暂停游戏！
@@ -1733,6 +1941,11 @@ export class GameEngine {
             this.activatePerkFromSlab(activeSlab, slotIdx, false);
             this.smashActiveSlab(activeSlab, hitSeg.type, true);
           }
+          return;
+        }
+
+        if (isSpecialMode(this.mode)) {
+          this.hitSpecialSlab(activeSlab, hitSeg, wasTapStrike);
           return;
         }
 
@@ -1795,8 +2008,9 @@ export class GameEngine {
         if (this.perkChargeProgress === 0) this.perkChargingSlot = -1;
       }
 
-      const bounceTempo =
-        this.tutorialStep !== 'OFF' ? 1 : getDifficultyProfile(this.difficulty).gravityMult;
+      const bounceTempo = this.tutorialStep !== 'OFF' || isSpecialMode(this.mode)
+        ? 1
+        : getDifficultyProfile(this.difficulty).gravityMult;
       const prevVy = this.orbVy;
       this.orbVy += PHYSICS.GRAVITY * bounceTempo * dt;
       this.orbY += this.orbVy * dt;
@@ -1811,8 +2025,10 @@ export class GameEngine {
         this.orbVy = -PHYSICS.BOUNCE_IMPULSE * Math.sqrt(bounceTempo);
         this.orbScaleX = 1.28;
         this.orbScaleY = 0.74;
-        this.sound.playBounce();
-        this.platform.vibrate('light');
+        if (this.mode !== 'rhythm') {
+          this.sound.playBounce();
+          this.platform.vibrate('light');
+        }
         this.spawnRipple(surfaceWorldY, 44, 1.7, 'bounce');
       }
     }
@@ -1884,6 +2100,7 @@ export class GameEngine {
       floatTexts: this.floatTexts,
       loadout: effectiveLoadout,
       towerLength: this.towerLength,
+      rhythmRise: this.getRhythmRise(),
       towerWidth: this.towerWidth,
       softMode: this.softMode,
     });

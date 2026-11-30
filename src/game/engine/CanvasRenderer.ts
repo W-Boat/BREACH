@@ -1,4 +1,4 @@
-import { DEFAULT_THEME, HALF_PI, PHYSICS, resolveThemePalette, TWO_PI } from '../config';
+import { DEFAULT_THEME, HALF_PI, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
 import type {
   CustomThemeConfig,
   EquippedLoadout,
@@ -61,6 +61,7 @@ export interface RenderState {
   vw: number;
   vh: number;
   mode: GameMode;
+  rhythmRise: number;
   phase: GamePhase;
   elapsed: number;
   depth: number;
@@ -179,6 +180,10 @@ export class CanvasRenderer {
     const palette = resolveThemePalette(s.loadout.theme, s.isOverdrive, isSoft);
     const bgColor = palette.bg;
     const fgColor = palette.fg;
+    if (isSpecialMode(s.mode)) {
+      palette.hazard = '#BA3E3E';
+      palette.hazardBg = '#F8D6D4';
+    }
     const hazardColor = palette.hazard;
 
     ctx.save();
@@ -230,7 +235,7 @@ export class CanvasRenderer {
     const cx = vw * 0.5;
     const towerW = getTowerWidth(vw, vh, s.towerWidth);
     const halfW = towerW * 0.5;
-    const surfaceY = getSurfaceScreenY(vh, vw, s.towerLength);
+    const surfaceY = getSurfaceScreenY(vh, vw, s.towerLength) - s.rhythmRise;
     const compactTop = surfaceY < 168;
 
     // 1. 居中巨幅视觉主表盘：极速模式为大号像素秒表，试炼模式为清晰关卡号+进度条，无尽/每日为脉冲层数
@@ -934,7 +939,7 @@ export class CanvasRenderer {
         if (segW < 0.5) continue;
 
         if (seg.type === 'safe') {
-          ctx.fillStyle = safeColor;
+          ctx.fillStyle = seg.color ? RESONANCE_COLORS[seg.color] : safeColor;
           ctx.fillRect(x0, y, segW + 0.5, h);
           if (safeColor !== fgColor) {
             ctx.fillStyle = '#FFFFFF42';
@@ -955,7 +960,13 @@ export class CanvasRenderer {
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x0 + 2, y + 3, Math.max(0, segW - 4), h - 6);
 
-          if ((seg.hp ?? 2) <= 1) {
+          if (seg.hp === 3 && segW >= 19) {
+            const mid = (x0 + x1) * 0.5;
+            for (let offset = -5; offset <= 5; offset += 5) {
+              ctx.fillStyle = bgColor;
+              ctx.fillRect(mid + offset - 1, y + h * 0.36, 2, h * 0.28);
+            }
+          } else if ((seg.hp ?? 2) <= 1) {
             ctx.lineWidth = 2;
             ctx.beginPath();
             const midX = (x0 + x1) * 0.5;

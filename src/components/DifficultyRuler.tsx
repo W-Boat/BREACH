@@ -202,29 +202,27 @@ export function DifficultyRuler({
     <div
       aria-hidden={isHidden}
       onPointerDown={(e) => e.stopPropagation()}
-      className={`relative mx-auto transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`relative mx-auto w-full motion-safe:transition-[max-width,max-height,margin,translate,scale,opacity] motion-safe:duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isHidden
           ? renderNarrow
-            ? 'pointer-events-none mt-0 max-h-0 w-[228px] -translate-y-2 scale-95 opacity-0'
-            : 'pointer-events-none mt-0 max-h-0 w-full max-w-[432px] -translate-y-2 scale-95 opacity-0'
+            ? 'pointer-events-none mt-0 max-h-0 max-w-[228px] -translate-y-2 scale-95 opacity-0'
+            : 'pointer-events-none mt-0 max-h-0 max-w-[432px] -translate-y-2 scale-95 opacity-0'
           : isNarrow
-          ? 'pointer-events-auto mt-2 max-h-[46px] w-[228px] translate-y-0 scale-100 opacity-100'
-          : 'pointer-events-auto mt-2 max-h-[164px] w-full max-w-[432px] translate-y-0 scale-100 opacity-100'
+          ? 'pointer-events-auto mt-2 max-h-[46px] max-w-[228px] translate-y-0 scale-100 opacity-100'
+          : 'pointer-events-auto mt-2 max-h-[164px] max-w-[432px] translate-y-0 scale-100 opacity-100'
       }`}
     >
       {/* 外层阴影与边框载体（自适应深/浅表面色，杜绝黑底纯白卡面） */}
       <div
-        className={`relative border border-[var(--hairline)] bg-[var(--surface)] text-[var(--fg)] transition-[border-radius,box-shadow,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`relative max-h-[inherit] overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--fg)] motion-safe:transition-[box-shadow,border-color] motion-safe:duration-300 ${
           isHidden
-            ? renderNarrow
-              ? 'rounded-full shadow-none'
-              : 'rounded-2xl shadow-none'
+            ? 'shadow-none'
             : isNarrow
-            ? `rounded-full ${panelShadow} hover:border-[var(--border)]`
-            : `rounded-2xl ${panelShadow}`
+            ? `${panelShadow} hover:border-[var(--border)]`
+            : panelShadow
         }`}
       >
-        <div className="relative overflow-hidden rounded-[inherit]">
+        <div className="relative">
           {renderNarrow ? (
             <button
               type="button"

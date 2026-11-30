@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MODE_LIST } from '../game/config';
+import { isSpecialMode, MODE_LIST } from '../game/config';
 import type {
   BackendAdapter,
   GameMode,
@@ -25,7 +25,7 @@ export function LeaderboardDrawer({
   onClose,
   onUpdateNickname,
 }: LeaderboardDrawerProps) {
-  const [mode, setMode] = useState<GameMode>(initialMode);
+  const [mode, setMode] = useState<GameMode>(isSpecialMode(initialMode) ? 'endless' : initialMode);
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingName, setEditingName] = useState(false);
@@ -68,7 +68,7 @@ export function LeaderboardDrawer({
       {(() => {
         const activeIdx = Math.max(
           0,
-          MODE_LIST.findIndex((m) => m.id === mode)
+          MODE_LIST.filter((m) => !isSpecialMode(m.id)).findIndex((m) => m.id === mode)
         );
         return (
           <div className="relative mb-4 grid grid-cols-4 rounded-2xl bg-neutral-100 p-1">
@@ -80,7 +80,7 @@ export function LeaderboardDrawer({
                 transform: `translateX(${activeIdx * 100}%)`,
               }}
             />
-            {MODE_LIST.map((m) => {
+            {MODE_LIST.filter((m) => !isSpecialMode(m.id)).map((m) => {
               const active = mode === m.id;
               return (
                 <button

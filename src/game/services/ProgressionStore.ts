@@ -9,6 +9,7 @@ import {
   getThemeEquipmentKey,
   getThemeLoadout,
   isSkinAllowedInSoftMode,
+  isSpecialMode,
   PHYSICS,
 } from '../config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../engine/CanvasRenderer';
@@ -87,6 +88,9 @@ function createInitialProfile(): PlayerProfile {
         endless: 0,
         blitz: 0,
         stage: 0,
+        bank: 0,
+        resonance: 0,
+        rhythm: 0,
       },
       dailyBestDate: today.iso,
       dailyBestDepth: 0,
@@ -597,7 +601,7 @@ export class ProgressionStore {
         input.nearMissCount * 2 +
         input.overdriveCount * 2 +
         input.gateCount * 2) *
-        diffProfile.rewardMult
+        (isSpecialMode(input.mode) ? 1 : diffProfile.rewardMult)
     );
     if (input.depth > 0) {
       crystalsEarned = Math.max(4, crystalsEarned);
@@ -761,12 +765,13 @@ export class ProgressionStore {
       prevBest: input.prevBest,
       isNewBest,
       difficulty: this.profile.difficulty,
-      scoreMult: diffProfile.scoreMult,
+      scoreMult: isSpecialMode(input.mode) ? 1 : diffProfile.scoreMult,
       isTutorialRun: false,
       canRevive:
         !input.reviveUsed &&
         !input.stageCleared &&
         input.mode !== 'blitz' &&
+        !isSpecialMode(input.mode) &&
         input.depth >= 5,
       reviveCost: PHYSICS.REVIVE_COST,
       crystalsEarned,

@@ -83,6 +83,24 @@ export class SoundEngine {
     osc.stop(now + 0.05);
   }
 
+  public playRhythmBeat(delay: number, downbeat: boolean, accent = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const start = ctx.currentTime + Math.max(0, delay);
+    const duration = accent ? 0.21 : downbeat ? 0.13 : 0.045;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = downbeat ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(accent ? 112 : downbeat ? 140 : 1700, start);
+    osc.frequency.exponentialRampToValueAtTime(downbeat ? 42 : 540, start + duration);
+    gain.gain.setValueAtTime(downbeat ? 0.24 : 0.1, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + duration);
+  }
+
   public async playNaiwaLaugh(): Promise<void> {
     const ctx = this.ensureContext();
     if (!ctx || ctx.currentTime - this.lastNaiwaLaughAt < 1) return;

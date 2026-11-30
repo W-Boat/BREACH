@@ -11,6 +11,7 @@ import type {
   RunPerkDef,
   SkinItem,
   StageConfig,
+  SpecialMode,
   TowerStyleId,
 } from './types';
 import { createPRNG, hashString } from './prng';
@@ -674,6 +675,24 @@ export interface ModeMeta {
   ruleSummary: string;
 }
 
+export const SPECIAL_MODES: readonly (ModeMeta & { id: SpecialMode })[] = [
+  { id: 'bank', name: '落袋为安', shortName: '落袋为安', subtitle: '90 秒押注',
+    ruleSummary: '轻点拿基础分。长按让待结算分指数增长，松手入账，撞斜纹烧掉整波分。' },
+  { id: 'resonance', name: '双色共振', shortName: '双色共振', subtitle: '同色连消',
+    ruleSummary: '同色连破翻倍，换色重新计数。连满 5 层炸穿下方 6 层，撞斜纹扣一条命。' },
+  { id: 'rhythm', name: '卡拍破甲', shortName: '卡拍破甲', subtitle: '节拍打击',
+    ruleSummary: '跟着鼓点轻点，准拍一击破除三格护甲。漏拍会让塔身上升，破层可退压。' },
+];
+
+export function isSpecialMode(mode: GameMode): mode is SpecialMode {
+  return SPECIAL_MODES.some((item) => item.id === mode);
+}
+
+export const BANK_DURATION = 90;
+export const RHYTHM_BEAT_SECONDS = 0.6;
+export const RHYTHM_HIT_WINDOW = 0.085;
+export const RESONANCE_COLORS = { green: '#69C49E', blue: '#83AEE7' } as const;
+
 export const MODE_LIST: ModeMeta[] = [
   {
     id: 'endless',
@@ -703,6 +722,7 @@ export const MODE_LIST: ModeMeta[] = [
     subtitle: '主题机关阶梯闯关',
     ruleSummary: '逐关攻破剪刀门、铁甲阵与呼吸禁区，赢取碎晶',
   },
+  ...SPECIAL_MODES,
 ];
 
 export const MILESTONES = [10, 20, 30, 50, 75, 100, 130, 160, 200, 300, 500];

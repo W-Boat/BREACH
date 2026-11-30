@@ -1,6 +1,6 @@
 import { getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, TWO_PI } from '../config';
 import { createPRNG, normalizeAngle } from '../prng';
-import type { GameMode, RotationMod, Slab, SlabSegment } from '../types';
+import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
 
 type SetPieceKind =
   | 'phase-wall'       // 错位断层墙：上下层安全区错开 145°~215°，长按必撞斜纹！
@@ -59,6 +59,10 @@ export class TowerGenerator {
     const i = this.nextIndex++;
     if (this.isTutorial) {
       return this.buildTutorialSlab(i);
+    }
+
+    if (this.mode === 'bank' || this.mode === 'resonance' || this.mode === 'rhythm') {
+      return this.buildSpecialSlab(i, this.mode);
     }
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
@@ -473,6 +477,33 @@ export class TowerGenerator {
       breatheSpeed,
       segments,
       waveTag,
+    };
+  }
+
+  private buildSpecialSlab(index: number, mode: SpecialMode): Slab {
+    const rhythm = mode === 'rhythm';
+    const safeEnd = mode === 'bank' ? TWO_PI * (index < 4 ? 0.91 : 0.76) : TWO_PI * 0.84;
+    const middle = safeEnd / 2;
+    const segments: SlabSegment[] = mode === 'resonance'
+      ? [
+          { start: 0, end: middle, type: 'safe', color: 'green' },
+          { start: middle, end: safeEnd, type: 'safe', color: 'blue' },
+        ]
+      : [{ start: 0, end: safeEnd, type: rhythm ? 'armor' : 'safe', hp: rhythm ? 3 : undefined }];
+    segments.push({ start: safeEnd, end: TWO_PI, type: 'hazard' });
+    const lead = index < 4 || rhythm;
+    const angle = lead ? -middle * 0.7 : -safeEnd * (0.25 + this.rng() * 0.5);
+    const speed = rhythm ? 0 : (0.72 + this.rng() * 0.23) * (index % 4 < 2 ? 1 : -1);
+    return {
+      index,
+      angle: normalizeAngle(angle),
+      baseSpeed: speed,
+      currentVel: speed,
+      modType: 'steady',
+      modPhase: 0,
+      breatheAmp: 0,
+      breatheSpeed: 0,
+      segments,
     };
   }
 

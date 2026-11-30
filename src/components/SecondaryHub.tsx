@@ -1,6 +1,7 @@
 import {
   Award,
   BarChart3,
+  Gamepad2,
   Layers,
   Palette,
   SwatchBook,
@@ -8,6 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isSpecialMode, SPECIAL_MODES } from '../game/config';
 import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from '../game/engine/CanvasRenderer';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
 import type {
@@ -35,6 +37,7 @@ interface SecondaryHubProps {
   activeTab: HubTab;
   unlockState: ProgressiveUnlockState;
   onChangeTab: (tab: HubTab) => void;
+  onSelectMode: (mode: GameMode) => void;
   onClose: () => void;
   profile: PlayerProfile;
   currentMode: GameMode;
@@ -68,6 +71,7 @@ const HUB_TABS: Array<{
   label: string;
   icon: typeof Layers;
 }> = [
+  { id: 'special', label: '特殊玩法', icon: Gamepad2 },
   { id: 'missions', label: '悬赏', icon: Layers },
   { id: 'themes', label: '主题', icon: SwatchBook },
   { id: 'skins', label: '外观', icon: Palette },
@@ -86,6 +90,7 @@ export function SecondaryHub({
   activeTab,
   unlockState,
   onChangeTab,
+  onSelectMode,
   onClose,
   profile,
   currentMode,
@@ -115,7 +120,7 @@ export function SecondaryHub({
 }: SecondaryHubProps) {
   const visibleTabs = HUB_TABS.filter((tab) => {
     if (tab.id === activeTab) return true;
-    if (tab.id === 'missions' || tab.id === 'themes' || tab.id === 'settings') return true;
+    if (tab.id === 'special' || tab.id === 'missions' || tab.id === 'themes' || tab.id === 'settings') return true;
     if (tab.id === 'skins') return unlockState.skinsUnlocked;
     if (tab.id === 'achievements') return unlockState.achievementsUnlocked;
     if (tab.id === 'stats' || tab.id === 'leaderboard') {
@@ -246,6 +251,34 @@ export function SecondaryHub({
             key={activeTab}
             className={direction === 'right' ? 'animate-tab-right' : 'animate-tab-left'}
           >
+            {activeTab === 'special' && (
+              <section className="space-y-3" aria-labelledby="special-mode-title">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 id="special-mode-title" className="text-xl font-black">特殊玩法</h2>
+                  {isSpecialMode(currentMode) && (
+                    <button type="button" onClick={() => {
+                      onClose();
+                      onSelectMode('endless');
+                    }} className="cursor-pointer rounded-lg border border-black/15 px-2.5 py-1.5 text-xs font-bold hover:border-black/50">
+                      返回无尽
+                    </button>
+                  )}
+                </div>
+                {SPECIAL_MODES.map((mode) => (
+                  <button key={mode.id} type="button" onClick={() => {
+                    onClose();
+                    onSelectMode(mode.id);
+                  }} className="flex w-full cursor-pointer items-center gap-3 rounded-2xl border border-black/15 bg-neutral-50 p-3 text-left transition-colors hover:border-black/50">
+                    <img src={`${import.meta.env.BASE_URL}assets/special/${mode.id}.png`} alt="" width={40} height={40} className="h-10 w-10 shrink-0 [image-rendering:pixelated]" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-extrabold">{mode.name}</span>
+                      <span className="mt-1 block text-xs leading-relaxed text-neutral-600">{mode.ruleSummary}</span>
+                    </span>
+                  </button>
+                ))}
+              </section>
+            )}
+
             {activeTab === 'missions' && (
               <MissionsDrawer
                 embedded

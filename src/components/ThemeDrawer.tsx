@@ -89,11 +89,19 @@ export function ThemeDrawer({ profile, osDarkMode, onSelect, onToggleAutoNightTh
         })}
       </div>
 
-      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-black/10 p-3 text-xs font-semibold">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={followSystem}
+        onClick={() => onToggleAutoNightTheme(!followSystem)}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-black/10 p-3 text-left text-xs font-semibold hover:border-black/30 focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
         <Moon className="h-4 w-4" aria-hidden="true" />
         <span className="flex-1">随系统切换夜间配色</span>
-        <input type="checkbox" checked={followSystem} onChange={(event) => onToggleAutoNightTheme(event.target.checked)} />
-      </label>
+        <span aria-hidden="true" className={`relative h-6 w-11 shrink-0 rounded-full motion-safe:transition-colors ${followSystem ? 'bg-[#0A0A0A]' : 'bg-black/15'}`}>
+          <span className={`absolute top-[3px] left-[3px] h-4.5 w-4.5 rounded-full bg-white shadow-xs motion-safe:transition-transform ${followSystem ? 'translate-x-5' : ''}`} />
+        </span>
+      </button>
 
       <details className="rounded-xl border border-black/10 px-3 py-2.5">
         <summary className="cursor-pointer text-sm font-bold">更多配色与自定义</summary>

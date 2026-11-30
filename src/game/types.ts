@@ -1,4 +1,11 @@
-export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage';
+export type SpecialMode = 'bank' | 'resonance' | 'rhythm';
+export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage' | SpecialMode;
+export type ResonanceColor = 'green' | 'blue';
+
+export type SpecialHud =
+  | { mode: 'bank'; time: number; pending: number; multiplier: number }
+  | { mode: 'resonance'; color: ResonanceColor | null; chain: number; lives: number }
+  | { mode: 'rhythm'; beat: number; pressure: number };
 
 export type GamePhase =
   | 'READY'
@@ -31,6 +38,7 @@ export interface SlabSegment {
   end: number;
   type: SegmentType;
   hp?: number;
+  color?: ResonanceColor;
 }
 
 export interface Slab {
@@ -308,6 +316,7 @@ export interface RunSummary {
 }
 
 export interface EngineHudSnapshot {
+  special?: SpecialHud;
   mode: GameMode;
   phase: GamePhase;
   tutorialStep: TutorialStep;

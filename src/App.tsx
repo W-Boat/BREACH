@@ -373,9 +373,8 @@ export default function App() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space' || e.code === 'ArrowDown') {
+      if (activeKeysRef.current.delete(e.code)) {
         e.preventDefault();
-        activeKeysRef.current.delete(e.code);
         if (activeKeysRef.current.size === 0 && activePointersRef.current.size === 0) {
           engineRef.current?.endHold();
         }
@@ -724,6 +723,7 @@ export default function App() {
         onOpenRewards={() =>
           setActiveDrawer(claimable.missions > 0 ? 'missions' : 'achievements')
         }
+        onOpenSpecial={() => setActiveDrawer('special')}
       />
 
       {/* 无顶栏极简二级页面中心（点击空白处关闭，底栏纯图标切换） */}
@@ -732,6 +732,7 @@ export default function App() {
           activeTab={activeDrawer}
           unlockState={unlockState}
           onChangeTab={(tab) => setActiveDrawer(tab)}
+          onSelectMode={handleSelectMode}
           onClose={() => setActiveDrawer(null)}
           profile={profile}
           currentMode={hud.mode}

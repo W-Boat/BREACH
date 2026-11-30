@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { getDifficultyProfile, MODE_LIST, RUN_PERKS } from '../game/config';
+import { getDifficultyProfile, isSpecialMode, MODE_LIST, RESONANCE_COLORS, RUN_PERKS } from '../game/config';
 import { getTodayInfo } from '../game/prng';
 import type {
   EngineHudSnapshot,
@@ -55,7 +55,7 @@ export function TopHud({
   const isTutorial = hud.tutorialStep !== 'OFF';
 
   const visibleModes = unlockState.allModesUnlocked
-    ? MODE_LIST
+    ? MODE_LIST.filter((mode) => !isSpecialMode(mode.id))
     : unlockState.dailyModeUnlocked
     ? MODE_LIST.filter((m) => m.id === 'endless' || m.id === 'daily')
     : [];
@@ -168,7 +168,7 @@ export function TopHud({
       ? '节拍试炼'
       : hud.mode === 'blitz'
       ? '极速六十秒'
-      : '无尽破层';
+      : MODE_LIST.find((mode) => mode.id === hud.mode)?.shortName ?? '无尽破层';
 
   const modeLabelDesktop =
     hud.mode === 'daily'
@@ -180,6 +180,7 @@ export function TopHud({
   const diffProfile = getDifficultyProfile(profile.difficulty ?? 25);
   const showDifficultyRuler =
     unlockState.difficultyRulerUnlocked &&
+    !isSpecialMode(hud.mode) &&
     !hud.hasStartedAction &&
     hud.phase === 'PLAYING' &&
     !modeBarOpen;
@@ -458,7 +459,7 @@ export function TopHud({
               </span>
             )}
 
-            {unlockState.difficultyRulerUnlocked && (
+            {unlockState.difficultyRulerUnlocked && !isSpecialMode(hud.mode) && (
               <>
                 <span className="h-3 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
                 {!hud.hasStartedAction && hud.phase === 'PLAYING' ? (
@@ -539,6 +540,31 @@ export function TopHud({
           </div>
         </div>
       </div>
+
+      {hud.special && (
+        <div className="mt-2 flex w-full max-w-[960px] justify-center">
+          <div className="font-mono-num flex max-w-full items-center gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold shadow-sm">
+            <span className="shrink-0">{hud.score.toLocaleString('zh-CN')} 分</span>
+            {hud.special.mode === 'bank' && (
+              <span className="truncate text-[var(--muted)]">{Math.ceil(hud.special.time)} 秒 · 待结算 {hud.special.pending.toLocaleString('zh-CN')} · ×{hud.special.multiplier.toLocaleString('zh-CN')}</span>
+            )}
+            {hud.special.mode === 'resonance' && (
+              <>
+                {hud.special.color && <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full border border-black/20" style={{ background: RESONANCE_COLORS[hud.special.color] }} />}
+                <span>{hud.special.color === 'green' ? '绿' : hud.special.color === 'blue' ? '蓝' : '同色'} {hud.special.chain}/5 · {hud.special.lives} 命</span>
+              </>
+            )}
+            {hud.special.mode === 'rhythm' && (
+              <>
+                <span className="relative h-2.5 w-16 rounded-full bg-[var(--surface-subtle)]" aria-label="节拍进度">
+                  <span className="absolute top-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-[var(--fg)]" style={{ left: `${hud.special.beat * 100}%` }} />
+                </span>
+                <span>塔压 {Math.round(hud.special.pressure * 100)}%</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 固定单行 Buff 栏（独立占满顶栏宽度；单条严格控字数与宽度，末尾 +N 圆形气泡 shrink-0 永远完整展示且支持长按展开完整列表） */}
       {visibleFixedChips.length > 0 && (

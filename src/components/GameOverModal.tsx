@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import {
   getDifficultyProfile,
   getDifficultyResultQuote,
+  isSpecialMode,
   getRankTitle,
   MODE_LIST,
 } from '../game/config';
@@ -29,6 +30,7 @@ interface GameOverModalProps {
   onExportPoster: () => void;
   onOpenSkins: () => void;
   onOpenRewards: () => void;
+  onOpenSpecial: () => void;
 }
 
 function useCountUp(target: number, durationMs = 460, active = true): number {
@@ -73,6 +75,7 @@ export function GameOverModal({
   onExportPoster,
   onOpenSkins,
   onOpenRewards,
+  onOpenSpecial,
 }: GameOverModalProps) {
   const [shared, setShared] = useState(false);
 
@@ -95,6 +98,7 @@ export function GameOverModal({
       : modeMeta?.name || '无尽破层';
 
   const rank = summary.stageCleared ? '试炼通关' : getRankTitle(summary.depth);
+  const special = isSpecialMode(summary.mode);
   const diffProfile = getDifficultyProfile(summary.difficulty ?? profile.difficulty ?? 25);
   const scoreMult = summary.scoreMult ?? diffProfile.scoreMult;
   const diffQuote = getDifficultyResultQuote({
@@ -176,7 +180,7 @@ export function GameOverModal({
           </div>
 
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)] whitespace-nowrap sm:text-sm">
-            {!summary.isTutorialRun && (
+            {!summary.isTutorialRun && !special && (
               <>
                 <span className="font-mono-num font-bold text-[var(--fg)]">
                   {diffProfile.tierCode} {diffProfile.shortLabel}
@@ -240,17 +244,17 @@ export function GameOverModal({
             <div>
               <div className="flex items-baseline justify-between gap-2 text-xs font-semibold sm:text-sm">
                 <span className="text-[var(--muted)]">
-                  {isNewBest ? '本局高分' : '本局分数'}
+                  {summary.mode === 'bank' ? '已落袋分数' : isNewBest ? '本局高分' : '本局分数'}
                 </span>
                 <span className="font-mono-num text-[var(--muted)] whitespace-nowrap">
-                  {!summary.isTutorialRun && `×${scoreMult.toFixed(2)}倍率`}
-                  {!summary.isTutorialRun && summary.maxCombo > 0 && ' · '}
+                  {!summary.isTutorialRun && !special && `×${scoreMult.toFixed(2)}倍率`}
+                  {!summary.isTutorialRun && !special && summary.maxCombo > 0 && ' · '}
                   {summary.maxCombo > 0 && `最高 ${summary.maxCombo} 连击`}
                 </span>
               </div>
               <div className="mt-1.5 flex items-baseline gap-2.5 leading-none">
                 <span
-                  className={`font-mono-num text-[58px] font-black leading-[0.9] tracking-tight min-[390px]:text-[68px] sm:text-[86px] ${
+                  className={`font-mono-num min-w-0 break-all font-black leading-[0.9] tracking-tight ${animScore >= 1000000 ? 'text-[clamp(22px,6vw,42px)]' : 'text-[58px] min-[390px]:text-[68px] sm:text-[86px]'} ${
                     isNewBest ? 'new-best-score-value' : 'text-[var(--fg)]'
                   }`}
                 >
@@ -264,14 +268,14 @@ export function GameOverModal({
           </div>
 
           {/* 难度专属锐评语录（无嵌套重卡片，留白排版） */}
-          <div className="animate-stagger-2 mt-4 px-1">
+          {!special && <div className="animate-stagger-2 mt-4 px-1">
             <p className="text-sm leading-relaxed font-semibold text-[var(--fg)]/85 sm:text-[15px]">
               <span className="mr-2 font-black text-[var(--fg)]">
                 {diffQuote.tag}
               </span>
               “{diffQuote.text}”
             </p>
-          </div>
+          </div>}
 
           {/* 仅在真正解锁新功能或成就时出现的精简提示 */}
           {hasNotice && (
@@ -373,10 +377,10 @@ export function GameOverModal({
           <div className="flex items-center justify-center gap-3 pt-1 text-xs font-semibold text-[var(--muted)] sm:text-sm">
             <button
               type="button"
-              onClick={onOpenSkins}
+              onClick={special ? onOpenSpecial : onOpenSkins}
               className="py-1 underline-offset-4 transition-colors hover:text-[var(--fg)] hover:underline cursor-pointer whitespace-nowrap"
             >
-              {skinsUnlocked ? '外观工坊' : '每日悬赏'}
+              {special ? '特殊玩法' : skinsUnlocked ? '外观工坊' : '每日悬赏'}
             </button>
             {claimableTotal > 0 && (
               <>
