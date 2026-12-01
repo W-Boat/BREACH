@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v2.3.0';
+export const APP_VERSION = 'v2.5.0';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 

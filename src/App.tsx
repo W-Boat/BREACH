@@ -52,7 +52,7 @@ import { buildShareText, exportMonochromePoster } from './game/utils/PosterGener
 
 const INITIAL_HUD: EngineHudSnapshot = {
   mode: 'endless',
-  phase: 'PLAYING',
+  phase: 'READY',
   tutorialStep: 'OFF',
   stageNumber: 1,
   stageTarget: 0,
@@ -779,6 +779,7 @@ export default function App() {
         hud={hud}
         profile={profile}
         unlockState={unlockState}
+        modalOpen={modalOpen}
         isDarkTheme={isDarkTheme}
         onSelectMode={handleSelectMode}
         onChangeDifficulty={handleChangeDifficulty}

@@ -8,7 +8,7 @@ export type RulerVisualState = 'expanded' | 'narrow' | 'hidden';
 
 interface DifficultyRulerProps {
   value: number;
-  visualState: RulerVisualState;
+  visualState: Exclude<RulerVisualState, 'hidden'>;
   isDarkTheme?: boolean;
   softMode?: boolean;
   onChangeState: (next: RulerVisualState) => void;
@@ -46,11 +46,6 @@ export function DifficultyRuler({
   const timerRef = useRef<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [timerKey, setTimerKey] = useState(0);
-  const lastVisibleRef = useRef<'expanded' | 'narrow'>('expanded');
-
-  if (visualState !== 'hidden') {
-    lastVisibleRef.current = visualState;
-  }
 
   const profile = getDifficultyProfile(value);
   const tierColor = getTierAccentColor(profile.tierIndex, isDarkTheme, softMode);
@@ -65,7 +60,7 @@ export function DifficultyRuler({
       timerRef.current = null;
     }
 
-    if (isDragging || visualState === 'hidden') return;
+    if (isDragging) return;
 
     setTimerKey((k) => k + 1);
 
@@ -75,7 +70,7 @@ export function DifficultyRuler({
           onChangeState('narrow');
         }
       }, EXPANDED_IDLE_MS);
-    } else if (visualState === 'narrow') {
+    } else {
       timerRef.current = window.setTimeout(() => {
         if (!draggingRef.current) {
           onChangeState('hidden');
@@ -146,8 +141,6 @@ export function DifficultyRuler({
 
   const isExpanded = visualState === 'expanded';
   const isNarrow = visualState === 'narrow';
-  const isHidden = visualState === 'hidden';
-  const renderNarrow = isNarrow || (isHidden && lastVisibleRef.current === 'narrow');
 
   const panelShadow = isDarkTheme
     ? isNarrow
@@ -159,32 +152,24 @@ export function DifficultyRuler({
 
   return (
     <div
-      aria-hidden={isHidden}
+      role="region"
+      aria-label="难度条"
       onPointerDown={(e) => e.stopPropagation()}
-      className={`relative mx-auto w-full motion-safe:transition-[max-width,max-height,margin,translate,scale,opacity] motion-safe:duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        isHidden
-          ? renderNarrow
-            ? 'pointer-events-none mt-0 max-h-0 max-w-[228px] -translate-y-2 scale-95 opacity-0'
-            : 'pointer-events-none mt-0 max-h-0 max-w-[432px] -translate-y-2 scale-95 opacity-0'
-          : isNarrow
-          ? 'pointer-events-auto mt-2 max-h-[46px] max-w-[228px] translate-y-0 scale-100 opacity-100'
-          : 'pointer-events-auto mt-2 max-h-[164px] max-w-[432px] translate-y-0 scale-100 opacity-100'
+      className={`top-ready-popup pointer-events-auto relative mx-auto mt-2 w-full motion-safe:transition-[max-width,max-height] motion-safe:duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isNarrow ? 'max-h-[46px] max-w-[228px]' : 'max-h-[164px] max-w-[432px]'
       }`}
     >
       {/* 外层阴影与边框载体（自适应深/浅表面色，杜绝黑底纯白卡面） */}
       <div
         className={`relative max-h-[inherit] overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--fg)] motion-safe:transition-[box-shadow,border-color] motion-safe:duration-300 ${
-          isHidden
-            ? 'shadow-none'
-            : isNarrow
-            ? `${panelShadow} hover:border-[var(--border)]`
-            : panelShadow
+          isNarrow ? `${panelShadow} hover:border-[var(--border)]` : panelShadow
         }`}
       >
         <div className="relative">
-          {renderNarrow ? (
+          {isNarrow ? (
             <button
               type="button"
+              aria-label="展开难度条"
               onClick={(e) => {
                 e.stopPropagation();
                 onChangeState('expanded');
@@ -251,7 +236,7 @@ export function DifficultyRuler({
               <div
                 ref={trackRef}
                 role="slider"
-                tabIndex={isHidden ? -1 : 0}
+                tabIndex={0}
                 aria-label="调整游戏难度"
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -386,7 +371,7 @@ export function DifficultyRuler({
           )}
 
           {/* 底部自动收窄 / 自动隐藏极细倒计时进度条 */}
-          {!isHidden && !isDragging && (
+          {!isDragging && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/45">
               <div
                 key={`${visualState}-${timerKey}`}

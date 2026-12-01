@@ -353,47 +353,20 @@ body,
   }
 }
 
-/* 顶部模式条首次亮相弹性入场 + 扫光存在感 + 收起归位微脉冲 */
-@keyframes modeBarFirstReveal {
-  0% {
-    opacity: 0;
-    transform: translateY(-14px) scale(0.92);
-  }
-  60% {
-    opacity: 1;
-    transform: translateY(2px) scale(1.02);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+@media (prefers-reduced-motion: no-preference) {
+  .top-ready-popup {
+    animation: readyPopupReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 
-@keyframes modeBarSweep {
+@keyframes readyPopupReveal {
   0% {
-    transform: translateX(-130%) skewX(-18deg);
     opacity: 0;
-  }
-  20% {
-    opacity: 1;
-  }
-  80% {
-    opacity: 1;
+    transform: translateY(-7px);
   }
   100% {
-    transform: translateX(340%) skewX(-18deg);
-    opacity: 0;
-  }
-}
-
-@keyframes modeTriggerCue {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(10, 10, 10, 0);
-    transform: scale(1);
-  }
-  45% {
-    box-shadow: 0 0 0 4px rgba(10, 10, 10, 0.14);
-    transform: scale(1.04);
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

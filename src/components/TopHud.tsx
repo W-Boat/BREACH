@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { COLLAPSE_ALERT_LEAD, COLLAPSE_MAX_LEAD, DISTORTION_LABELS, HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD } from '../game/engine/SpecialRules';
 import { SHARED_TOWER_DEPTH } from '../game/services/SharedTower';
 import { getDifficultyProfile, isSpecialMode, MODE_LIST, RESONANCE_COLORS, RUN_PERKS } from '../game/config';
@@ -16,6 +16,7 @@ interface TopHudProps {
   hud: EngineHudSnapshot;
   profile: PlayerProfile;
   unlockState: ProgressiveUnlockState;
+  modalOpen: boolean;
   isDarkTheme?: boolean;
   onSelectMode: (mode: GameMode) => void;
   onChangeDifficulty: (level: number) => void;
@@ -23,38 +24,36 @@ interface TopHudProps {
   onOpenSpecial: () => void;
 }
 
-const MODE_BAR_INTRO_KEY = 'breach_top_modebar_intro_v1';
+type ReadyPopup = 'mode' | RulerVisualState;
+type AutomaticPopup = 'mode' | 'narrow';
+
+const NEXT_POPUP_KEY = 'breach_ready_next_popup_v1';
 const MODE_TAB_CLASS = 'relative z-10 h-9 cursor-pointer rounded-xl px-0.5 text-[clamp(11px,3.4vw,14px)] leading-none font-extrabold whitespace-nowrap transition-colors active:scale-[0.97]';
-const MODE_BAR_INTRO_MS = 3800;
-const MODE_BAR_IDLE_MS = 3200;
+const MODE_BAR_IDLE_MS = 3800;
 
 /**
  * 顶部状态栏：
- * - 点击顶栏当前模式名即可展开/收起迁移至此的玩法模式条（支持首次亮相存在感动画 + 自动隐藏倒计时）
- * - 点击难度徽标展开剪辑黑白 5 档难度条，与模式条互斥防遮挡
+ * - 每次回到待机时轮流自动展示模式条或难度条，顶栏保留手动入口
  * - 局内实时呈现狂热充能、子弹时间、护盾与试炼进度
  */
 export function TopHud({
   hud,
   profile,
   unlockState,
+  modalOpen,
   isDarkTheme = false,
   onSelectMode,
   onChangeDifficulty,
   onOpenStages,
   onOpenSpecial,
 }: TopHudProps) {
-  const [rulerState, setRulerState] = useState<RulerVisualState>('hidden');
-  const [modeBarOpen, setModeBarOpen] = useState(false);
-  const [modeBarIsIntro, setModeBarIsIntro] = useState(false);
+  const [readyPopup, setReadyPopup] = useState<ReadyPopup>('hidden');
   const [modeBarTimerKey, setModeBarTimerKey] = useState(0);
-  const [modeCuePulse, setModeCuePulse] = useState(false);
   const [buffPeekOpen, setBuffPeekOpen] = useState(false);
 
-  const modeTimerRef = useRef<number | null>(null);
   const buffPeekTimerRef = useRef<number | null>(null);
-  const introPlayedThisSessionRef = useRef(false);
-  const wasReadyForRulerRef = useRef(false);
+  const wasReadyRef = useRef(false);
+  const nextPopupRef = useRef<AutomaticPopup | null>(null);
 
   const today = getTodayInfo();
   const isTutorial = hud.tutorialStep !== 'OFF';
@@ -68,85 +67,58 @@ export function TopHud({
     : MODE_LIST.filter((m) => m.id === 'endless');
   const modeTabCount = visibleModes.length + 1;
 
-  const canSwitchModes =
-    !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
+  const isReady = !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
+  const canSwitchModes = isReady && !modalOpen;
+  const canChangeDifficulty = unlockState.difficultyRulerUnlocked && !isSpecialMode(hud.mode);
+  const modeBarOpen = canSwitchModes && readyPopup === 'mode';
+  const rulerOpen = canSwitchModes && canChangeDifficulty && (readyPopup === 'narrow' || readyPopup === 'expanded');
 
-  // 统一协调开局待机态的模式条首次亮相与难度条自动露面（杜绝先后抢占导致难度面板连跳两次）
   useEffect(() => {
-    const isReady = !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
-
     if (!isReady) {
-      wasReadyForRulerRef.current = false;
-      setModeBarOpen(false);
-      setModeBarIsIntro(false);
-      setRulerState('hidden');
+      wasReadyRef.current = false;
+      setReadyPopup('hidden');
+      return;
+    }
+    if (modalOpen) {
+      setReadyPopup('hidden');
+      return;
+    }
+    if (wasReadyRef.current) return;
+    wasReadyRef.current = true;
+
+    if (!canChangeDifficulty) {
+      setReadyPopup('mode');
       return;
     }
 
-    // 仅在刚进入待机态的那一帧执行一次初始化，后续手动开关模式条/难度条绝不互相反复重触发
-    if (wasReadyForRulerRef.current) return;
-    wasReadyForRulerRef.current = true;
-
-    let showedModeIntro = false;
-    if (!introPlayedThisSessionRef.current) {
-      introPlayedThisSessionRef.current = true;
-      let alreadySeen = false;
+    let popup = nextPopupRef.current;
+    if (popup === null) {
       try {
-        alreadySeen = window.localStorage.getItem(MODE_BAR_INTRO_KEY) === '1';
+        popup = window.localStorage.getItem(NEXT_POPUP_KEY) === 'narrow' ? 'narrow' : 'mode';
       } catch {
-        alreadySeen = false;
-      }
-
-      if (!alreadySeen) {
-        try {
-          window.localStorage.setItem(MODE_BAR_INTRO_KEY, '1');
-        } catch {
-          // ignore
-        }
-        showedModeIntro = true;
-        setRulerState('hidden');
-        setModeBarIsIntro(true);
-        setModeBarOpen(true);
-        setModeBarTimerKey((k) => k + 1);
+        popup = 'mode';
       }
     }
-
-    if (!showedModeIntro && unlockState.difficultyRulerUnlocked) {
-      setRulerState('narrow');
+    nextPopupRef.current = popup === 'mode' ? 'narrow' : 'mode';
+    try {
+      window.localStorage.setItem(NEXT_POPUP_KEY, nextPopupRef.current);
+    } catch {
+      // Storage can be disabled. The next round still alternates in this tab.
     }
-  }, [
-    hud.hasStartedAction,
-    hud.phase,
-    isTutorial,
-    visibleModes.length,
-    unlockState.difficultyRulerUnlocked,
-  ]);
+    setReadyPopup(popup);
+  }, [isReady, modalOpen, canChangeDifficulty]);
 
-  // 模式条自动隐藏倒计时
   useEffect(() => {
-    if (modeTimerRef.current !== null) {
-      window.clearTimeout(modeTimerRef.current);
-      modeTimerRef.current = null;
-    }
     if (!modeBarOpen) return;
+    const timer = window.setTimeout(() => {
+      setReadyPopup((popup) => (popup === 'mode' ? 'hidden' : popup));
+    }, MODE_BAR_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [modeBarOpen, modeBarTimerKey]);
 
-    const duration = modeBarIsIntro ? MODE_BAR_INTRO_MS : MODE_BAR_IDLE_MS;
-    modeTimerRef.current = window.setTimeout(() => {
-      setModeBarOpen(false);
-      if (modeBarIsIntro) {
-        setModeBarIsIntro(false);
-        setModeCuePulse(true);
-        window.setTimeout(() => setModeCuePulse(false), 1200);
-      }
-    }, duration);
-
-    return () => {
-      if (modeTimerRef.current !== null) {
-        window.clearTimeout(modeTimerRef.current);
-        modeTimerRef.current = null;
-      }
-    };
-  }, [modeBarOpen, modeBarIsIntro, modeBarTimerKey]);
+  const handleRulerState = useCallback((next: RulerVisualState) => {
+    setReadyPopup((popup) => (popup === 'narrow' || popup === 'expanded' ? next : popup));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -186,12 +158,6 @@ export function TopHud({
       : modeLabelShort;
 
   const diffProfile = getDifficultyProfile(profile.difficulty ?? 25);
-  const showDifficultyRuler =
-    unlockState.difficultyRulerUnlocked &&
-    !isSpecialMode(hud.mode) &&
-    !hud.hasStartedAction &&
-    hud.phase === 'PLAYING' &&
-    !modeBarOpen;
   const stagePct =
     hud.mode === 'stage' && hud.stageTarget > 0
       ? Math.min(100, Math.round((hud.depth / hud.stageTarget) * 100))
@@ -402,24 +368,13 @@ export function TopHud({
   const handleToggleModeBar = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!canSwitchModes) return;
-    setModeBarIsIntro(false);
-    setModeBarOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setRulerState('hidden');
-        setModeBarTimerKey((k) => k + 1);
-      }
-      return next;
-    });
+    setReadyPopup((popup) => (popup === 'mode' ? 'hidden' : 'mode'));
   };
 
   const handlePickMode = (mode: GameMode) => {
     onSelectMode(mode);
-    setModeBarIsIntro(false);
     setModeBarTimerKey((k) => k + 1);
   };
-
-  const modeBarDuration = modeBarIsIntro ? MODE_BAR_INTRO_MS : MODE_BAR_IDLE_MS;
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col items-center px-3.5 pt-[max(12px,env(safe-area-inset-top))] sm:px-6">
@@ -444,11 +399,6 @@ export function TopHud({
                     ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]'
                     : 'text-[var(--fg)] hover:bg-[var(--surface-subtle)]'
                 }`}
-                style={
-                  modeCuePulse
-                    ? { animation: 'modeTriggerCue 550ms ease-out 2' }
-                    : undefined
-                }
               >
                 <span className="truncate sm:hidden">{modeLabelShort}</span>
                 <span className="hidden truncate sm:inline">{modeLabelDesktop}</span>
@@ -465,18 +415,18 @@ export function TopHud({
               </span>
             )}
 
-            {unlockState.difficultyRulerUnlocked && !isSpecialMode(hud.mode) && (
+            {canChangeDifficulty && (
               <>
                 <span className="h-3 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
-                {!hud.hasStartedAction && hud.phase === 'PLAYING' ? (
+                {canSwitchModes ? (
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setModeBarOpen(false);
-                      setRulerState((prev) => (prev === 'expanded' ? 'hidden' : 'expanded'));
+                      setReadyPopup((popup) => (popup === 'expanded' ? 'hidden' : 'expanded'));
                     }}
+                    aria-expanded={rulerOpen}
                     title="点击展开或收起难度条"
                     className="font-mono-num shrink-0 rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer whitespace-nowrap"
                   >
@@ -691,39 +641,13 @@ export function TopHud({
         </div>
       )}
 
-      {/* 迁移至顶栏的玩法模式条（强存在感首次亮相动画 + 自动隐藏倒计时） */}
-      {canSwitchModes && (
+      {modeBarOpen && (
         <div
-          aria-hidden={!modeBarOpen}
           onPointerDown={(e) => e.stopPropagation()}
-          className={`relative mx-auto w-full max-w-[408px] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            modeBarOpen
-              ? 'pointer-events-auto mt-2 max-h-24 translate-y-0 scale-100 opacity-100'
-              : 'pointer-events-none mt-0 max-h-0 -translate-y-2 scale-95 opacity-0'
-          }`}
+          className="top-ready-popup pointer-events-auto relative mx-auto mt-2 w-full max-w-[408px]"
         >
-          <div
-            className={`relative rounded-2xl border bg-[var(--surface)] transition-shadow duration-300 ${
-              modeBarOpen
-                ? 'border-[var(--border)]/35 shadow-[0_12px_30px_rgba(10,10,10,0.12)]'
-                : 'border-transparent shadow-none'
-            }`}
-            style={
-              modeBarOpen && modeBarIsIntro
-                ? { animation: 'modeBarFirstReveal 440ms cubic-bezier(0.22,1,0.36,1) both' }
-                : undefined
-            }
-          >
+          <div className="relative rounded-2xl border border-[var(--border)]/35 bg-[var(--surface)] shadow-[0_12px_30px_rgba(10,10,10,0.12)]">
             <div className="relative overflow-hidden rounded-[inherit] p-1">
-              {/* 首次亮相扫光动效：一眼捕捉顶部模式切换入口 */}
-              {modeBarOpen && modeBarIsIntro && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-0 z-20 w-1/3 bg-gradient-to-r from-transparent via-[var(--fg)]/16 to-transparent"
-                  style={{ animation: 'modeBarSweep 1100ms ease-in-out 220ms 1 both' }}
-                />
-              )}
-
               <div
                 role="tablist"
                 aria-label="玩法模式"
@@ -746,7 +670,6 @@ export function TopHud({
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      tabIndex={modeBarOpen ? 0 : -1}
                       onClick={(e) => {
                         e.stopPropagation();
                         e.currentTarget.blur();
@@ -761,11 +684,8 @@ export function TopHud({
                   );
                 })}
                 <button type="button" role="tab" aria-haspopup="dialog" aria-selected={specialSelected}
-                  tabIndex={modeBarOpen ? 0 : -1}
                   onClick={() => {
-                    setModeBarOpen(false);
-                    setModeBarIsIntro(false);
-                    setRulerState('hidden');
+                    setReadyPopup('hidden');
                     onOpenSpecial();
                   }}
                   className={`${MODE_TAB_CLASS} ${specialSelected ? 'text-[var(--inv-fg)]' : 'text-[var(--fg)] hover:opacity-75'}`}>
@@ -775,30 +695,26 @@ export function TopHud({
               </div>
 
               {/* 自动隐藏极细倒计时线 */}
-              {modeBarOpen && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/35">
-                  <div
-                    key={`modebar-${modeBarTimerKey}`}
-                    className="h-full origin-left bg-[var(--fg)]/45"
-                    style={{
-                      animation: `rulerCountdown ${modeBarDuration}ms linear forwards`,
-                    }}
-                  />
-                </div>
-              )}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-[var(--hairline)]/35">
+                <div
+                  key={modeBarTimerKey}
+                  className="h-full origin-left bg-[var(--fg)]/45"
+                  style={{ animation: `rulerCountdown ${MODE_BAR_IDLE_MS}ms linear forwards` }}
+                />
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* 开局顶部：渐进解锁的剪辑风格难度滑动条 */}
-      {unlockState.difficultyRulerUnlocked && (
+      {rulerOpen && (
         <DifficultyRuler
           value={profile.difficulty ?? 25}
-          visualState={showDifficultyRuler ? rulerState : 'hidden'}
+          visualState={readyPopup}
           isDarkTheme={isDarkTheme}
           softMode={profile.softMode}
-          onChangeState={setRulerState}
+          onChangeState={handleRulerState}
           onChange={onChangeDifficulty}
         />
       )}
