@@ -2,6 +2,7 @@ import { SoundEngine } from '../audio/SoundEngine';
 import { INSCRIPTION_INTERVAL, SHARED_TOWER_DEPTH, THEME_MILESTONE, type SharedTowerSnapshot } from '../services/SharedTower';
 import {
   BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule,
+  COLLAPSE_HIT_ADVANCE, COLLAPSE_MAX_LEAD, COLLAPSE_REPEL_CHAIN,
   HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD, HEAT_LOCK_SECONDS, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME,
 } from './SpecialRules';
 import { chooseTowerEvent, eventSlab, TOWER_EVENTS, TRIAL_SAFE_EVENTS, type ActiveTowerEvent, type TowerEventId } from './TowerEvents';
@@ -120,6 +121,7 @@ export class GameEngine {
   private tutorialReleaseTime = 0;
   private temperature = 0;
   private coolingLock = 0;
+  private collapseFront = -COLLAPSE_MAX_LEAD;
   private isTutorialRun = false;
   private isPausedByModal = false;
 
@@ -144,12 +146,11 @@ export class GameEngine {
   private eventSequence = 0;
   private towerEventsEnabled = true;
   private eventSlabOriginals = new Map<Slab, Pick<Slab, 'segments' | 'angle' | 'breatheAmp'>>();
-  private nextAutoBreachAt = 0;
   private sleepyDelay = 0;
   private sleepyBonusUntil = 0;
   private fatalNearMiss: number | undefined;
   private fatalImpact = false;
-  private blitzStun = 0;
+  private impactStun = 0;
   private blitzTrace: number[] = [];
   private blitzElapsed = 0;
   private sharedGhost: number[] | null = null;
@@ -319,6 +320,9 @@ export class GameEngine {
     };
     if (this.mode === 'community') return { mode: 'community', dug: this.sharedTower.dug };
     if (this.mode === 'heat') return { mode: 'heat', temperature: this.temperature, coolingLock: this.coolingLock };
+    if (this.mode === 'collapse') {
+      return { mode: 'collapse', gap: Math.max(0, this.depth - this.collapseFront), stunned: this.impactStun > 0 };
+    }
     if (this.mode === 'bank' || this.trialRule === 'bank') return { mode: 'bank', time: this.mode === 'bank' ? this.bankTime : 0, pending: this.pendingBankScore, multiplier: this.bankMultiplier };
     if (this.mode === 'resonance') return { mode: 'resonance', color: this.resonanceColor, chain: this.resonanceChain, lives: this.resonanceLives };
     if (this.mode === 'rhythm') return {
@@ -541,6 +545,7 @@ export class GameEngine {
     this.tutorialReleaseTime = 0;
     this.temperature = 0;
     this.coolingLock = 0;
+    this.collapseFront = -COLLAPSE_MAX_LEAD;
     this.assisted = !asTutorial && this.store.shouldAssistRun(mode, this.difficulty);
     this.hasTriggeredTowerEvent = false;
     this.frameDirty = true;
@@ -548,7 +553,7 @@ export class GameEngine {
     this.sleepyBonusUntil = 0;
     this.fatalNearMiss = undefined;
     this.fatalImpact = false;
-    this.blitzStun = 0;
+    this.impactStun = 0;
     this.blitzTrace = [0];
     this.blitzElapsed = 0;
     this.blitzGhost = mode === 'blitz' ? this.sharedGhost ?? this.store.getBlitzGhost(this.difficulty) : null;
@@ -771,7 +776,7 @@ export class GameEngine {
     this.sound.ensureContext();
     if (this.isPausedByModal || this.tutorialAwaitingChoice) return;
     if (this.phase !== 'PLAYING') return;
-    if (this.blitzStun > 0 || this.coolingLock > 0 || this.towerEvent?.id === 'dayoff') return;
+    if (this.impactStun > 0 || this.coolingLock > 0 || this.towerEvent?.id === 'dayoff') return;
     if (this.mode === 'daily' && !this.hasStartedAction && this.dailyDate !== getTodayInfo().iso) {
       this.startRun('daily');
     }
@@ -954,7 +959,7 @@ export class GameEngine {
     }
     if (this.trialRule === 'bank' && this.depth >= this.stageTarget) return false;
     if (this.towerEvent?.id === 'autopilot') return true;
-    if (this.blitzStun > 0 || this.sleepyDelay > 0 || this.towerEvent?.id === 'dayoff') return false;
+    if (this.impactStun > 0 || this.sleepyDelay > 0 || this.towerEvent?.id === 'dayoff') return false;
     if (this.mode === 'rhythm' || this.mode === 'needle' || this.rule === 'release') return this.pendingTapStrike;
     return (
       this.pendingTapStrike ||
@@ -977,15 +982,22 @@ export class GameEngine {
   }
 
   private cleaveAfterCrit(edgeForgiveness: number): void {
+    const activeEvent = this.towerEvent;
+    if (this.eventControlsBreach) return;
     const extraLayers = this.hasPerk('heavy_cleave') ? 2 : 1;
     for (let k = 0; k < extraLayers; k++) {
-      if (this.phase !== 'PLAYING') break;
+      if (this.phase !== 'PLAYING' || this.towerEvent !== activeEvent) break;
       const nextSlab = this.slabs[this.activeIndex];
       if (!nextSlab || this.isPerkSlab(nextSlab)) break;
       const nextHit = resolveImpactSegment(this.impactSlab(nextSlab), this.elapsed, edgeForgiveness);
       if (!this.isOverdrive && nextHit.type === 'hazard') break;
-      this.smashActiveSlab(nextSlab, nextHit.type, false);
+      this.smashActiveSlab(nextSlab, nextHit.type, false, false, nextHit.hp);
     }
+  }
+
+  private get eventControlsBreach(): boolean {
+    const event = this.towerEvent?.id;
+    return event === 'autopilot' || event === 'domino' || event === 'wall' || event === 'reverse';
   }
 
   private isPerkSlab(slab: Slab | undefined): boolean {
@@ -1241,7 +1253,7 @@ export class GameEngine {
     for (let k = 0; k < count; k++) {
       if (this.phase !== 'PLAYING') break;
       const slab = this.slabs[this.activeIndex];
-      if (!slab || (!throughPerks && this.isPerkSlab(slab))) break;
+      if (!slab || (!throughPerks && (this.isPerkSlab(slab) || this.eventControlsBreach))) break;
       this.advanceDepth();
       this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
@@ -1250,7 +1262,7 @@ export class GameEngine {
       this.activeIndex += 1;
       this.ensureSlabsAhead();
       this.observeBlitzDepth();
-      if (this.assisted && this.depth === 8) this.onEventLayerBroken();
+      this.onEventLayerBroken(false);
       if (this.mode === 'daily' && this.depth >= DAILY_CLEAR_DEPTH) {
         this.finishRunAsGameOver();
         break;
@@ -1304,9 +1316,9 @@ export class GameEngine {
     this.emitHud(true);
   }
 
-  private addOverdriveCharge(amount: number): void {
+  private addOverdriveCharge(amount: number, gravity = this.towerEvent?.id === 'gravity'): void {
     if (this.isOverdrive || this.overdriveCooldown > 0 || this.tutorialStep !== 'OFF') return;
-    this.overdriveCharge = Math.min(1, this.overdriveCharge + amount * (this.towerEvent?.id === 'gravity' ? 2 : 1));
+    this.overdriveCharge = Math.min(1, this.overdriveCharge + amount * (gravity ? 2 : 1));
     if (this.overdriveCharge >= 0.999) {
       this.triggerOverdrive();
     }
@@ -1413,6 +1425,8 @@ export class GameEngine {
   }
 
   private smashActiveSlab(slab: Slab, hitType: SegmentType, isCrit: boolean, tap = false, armorHp?: number): void {
+    const eventAtImpact = this.towerEvent?.id;
+    let bonusCharge = 0;
     this.advanceDepth();
     this.combo += 1;
     this.smashedThisHold += 1;
@@ -1434,9 +1448,10 @@ export class GameEngine {
     } else {
       this.score += earned;
     }
-    const thursdayBonus = this.towerEvent?.id === 'thursday' && armorHp === 3;
+    const thursdayBonus = eventAtImpact === 'thursday' && hitType === 'armor' && armorHp === 3;
     if (thursdayBonus) {
       this.score += 50;
+      bonusCharge += 0.5;
       this.specialFeedback('V50 暴击 · +50 分');
     }
     if (this.towerEvent?.id === 'reminder') this.score += 100;
@@ -1472,10 +1487,10 @@ export class GameEngine {
       const gateEarned = this.applyScoreMult(this.hasPerk('needle_sniper') ? 110 : 60);
       if (this.hasPerk('needle_sniper')) {
         this.spawnFloatText(`穿针大师 +${gateEarned}`, cx, surfaceY - 46, true);
-        this.addOverdriveCharge(0.55);
+        bonusCharge += 0.55;
       } else {
         this.spawnFloatText(`穿针引线 +${gateEarned}`, cx, surfaceY - 46, true);
-        this.addOverdriveCharge(0.36);
+        bonusCharge += 0.36;
       }
     } else if (hitType === 'gear') {
       this.gearCount += 1;
@@ -1494,7 +1509,7 @@ export class GameEngine {
       this.critCount += 1;
       this.microFreezeTimer = Math.max(this.microFreezeTimer, 0.045);
       this.spawnFloatText('高点重砸', cx - 56, surfaceY - 18, false);
-      this.addOverdriveCharge(0.2);
+      bonusCharge += 0.2;
     }
 
     if (slab.waveTag) {
@@ -1561,15 +1576,13 @@ export class GameEngine {
         ? diffProfile.overdriveComboReq - 2
         : diffProfile.overdriveComboReq
     );
-    this.addOverdriveCharge(1 / reqCombo);
-
     // 推进层数
     this.activeIndex += 1;
     this.ensureSlabsAhead();
     this.observeBlitzDepth();
     this.onEventLayerBroken();
     if (this.phase !== 'PLAYING') return;
-    if (thursdayBonus) this.addOverdriveCharge(0.5);
+    this.addOverdriveCharge(1 / reqCombo + bonusCharge, eventAtImpact === 'gravity');
     if (this.phase !== 'PLAYING') return;
 
     // 穿针大师：额外贯穿 1 层
@@ -1724,7 +1737,7 @@ export class GameEngine {
     this.blitzTrace[second] = this.depth;
   }
 
-  private onEventLayerBroken(): void {
+  private onEventLayerBroken(allowRandomEvent = true): void {
     if (!this.towerEventsEnabled) return;
     const event = this.towerEvent;
     if (event?.id === 'drift') {
@@ -1738,7 +1751,7 @@ export class GameEngine {
     if (this.hasTriggeredTowerEvent || this.isTutorialRun || isSpecialMode(this.mode) ||
       this.depth < (this.mode === 'daily' ? 16 : 3)) return;
     const guaranteed = this.assisted && this.depth === 8;
-    if (!guaranteed && (this.combo < 2 || (this.assisted && this.depth < 15))) return;
+    if (!guaranteed && (!allowRandomEvent || this.combo < 2 || (this.assisted && this.depth < 15))) return;
     const choice = guaranteed ? 'domino' : chooseTowerEvent(this.runSeed, this.depth, this.trialRule ? TRIAL_SAFE_EVENTS : undefined);
     if (choice) this.startTowerEvent(choice);
   }
@@ -1751,7 +1764,8 @@ export class GameEngine {
     this.eventNotice = { id: choice, sequence: ++this.eventSequence, title, cue, progress: 1 };
 
     if (choice === 'overtime') {
-      for (const slab of this.slabs.slice(this.activeIndex, this.activeIndex + 3)) {
+      for (const slab of this.slabs.slice(this.activeIndex, this.activeIndex + config.layers)) {
+        if (this.isPerkSlab(slab)) continue;
         this.rememberEventSlab(slab);
         slab.segments = [
           { start: 0, end: TWO_PI * 0.6, type: 'safe', color: 'blue' },
@@ -1760,27 +1774,36 @@ export class GameEngine {
         slab.angle = normalizeAngle(-TWO_PI * 0.29);
         slab.breatheAmp = 0;
       }
-    } else if (choice === 'autopilot') {
-      this.nextAutoBreachAt = this.elapsed;
     } else if (choice === 'dayoff') {
       this.pendingTapStrike = false;
       this.orbVy = 0;
     } else if (choice === 'wall') {
-      const slab = this.slabs[this.activeIndex];
+      const slab = this.slabs.slice(this.activeIndex).find((entry) => !this.isPerkSlab(entry));
+      if (!slab) return;
+      this.towerEvent.endDepth = this.depth + slab.index - this.activeIndex + config.layers;
       this.rememberEventSlab(slab);
       slab.segments = [{ start: 0, end: TWO_PI, type: 'hazard' }];
       slab.breatheAmp = 0;
-    } else if (choice === 'thursday') {
-      const slab = this.slabs.slice(this.activeIndex, this.activeIndex + config.layers).find((entry) => !this.isPerkSlab(entry));
-      if (slab && !slab.segments.some((part) => part.type === 'armor' && part.hp === 3)) {
-        const safe = slab.segments.find((part) => part.type === 'safe');
-        if (safe) {
-          this.rememberEventSlab(slab);
-          slab.segments = slab.segments.map((part) => part === safe ? { ...part, type: 'armor', hp: 3 } : part);
-        }
-      }
+    } else if (choice === 'thursday' || choice === 'fragile') {
+      this.prepareEventArmor(config.layers, choice === 'thursday');
     }
     this.emitHud(true);
+  }
+
+  private prepareEventArmor(layers: number, forceV50: boolean): void {
+    const slabs = this.slabs.slice(this.activeIndex, this.activeIndex + layers);
+    if (!forceV50 && slabs.some((slab) => slab.segments.some((part) => part.type === 'armor' && (part.hp ?? 2) > 1))) return;
+    for (const slab of slabs) {
+      const eligible = slab.segments.filter((part) => part.type === 'safe' || part.type === 'armor');
+      const target = eligible.find((part) => part.type === 'armor' && part.hp === 3) ??
+        eligible.sort((a, b) => (b.end - b.start) - (a.end - a.start))[0];
+      if (!target) continue;
+      this.rememberEventSlab(slab);
+      slab.segments = slab.segments.map((part) => part === target ? { ...part, type: 'armor', hp: 3 } : part);
+      slab.angle = normalizeAngle(-(target.start + target.end) / 2);
+      slab.breatheAmp = 0;
+      return;
+    }
   }
 
   private rememberEventSlab(slab: Slab): void {
@@ -1806,7 +1829,15 @@ export class GameEngine {
 
   private finishTowerEvent(completed: boolean): void {
     const id = this.clearTowerEvent();
-    if (id === 'dayoff' || (completed && id === 'overtime')) {
+    if (id === 'autopilot') {
+      this.isHolding = false;
+      this.pendingTapStrike = false;
+      this.critStrike = null;
+      this.combo = 0;
+      this.smashedThisHold = 0;
+      this.orbY = this.activeIndex * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS;
+      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.9;
+    } else if (id === 'dayoff' || (completed && id === 'overtime')) {
       this.shieldCharges = Math.max(1, this.shieldCharges);
       if (id === 'overtime') this.triggerOverdrive();
       this.specialFeedback('护盾就绪');
@@ -1815,6 +1846,21 @@ export class GameEngine {
       this.specialFeedback('连击分翻倍 · 5 层');
     }
     this.emitHud(true);
+  }
+
+  private tickTimedTowerEvent(dt: number): void {
+    const event = this.towerEvent;
+    if (this.phase !== 'PLAYING' || !event || event.time === null) return;
+    event.time = Math.max(0, event.time - dt);
+    if (event.id === 'autopilot') {
+      const { seconds, layers } = TOWER_EVENTS.autopilot;
+      const targetDepth = event.endDepth - Math.ceil((event.time / seconds) * layers);
+      if (this.depth < targetDepth) {
+        this.shatterExtraLayers(targetDepth - this.depth, true);
+        this.applyComboImpact();
+      }
+    }
+    if (this.towerEvent === event && event.time === 0) this.finishTowerEvent(false);
   }
 
   private updateEventProgress(): void {
@@ -1967,6 +2013,11 @@ export class GameEngine {
     for (let layer = 0; layer < count; layer++) this.breakSpecialLayer(this.slabs[this.activeIndex]);
     const hotStrike = this.mode === 'heat' && this.temperature >= HEAT_BONUS_THRESHOLD;
     this.score += corePhase ? 150 : precise ? 30 : hit.type === 'star' ? 40 : hotStrike ? 10 * HEAT_BONUS_MULTIPLIER : 10;
+    const repelledCollapse = this.mode === 'collapse' && !tap && this.smashedThisHold % COLLAPSE_REPEL_CHAIN === 0;
+    if (this.mode === 'collapse') {
+      this.collapseFront = Math.max(this.collapseFront - (repelledCollapse ? 1 : 0), this.depth - COLLAPSE_MAX_LEAD);
+      if (repelledCollapse) this.score += 20;
+    }
     this.applyComboImpact();
     if (this.loadout.orb === 'naiwa') void this.sound.playNaiwaLaugh();
 
@@ -1992,6 +2043,10 @@ export class GameEngine {
     } else if (hotStrike) {
       this.specialFeedback(`高温 ×${HEAT_BONUS_MULTIPLIER}`);
       this.sound.playSmash(this.combo + 3, true);
+    } else if (repelledCollapse) {
+      this.specialFeedback('震退塌方 · +20 分');
+      this.sound.playStarHit();
+      this.platform.vibrate('medium');
     } else {
       this.sound.playSmash(this.combo, false);
     }
@@ -2025,6 +2080,17 @@ export class GameEngine {
     this.platform.vibrate('medium');
     this.specialFeedback('过热 · 强制散热');
     this.emitHud(true);
+  }
+
+  private finishCollapseIfCaught(): boolean {
+    if (this.collapseFront < this.depth) return false;
+    this.collapseFront = this.depth;
+    this.orbAlive = false;
+    this.fatalImpact = true;
+    this.sound.playDeath();
+    this.platform.vibrate('heavy');
+    this.finishRunAsGameOver();
+    return true;
   }
 
   private revealSonar(index: number): void {
@@ -2159,8 +2225,12 @@ export class GameEngine {
       return;
     }
 
-    if (this.mode === 'blitz') {
-      this.blitzStun = PHYSICS.BLITZ_STUN_SEC;
+    if (this.mode === 'blitz' || this.mode === 'collapse') {
+      if (this.mode === 'collapse') {
+        this.collapseFront += COLLAPSE_HIT_ADVANCE;
+        if (this.finishCollapseIfCaught()) return;
+      }
+      this.impactStun = PHYSICS.BLITZ_STUN_SEC;
       this.combo = 0;
       this.siphonComboAwarded = false;
       this.overdriveCharge = 0;
@@ -2171,7 +2241,8 @@ export class GameEngine {
       this.sound.playPenalty();
       this.platform.vibrate('medium');
       this.addScreenShake(9, 0.2);
-      this.spawnFloatText('眩晕 0.8 秒', this.vw * 0.5, this.getSurfaceY() - 44, true);
+      const feedback = this.mode === 'collapse' ? `塌方逼近 ${COLLAPSE_HIT_ADVANCE} 层` : '眩晕 0.8 秒';
+      this.spawnFloatText(feedback, this.vw * 0.5, this.getSurfaceY() - 44, true);
       this.emitHud(true);
       return;
     }
@@ -2260,10 +2331,7 @@ export class GameEngine {
       this.emitHud();
     }
     this.sleepyDelay = Math.max(0, this.sleepyDelay - dt);
-    if (this.phase === 'PLAYING' && this.towerEvent?.time != null) {
-      this.towerEvent.time -= dt;
-      if (this.towerEvent.time <= 0) this.finishTowerEvent(false);
-    }
+    this.tickTimedTowerEvent(dt);
     this.updateEventProgress();
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
@@ -2396,10 +2464,14 @@ export class GameEngine {
       this.temperature = Math.max(0, Math.min(1, this.temperature + dt * (this.isHolding ? 0.28 : -0.48)));
       if (this.temperature === 1) this.triggerOverheat();
     }
+    if (this.mode === 'collapse' && this.hasStartedAction) {
+      this.collapseFront += dt * (1.4 + Math.min(2.6, this.depth / 28));
+      if (this.finishCollapseIfCaught()) return;
+    }
 
     // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
-    const awaitingDailyInput = this.mode === 'daily' && !this.hasStartedAction;
-    if (!awaitingDailyInput) this.elapsed += dt;
+    const awaitingInput = (this.mode === 'daily' || this.mode === 'collapse') && !this.hasStartedAction;
+    if (!awaitingInput) this.elapsed += dt;
     if (this.rule === 'release' && this.isHolding) return;
     if (this.mode === 'freeze' && this.hasStartedAction && this.timeRate < 1 && this.elapsed >= this.nextHeartbeatAt) {
       this.nextHeartbeatAt = this.elapsed + 1.2;
@@ -2409,7 +2481,7 @@ export class GameEngine {
     const event = this.towerEvent?.id;
     const rotationDt = worldDt * (this.trialRule === 'freeze' ? this.timeRate : 1) * (event === 'sleepy' ? 0.7 : 1);
     const slowFactor = this.slowMoTimer > 0 ? PHYSICS.SLOWMO_FACTOR : 1;
-    const rotEnd = awaitingDailyInput ? this.activeIndex : Math.min(this.slabs.length, this.activeIndex + 30);
+    const rotEnd = awaitingInput ? this.activeIndex : Math.min(this.slabs.length, this.activeIndex + 30);
     for (let i = this.activeIndex; i < rotEnd; i++) {
       const slab = this.slabs[i];
       const frozen = event === 'silence' && this.depth + i - this.activeIndex < (this.towerEvent?.endDepth ?? 0);
@@ -2418,9 +2490,9 @@ export class GameEngine {
     }
 
     if (event === 'dayoff') return;
-    if (this.blitzStun > 0) {
-      this.blitzStun = Math.max(0, this.blitzStun - dt);
-      const progress = 1 - this.blitzStun / PHYSICS.BLITZ_STUN_SEC;
+    if (this.impactStun > 0) {
+      this.impactStun = Math.max(0, this.impactStun - dt);
+      const progress = 1 - this.impactStun / PHYSICS.BLITZ_STUN_SEC;
       this.orbY = this.activeIndex * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS -
         Math.sin(progress * Math.PI) * PHYSICS.SLAB_PITCH * 2;
       this.orbVy = 0;
@@ -2477,7 +2549,7 @@ export class GameEngine {
     if (isStriking && this.critStrike === 'waitingForHold') {
       this.critStrike = null;
       this.cleaveAfterCrit(getDifficultyProfile(this.difficulty).edgeForgiveness);
-      if (this.phase !== 'PLAYING') return;
+      if (this.phase !== 'PLAYING' || this.towerEvent?.id !== event) return;
     }
 
     const activeSlab = this.slabs[this.activeIndex];
@@ -2522,15 +2594,10 @@ export class GameEngine {
           isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
         );
 
-        if (event === 'domino' || event === 'autopilot' || (event === 'wall' && this.isHolding)) {
+        if (event === 'domino' || event === 'autopilot' ||
+          (event === 'wall' && !onPerkSlab && this.isHolding)) {
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
-          if (event === 'autopilot') {
-            if (this.elapsed >= this.nextAutoBreachAt && this.towerEvent && this.depth < this.towerEvent.endDepth) {
-              this.nextAutoBreachAt = this.elapsed + 0.28;
-              this.shatterExtraLayers(1, true);
-              this.applyComboImpact();
-            }
-          } else {
+          if (event !== 'autopilot') {
             this.finishTowerEvent(true);
             this.shatterExtraLayers(event === 'wall' ? 6 : TOWER_EVENTS.domino.layers, true);
             this.sound.playStarHit();
@@ -2737,6 +2804,7 @@ export class GameEngine {
       ghostDepth: this.getBlitzGhostDepth(),
       ghostLabel: this.sharedGhost ? '好友游标' : '个人最佳游标',
       towerEventId: this.towerEvent?.id,
+      collapseFront: this.mode === 'collapse' ? this.collapseFront : undefined,
       hitstopProgress: this.phase === 'HITSTOP' ? 1 - this.hitstopTimer / PHYSICS.HITSTOP_DURATION : 0,
       compactRendering: this.compactRendering,
       performanceMode: this.performanceMode,

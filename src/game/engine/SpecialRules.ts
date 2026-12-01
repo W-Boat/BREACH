@@ -8,6 +8,10 @@ export const SONAR_REVEAL_LAYERS = 5;
 export const HEAT_BONUS_THRESHOLD = 0.7;
 export const HEAT_BONUS_MULTIPLIER = 2.5;
 export const HEAT_LOCK_SECONDS = 1.2;
+export const COLLAPSE_MAX_LEAD = 6;
+export const COLLAPSE_ALERT_LEAD = 2.5;
+export const COLLAPSE_HIT_ADVANCE = 2;
+export const COLLAPSE_REPEL_CHAIN = 4;
 
 const DISTORTION_ORDER: readonly DistortionRule[] = ['normal', 'reverse', 'release', 'armor', 'gravity'];
 

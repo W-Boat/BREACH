@@ -703,6 +703,8 @@ export const SPECIAL_MODES: readonly (ModeMeta & { id: SpecialMode })[] = [
     ruleSummary: '凿穿本地百万层母塔。每万层记下尾刀者，每十万层解锁一款配色。' },
   { id: 'heat', name: '过热警戒', shortName: '过热警戒', subtitle: '温度控分',
     ruleSummary: '按住和破层都会升温。70% 起破层得分 ×2.5，满温会停砸并断连，松手可散热。' },
+  { id: 'collapse', name: '坍塌逃生', shortName: '坍塌逃生', subtitle: '向下逃生',
+    ruleSummary: '塌方线越追越快。每连破 4 层就能震退它，撞上斜纹会被反弹并让它逼近。' },
 ];
 
 export function isSpecialMode(mode: GameMode): mode is SpecialMode {

@@ -127,6 +127,7 @@ function createInitialProfile(): PlayerProfile {
         core: 0,
         community: 0,
         heat: 0,
+        collapse: 0,
       },
       dailyBestDate: today.iso,
       dailyBestDepth: 0,

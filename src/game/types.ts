@@ -2,7 +2,7 @@ import type { TowerEventId } from './engine/TowerEvents';
 
 export type SpecialMode =
   | 'bank' | 'resonance' | 'rhythm'
-  | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community' | 'heat';
+  | 'freeze' | 'needle' | 'distortion' | 'sonar' | 'core' | 'community' | 'heat' | 'collapse';
 export type DistortionRule = 'normal' | 'reverse' | 'release' | 'armor' | 'gravity';
 export type CorePhase = 'exposed' | 'warning' | 'counter';
 export type GameMode = 'daily' | 'endless' | 'blitz' | 'stage' | SpecialMode;
@@ -18,7 +18,8 @@ export type SpecialHud =
   | { mode: 'sonar'; remaining: number }
   | { mode: 'core'; hp: number; phase: CorePhase | null; defeated: number }
   | { mode: 'community'; dug: number }
-  | { mode: 'heat'; temperature: number; coolingLock: number };
+  | { mode: 'heat'; temperature: number; coolingLock: number }
+  | { mode: 'collapse'; gap: number; stunned: boolean };
 
 export type GamePhase =
   | 'READY'

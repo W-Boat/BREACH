@@ -536,7 +536,10 @@ export class TowerGenerator {
     const rule = mode === 'distortion' ? getDistortionRule(index) : 'normal';
     const coreDepth = mode === 'core' ? index % 18 : -1;
     const core = coreDepth === 15 ? 'head' : coreDepth > 15 ? 'body' : undefined;
-    const safeSpan = TWO_PI * (needle ? NEEDLE_SAFE_RATIO : core ? 0.19 + this.rng() * 0.08 : 0.68 + this.rng() * 0.16);
+    const escape = mode === 'collapse';
+    const runway = escape && index < 5;
+    const safeSpan = TWO_PI * (needle ? NEEDLE_SAFE_RATIO : core ? 0.19 + this.rng() * 0.08
+      : runway ? 0.9 : escape ? 0.65 + this.rng() * 0.13 : 0.68 + this.rng() * 0.16);
     const armor = Boolean(core) || rule === 'armor' || (index >= 3 &&
       ((mode === 'freeze' && this.rng() < 0.17) || (mode === 'sonar' && this.rng() < 0.12)));
     const segments: SlabSegment[] = [
@@ -552,11 +555,12 @@ export class TowerGenerator {
         { start: mid + 0.2, end: safeSpan, type: 'safe' }
       );
     }
-    const speed = (needle ? 1.9 + this.rng() * 0.6 : core ? 1 + this.rng() * 0.3 : 0.65 + this.rng() * 0.55) *
+    const speed = (needle ? 1.9 + this.rng() * 0.6 : core ? 1 + this.rng() * 0.3
+      : runway ? 0.45 : escape ? 0.9 + this.rng() * 0.6 : 0.65 + this.rng() * 0.55) *
       (this.rng() < 0.5 ? 1 : -1);
     const aim = rule === 'reverse'
       ? safeSpan + (TWO_PI - safeSpan) * 0.55
-      : safeSpan * (index === 0 || core ? 0.5 : 0.2 + this.rng() * 0.6);
+      : safeSpan * (index === 0 || core || runway ? 0.5 : 0.2 + this.rng() * 0.6);
     return {
       index, core, angle: normalizeAngle(-aim), baseSpeed: speed, currentVel: speed,
       modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0, segments,

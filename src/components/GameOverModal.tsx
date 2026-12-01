@@ -273,6 +273,9 @@ export function GameOverModal({
               <span className="text-[var(--muted)]">全服今日通关率 {summary.dailyClearRate == null ? '待同步' : `${(summary.dailyClearRate * 100).toFixed(1)}%`}</span>
             </div>
           )}
+          {summary.mode === 'collapse' && (
+            <p className="mt-3 text-sm font-bold text-[var(--muted)]">塌方线追上了你</p>
+          )}
           {summary.nearMissSeconds !== undefined && (
             <p className="mt-4 rounded-lg border border-[var(--hazard)] px-2.5 py-2 text-xs font-black text-[var(--fg)]">
               极度惜败 · 仅差 {summary.nearMissSeconds.toFixed(2)} 秒穿过缝隙

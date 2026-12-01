@@ -13,7 +13,7 @@ import type {
   SlabSegment,
   TowerStyleId,
 } from '../types';
-import { SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME } from './SpecialRules';
+import { COLLAPSE_ALERT_LEAD, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME } from './SpecialRules';
 import { getEffectiveSegments } from './TowerGenerator';
 
 export interface ShardParticle {
@@ -87,6 +87,7 @@ export interface RenderState {
   ghostDepth?: number;
   ghostLabel?: string;
   towerEventId?: TowerEventId;
+  collapseFront?: number;
   hitstopProgress?: number;
   compactRendering?: boolean;
   performanceMode?: boolean;
@@ -445,6 +446,34 @@ export class CanvasRenderer {
       );
     }
     ctx.globalAlpha = 1;
+    if (s.collapseFront !== undefined) {
+      const frontY = surfaceY + s.collapseFront * PHYSICS.SLAB_PITCH - s.camY;
+      if (frontY > 0) {
+        const close = s.depth - s.collapseFront <= COLLAPSE_ALERT_LEAD;
+        ctx.save();
+        ctx.fillStyle = hazardColor;
+        ctx.globalAlpha = close ? 0.14 : 0.065;
+        ctx.fillRect(0, 0, vw, frontY);
+        ctx.strokeStyle = hazardColor;
+        ctx.globalAlpha = close ? 1 : 0.64;
+        ctx.lineWidth = close ? 2 : 1.5;
+        ctx.setLineDash([8, 5]);
+        ctx.beginPath();
+        ctx.moveTo(0, frontY);
+        ctx.lineTo(vw, frontY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(9, frontY - 3);
+        ctx.lineTo(17, frontY + 5);
+        ctx.lineTo(25, frontY - 3);
+        ctx.moveTo(vw - 25, frontY - 3);
+        ctx.lineTo(vw - 17, frontY + 5);
+        ctx.lineTo(vw - 9, frontY - 3);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
     if (s.sonarTimeLeft > 0) {
       const traveled = Math.min(1, (1 - s.sonarTimeLeft / SONAR_REVEAL_TIME) * 3);
       const origin = s.fogThrough - SONAR_REVEAL_LAYERS;

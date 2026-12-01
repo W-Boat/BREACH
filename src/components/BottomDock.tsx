@@ -42,6 +42,7 @@ function getReadyPrompt(hud: EngineHudSnapshot): string {
     case 'core': return '先破 15 层，找到核心';
     case 'community': return '破一层，母塔就少一层';
     case 'heat': return '长按升温，松手散热';
+    case 'collapse': return '第一击开始追赶，连破甩开塌方线';
     default: return '轻点破一层，长按连续破层';
   }
 }

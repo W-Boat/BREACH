@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DISTORTION_LABELS, HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD } from '../game/engine/SpecialRules';
+import { COLLAPSE_ALERT_LEAD, COLLAPSE_MAX_LEAD, DISTORTION_LABELS, HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD } from '../game/engine/SpecialRules';
 import { SHARED_TOWER_DEPTH } from '../game/services/SharedTower';
 import { getDifficultyProfile, isSpecialMode, MODE_LIST, RESONANCE_COLORS, RUN_PERKS } from '../game/config';
 import { getTodayInfo } from '../game/prng';
@@ -574,6 +574,18 @@ export function TopHud({
                 <span className="whitespace-nowrap">
                   {heat.coolingLock > 0 ? `散热 ${(Math.ceil(heat.coolingLock * 10) / 10).toFixed(1)} 秒`
                     : `温度 ${heatPercent}%${heat.temperature >= HEAT_BONUS_THRESHOLD ? ` · ×${HEAT_BONUS_MULTIPLIER}` : ''}`}
+                </span>
+              </>
+            )}
+            {hud.special.mode === 'collapse' && (
+              <>
+                <span role="progressbar" aria-label="与塌方线的距离" aria-valuemax={COLLAPSE_MAX_LEAD}
+                  aria-valuenow={Number(hud.special.gap.toFixed(1))} className="h-2 w-14 overflow-hidden rounded-full bg-[var(--surface-subtle)] sm:w-20">
+                  <span className={`block h-full rounded-full transition-[width] duration-100 ${hud.special.gap <= COLLAPSE_ALERT_LEAD ? 'bg-red-600' : 'bg-[var(--fg)]'}`}
+                    style={{ width: `${hud.special.gap / COLLAPSE_MAX_LEAD * 100}%` }} />
+                </span>
+                <span className="shrink-0 whitespace-nowrap">
+                  {hud.special.stunned ? '回弹' : '距塌方'} {hud.special.gap.toFixed(1)} 层
                 </span>
               </>
             )}
