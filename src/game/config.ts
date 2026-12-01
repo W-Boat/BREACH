@@ -37,7 +37,6 @@ export const PHYSICS = {
   BLITZ_STUN_SEC: 0.8,
   SLOWMO_DURATION: 1.45,
   SLOWMO_FACTOR: 0.42,
-  NEAR_MISS_FOR_SHIELD: 3,
   REVIVE_COST: 35,
 } as const;
 
@@ -590,8 +589,8 @@ export const RUN_PERKS: RunPerkDef[] = [
   },
   {
     id: 'aegis_loop',
-    name: '偏折护盾',
-    desc: '立即获得 1 层偏折护盾，且每 2 次擦边即可重新凝聚',
+    name: '护盾余波',
+    desc: '护盾挡住撞击后，多保护你 0.7 秒。',
     tag: '容错',
     tier: 'core',
   },

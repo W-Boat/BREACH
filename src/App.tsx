@@ -6,6 +6,7 @@ import { PerkSideLegend } from './components/PerkSideLegend';
 import { SecondaryHub } from './components/SecondaryHub';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
+import { DefenseHud } from './components/DefenseHud';
 import { TowerEventBanner } from './components/TowerEventBanner';
 import { SoundEngine } from './game/audio/SoundEngine';
 import {
@@ -65,9 +66,12 @@ const INITIAL_HUD: EngineHudSnapshot = {
   isOverdrive: false,
   overdriveCharge: 0,
   overdriveTimer: 0,
+  overdriveDuration: 0,
+  overdriveLayersRemaining: 0,
+  overdriveLayerLimit: 0,
   overdriveCooldown: 0,
   shieldCharges: 0,
-  nearMissForShield: 0,
+  timedShieldRemaining: 0,
   slowMoTimer: 0,
   blitzTimeLeft: 60,
   waveBanner: null,
@@ -764,6 +768,8 @@ export default function App() {
         }}
         onContextMenu={(e) => e.preventDefault()}
       />
+
+      <DefenseHud hud={hud} visible={!modalOpen && hud.phase === 'PLAYING'} />
 
       {/* 高连击（>10）屏幕边缘微震动与缩放节奏光效层 */}
       <ComboFeedbackLayer

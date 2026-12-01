@@ -21,6 +21,7 @@ const STEPS = [
   ['RELEASE_DODGE'],
   ['PERK_LAYER'],
   ['TOWER_EVENT', 'EVENT_COMPLETE'],
+  ['SUPPLY', 'FEVER'],
   ['PERFORMANCE'],
 ] as const;
 const HEADER_BUTTON = 'flex min-h-10 cursor-pointer items-center rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-sm font-bold whitespace-nowrap hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] sm:px-3.5';
@@ -133,6 +134,21 @@ export function TutorialOverlay({
               className={`${STEP_BUTTON} border-[var(--inv-bg)] bg-[var(--inv-bg)] text-[var(--inv-fg)]`}>
               继续
             </button>
+          </>
+        )}
+
+        {step === 'SUPPLY' && (
+          <>
+            <h2 id="tutorial-step-title" className={TITLE}>{hud.shieldCharges > 0 ? '护盾到手，再点下潜' : '轻点护盾块，拿到护盾'}</h2>
+            <p className="text-base font-bold">第一下拿盾，第二下破层。每枚盾挡一次致命撞击。</p>
+          </>
+        )}
+
+        {step === 'FEVER' && (
+          <>
+            <h2 id="tutorial-step-title" className={TITLE}>{hud.isOverdrive ? '狂热开启，穿过斜纹' : '按住连破，充满狂热'}</h2>
+            <p className="text-base font-bold">{hud.isOverdrive ? '斜纹和铁甲都能穿，基础层分由 10 升到 18。' : '充满自动触发。右上角显示还能贯穿几层、剩多少时间。'}</p>
+            {!hud.isOverdrive && <progress className="h-2 w-24 accent-[var(--fg)]" aria-label="狂热充能" value={hud.overdriveCharge} max={1} />}
           </>
         )}
 

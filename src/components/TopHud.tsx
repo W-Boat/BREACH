@@ -215,15 +215,6 @@ export function TopHud({
   const mergedBuffChips: FixedBuffChip[] = [];
 
   if (hud.hasStartedAction) {
-    if (hud.isOverdrive) {
-      mergedBuffChips.push({
-        id: 'overdrive',
-        label: clampChipText(`狂热${hud.overdriveTimer.toFixed(1)}s`, 5.0),
-        fullLabel: `狂热穿透 · 剩余 ${hud.overdriveTimer.toFixed(2)}s`,
-        detail: '无视斜纹极速贯通并获双倍得分',
-        emphasis: true,
-      });
-    }
     if (hud.combo >= 2) {
       mergedBuffChips.push({
         id: 'combo',
@@ -244,15 +235,6 @@ export function TopHud({
         label: clampChipText(`子弹${hud.slowMoTimer.toFixed(1)}s`, 5.0),
         fullLabel: `子弹时间 · 剩余 ${hud.slowMoTimer.toFixed(2)}s`,
         detail: '全场塔层旋转大幅减速，便于精准卡位',
-        emphasis: true,
-      });
-    }
-    if (hud.shieldCharges > 0) {
-      mergedBuffChips.push({
-        id: 'shield',
-        label: `护盾×${hud.shieldCharges}`,
-        fullLabel: `偏折护盾 ×${hud.shieldCharges}`,
-        detail: '撞击斜纹时自动弹开免死并获得短暂无敌',
         emphasis: true,
       });
     }
@@ -740,13 +722,6 @@ export function TopHud({
             </div>
           )}
 
-          {hud.isOverdrive && (
-            <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--inv-bg)] px-4 py-1 text-xs font-bold tracking-[0.08em] text-[var(--inv-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.2)]">
-              <span>狂热穿透</span>
-              <span className="font-mono-num">{hud.overdriveTimer.toFixed(2)}s</span>
-            </div>
-          )}
-
           {showOverdriveMeter && (
             <div className="flex items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface)]/92 px-3 py-1 text-[11px] font-bold text-[var(--fg)] shadow-[0_4px_14px_rgba(10,10,10,0.06)] backdrop-blur-sm">
               <span className="text-[10px] text-[var(--muted)]">狂热</span>
@@ -763,12 +738,6 @@ export function TopHud({
             <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3.5 py-1 text-xs font-bold text-[var(--fg)] shadow-[0_6px_18px_rgba(10,10,10,0.08)]">
               <span>子弹时间</span>
               <span className="font-mono-num">{hud.slowMoTimer.toFixed(2)}s</span>
-            </div>
-          )}
-
-          {hud.shieldCharges > 0 && (
-            <div className="animate-status-pop rounded-full border border-[var(--border)] bg-[var(--inv-bg)] px-3 py-1 text-xs font-bold text-[var(--inv-fg)]">
-              偏折护盾 ×{hud.shieldCharges}
             </div>
           )}
 

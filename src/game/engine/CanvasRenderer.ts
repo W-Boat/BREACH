@@ -1254,6 +1254,30 @@ export class CanvasRenderer {
     ctx.lineWidth = isTopActive ? 2 : 1.4;
     ctx.strokeRect(cx - halfW, y, halfW * 2, h);
 
+    if (slab.shieldPickup && !details.distant) {
+      ctx.save();
+      const timed = slab.shieldPickup === 'timed';
+      ctx.fillStyle = fgColor;
+      ctx.fillRect(cx - 38, y + 1, 76, h - 2);
+      const midY = y + h / 2;
+      ctx.strokeStyle = bgColor;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 27, midY - 4.5);
+      ctx.lineTo(cx - 18, midY - 4.5);
+      ctx.lineTo(cx - 18, midY + 1);
+      ctx.lineTo(cx - 22.5, midY + 5);
+      ctx.lineTo(cx - 27, midY + 1);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = bgColor;
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText(timed ? '限时盾' : '护盾', cx - 12, midY);
+      ctx.restore();
+    }
+
     if (details.distant) return;
     ctx.globalAlpha = 0.24;
     ctx.beginPath();

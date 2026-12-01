@@ -7,6 +7,7 @@ import {
 } from './SpecialRules';
 import { chooseTowerEvent, eventSlab, TOWER_EVENTS, TRIAL_SAFE_EVENTS, type ActiveTowerEvent, type TowerEventId } from './TowerEvents';
 import { TUTORIAL_GATE_INDEX, TUTORIAL_GATE_OPEN_ANGLE, TUTORIAL_RELEASE_WINDOW } from './TutorialRules';
+import { MAX_SHIELD_CHARGES, TIMED_SHIELD_SECONDS } from './ShieldRules';
 import { BLITZ_TRACE_LENGTH } from '../services/BlitzGhost';
 import {
   BANK_DURATION,
@@ -172,7 +173,6 @@ export class GameEngine {
   private combo = 0;
   private maxCombo = 0;
   private nearMissCount = 0;
-  private nearMissForShield = 0;
   private overdriveCount = 0;
   private starCount = 0;
   private critCount = 0;
@@ -192,8 +192,12 @@ export class GameEngine {
   private overdriveCharge = 0;
   private isOverdrive = false;
   private overdriveTimer = 0;
+  private overdriveDuration = 0;
+  private overdriveLayersRemaining = 0;
+  private overdriveLayerLimit = 0;
   private overdriveCooldown = 0;
   private shieldCharges = 0;
+  private timedShieldRemaining = 0;
   private slowMoTimer = 0;
   private slowMoAge = 0;
   private microFreezeTimer = 0; // 穿针引线/重砸爽感极短顿帧
@@ -496,13 +500,13 @@ export class GameEngine {
   }
 
   private get tutorialRequiresTap(): boolean {
-    return this.tutorialStep === 'TAP_SMASH' || this.tutorialStep === 'TOWER_EVENT' ||
+    return this.tutorialStep === 'TAP_SMASH' || this.tutorialStep === 'TOWER_EVENT' || this.tutorialStep === 'SUPPLY' ||
       (this.tutorialStep === 'RELEASE_DODGE' && this.tutorialGate === 'safe');
   }
 
   public showTutorialPerformancePrompt(): void {
     if (this.tutorialStep !== 'EVENT_COMPLETE') return;
-    this.tutorialStep = 'PERFORMANCE';
+    this.tutorialStep = 'SUPPLY';
     this.emitHud(true);
   }
 
@@ -621,7 +625,6 @@ export class GameEngine {
     this.combo = 0;
     this.maxCombo = 0;
     this.nearMissCount = 0;
-    this.nearMissForShield = 0;
     this.overdriveCount = 0;
     this.starCount = 0;
     this.critCount = 0;
@@ -637,8 +640,12 @@ export class GameEngine {
     this.overdriveCharge = 0;
     this.isOverdrive = false;
     this.overdriveTimer = 0;
+    this.overdriveDuration = 0;
+    this.overdriveLayersRemaining = 0;
+    this.overdriveLayerLimit = 0;
     this.overdriveCooldown = 0;
     this.shieldCharges = 0;
+    this.timedShieldRemaining = 0;
     this.slowMoTimer = 0;
     this.slowMoAge = 0;
     this.microFreezeTimer = 0;
@@ -704,9 +711,6 @@ export class GameEngine {
     if (this.phase !== 'PERK_SELECT') return;
     if (!this.activePerks.includes(perkId)) {
       this.activePerks.push(perkId);
-    }
-    if (perkId === 'aegis_loop') {
-      this.shieldCharges = Math.min(2, this.shieldCharges + 1);
     }
 
     const picked = RUN_PERKS.find((p) => p.id === perkId);
@@ -988,7 +992,7 @@ export class GameEngine {
     for (let k = 0; k < extraLayers; k++) {
       if (this.phase !== 'PLAYING' || this.towerEvent !== activeEvent) break;
       const nextSlab = this.slabs[this.activeIndex];
-      if (!nextSlab || this.isPerkSlab(nextSlab)) break;
+      if (!nextSlab || nextSlab.shieldPickup || this.isPerkSlab(nextSlab)) break;
       const nextHit = resolveImpactSegment(this.impactSlab(nextSlab), this.elapsed, edgeForgiveness);
       if (!this.isOverdrive && nextHit.type === 'hazard') break;
       this.smashActiveSlab(nextSlab, nextHit.type, false, false, nextHit.hp);
@@ -1069,9 +1073,12 @@ export class GameEngine {
       isOverdrive: this.isOverdrive,
       overdriveCharge: this.overdriveCharge,
       overdriveTimer: this.overdriveTimer,
+      overdriveDuration: this.overdriveDuration,
+      overdriveLayersRemaining: this.overdriveLayersRemaining,
+      overdriveLayerLimit: this.overdriveLayerLimit,
       overdriveCooldown: this.overdriveCooldown,
       shieldCharges: this.shieldCharges,
-      nearMissForShield: this.nearMissForShield,
+      timedShieldRemaining: this.timedShieldRemaining,
       slowMoTimer: this.slowMoTimer,
       blitzTimeLeft: this.blitzTimeLeft,
       waveBanner: this.waveBanner,
@@ -1253,7 +1260,7 @@ export class GameEngine {
     for (let k = 0; k < count; k++) {
       if (this.phase !== 'PLAYING') break;
       const slab = this.slabs[this.activeIndex];
-      if (!slab || (!throughPerks && (this.isPerkSlab(slab) || this.eventControlsBreach))) break;
+      if (!slab || slab.shieldPickup || (!throughPerks && (this.isPerkSlab(slab) || this.eventControlsBreach))) break;
       this.advanceDepth();
       this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
@@ -1261,6 +1268,7 @@ export class GameEngine {
       this.spawnRipple(slab.index * PHYSICS.SLAB_PITCH, this.getTowerW() * 0.54, 2.4, 'overdrive');
       this.activeIndex += 1;
       this.ensureSlabsAhead();
+      this.consumeOverdriveLayer();
       this.observeBlitzDepth();
       this.onEventLayerBroken(false);
       if (this.mode === 'daily' && this.depth >= DAILY_CLEAR_DEPTH) {
@@ -1291,15 +1299,53 @@ export class GameEngine {
     }
   }
 
+  private consumeOverdriveLayer(): void {
+    if (!this.isOverdrive) return;
+    this.overdriveLayersRemaining -= 1;
+    if (this.overdriveLayersRemaining === 0) this.endOverdrive();
+  }
+
+  private endOverdrive(): void {
+    this.isOverdrive = false;
+    this.overdriveTimer = 0;
+    this.overdriveLayersRemaining = 0;
+    this.overdriveCharge = 0;
+    if (this.tutorialStep === 'FEVER') this.tutorialStep = 'PERFORMANCE';
+    this.overdriveCooldown = getDifficultyProfile(this.difficulty).overdriveCooldown;
+    const wasHolding = this.isHolding;
+    this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.critStrike = null;
+    this.inputLockedUntilRelease = wasHolding; // 仅在当前正按住时拦截持续连按，已松手时绝不锁死下次按下！
+    this.combo = 0;
+    this.siphonComboAwarded = false;
+    if (this.hasPerk('phantom_step')) {
+      this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+    }
+    this.callbacks.onOverdriveChange(false);
+    this.sound.stopOverdriveDrone();
+
+    const bounceMult = this.hasPerk('overclock') ? 1.05 : 0.85;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * bounceMult;
+    this.platform.vibrate('light');
+    this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, 68, 2.2, 'overdrive');
+    this.emitHud(true);
+  }
+
   private triggerOverdrive(): void {
-    const baseDur = getDifficultyProfile(this.difficulty).overdriveDuration;
-    const duration = Math.max(
+    const difficulty = getDifficultyProfile(this.difficulty);
+    const baseDur = difficulty.overdriveDuration;
+    const duration = this.tutorialStep === 'FEVER' ? 2.5 : Math.max(
       0.7,
       this.hasPerk('greed_multiplier') ? baseDur - 0.22 : baseDur
     );
 
     this.isOverdrive = true;
     this.overdriveTimer = duration;
+    this.overdriveDuration = duration;
+    this.overdriveLayerLimit = this.tutorialStep === 'FEVER' ? 8 : 15 - difficulty.tierIndex;
+    this.overdriveLayersRemaining = this.overdriveLayerLimit;
+    if (this.tutorialStep === 'FEVER') this.microFreezeTimer = Math.max(this.microFreezeTimer, 0.38);
     this.overdriveCharge = 1;
     this.overdriveCount += 1;
     this.callbacks.onOverdriveChange(true);
@@ -1317,7 +1363,7 @@ export class GameEngine {
   }
 
   private addOverdriveCharge(amount: number, gravity = this.towerEvent?.id === 'gravity'): void {
-    if (this.isOverdrive || this.overdriveCooldown > 0 || this.tutorialStep !== 'OFF') return;
+    if (this.isOverdrive || this.overdriveCooldown > 0 || (this.tutorialStep !== 'OFF' && this.tutorialStep !== 'FEVER')) return;
     this.overdriveCharge = Math.min(1, this.overdriveCharge + amount * (gravity ? 2 : 1));
     if (this.overdriveCharge >= 0.999) {
       this.triggerOverdrive();
@@ -1360,10 +1406,8 @@ export class GameEngine {
       const scoreBonus = this.hasPerk('edge_dancer') ? 32 : 22;
       const earnedBonus = this.applyScoreMult(scoreBonus);
       const chargeBonus = this.hasPerk('edge_dancer') ? 0.25 : 0.14;
-      const shieldReq = this.hasPerk('aegis_loop') ? 2 : PHYSICS.NEAR_MISS_FOR_SHIELD;
 
       this.nearMissCount += 1;
-      this.nearMissForShield += 1;
       this.score += earnedBonus;
       this.nearMissCooldown = 0.38;
       this.nearMissFlash = 1.0;
@@ -1375,14 +1419,7 @@ export class GameEngine {
       const cx = this.vw * 0.5;
       const orbScreenY = this.getSurfaceY() + (this.orbY - this.camY);
 
-      if (this.nearMissForShield >= shieldReq && this.shieldCharges < 1) {
-        this.nearMissForShield = 0;
-        this.shieldCharges = 1;
-        this.sound.playShieldDeflect();
-        this.spawnFloatText('凝聚护盾', cx, orbScreenY - 38, true);
-      } else {
-        this.spawnFloatText(`刀尖擦边 +${earnedBonus}`, cx + 56, orbScreenY - 14, false);
-      }
+      this.spawnFloatText(`擦边 +${earnedBonus}`, cx + 56, orbScreenY - 14, false);
       this.spawnRipple(this.orbY, 54, 1.9, 'shield');
     }
   }
@@ -1409,9 +1446,6 @@ export class GameEngine {
     if (!chosen) return;
     if (!this.activePerks.includes(chosen.id)) {
       this.activePerks.push(chosen.id);
-    }
-    if (chosen.id === 'aegis_loop') {
-      this.shieldCharges = Math.min(2, this.shieldCharges + 1);
     }
     this.invulnTimer = Math.max(this.invulnTimer, 0.85);
     this.sound.playNewBest();
@@ -1579,10 +1613,11 @@ export class GameEngine {
     // 推进层数
     this.activeIndex += 1;
     this.ensureSlabsAhead();
+    this.consumeOverdriveLayer();
     this.observeBlitzDepth();
     this.onEventLayerBroken();
     if (this.phase !== 'PLAYING') return;
-    this.addOverdriveCharge(1 / reqCombo + bonusCharge, eventAtImpact === 'gravity');
+    this.addOverdriveCharge(1 / (this.tutorialStep === 'FEVER' ? 5 : reqCombo) + bonusCharge, eventAtImpact === 'gravity');
     if (this.phase !== 'PLAYING') return;
 
     // 穿针大师：额外贯穿 1 层
@@ -1632,6 +1667,8 @@ export class GameEngine {
       this.isHolding = false;
       this.pendingTapStrike = false;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
+    } else if (this.tutorialStep === 'SUPPLY') {
+      this.tutorialStep = 'FEVER';
     }
 
     // 首次特别简单的无尽热身模式：达到 500 分后自动停止，以最终停止分数锁定目标，不触发成就系统
@@ -1837,10 +1874,11 @@ export class GameEngine {
       this.smashedThisHold = 0;
       this.orbY = this.activeIndex * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.9;
-    } else if (id === 'dayoff' || (completed && id === 'overtime')) {
-      this.shieldCharges = Math.max(1, this.shieldCharges);
-      if (id === 'overtime') this.triggerOverdrive();
-      this.specialFeedback('护盾就绪');
+    } else if (id === 'dayoff') {
+      this.addOverdriveCharge(0.4);
+      this.specialFeedback('狂热充能 +40%');
+    } else if (completed && id === 'overtime') {
+      this.triggerOverdrive();
     } else if (completed && id === 'sleepy') {
       this.sleepyBonusUntil = this.depth + 5;
       this.specialFeedback('连击分翻倍 · 5 层');
@@ -2150,11 +2188,32 @@ export class GameEngine {
     }
   }
 
+  private openShieldPickup(slab: Slab): void {
+    const pickup = slab.shieldPickup;
+    slab.shieldPickup = undefined;
+    const full = this.shieldCharges >= MAX_SHIELD_CHARGES;
+    if (pickup === 'timed') this.timedShieldRemaining = TIMED_SHIELD_SECONDS;
+    else if (!full) this.shieldCharges += 1;
+    this.inputLockedUntilRelease = this.isHolding;
+    this.isHolding = false;
+    this.pendingTapStrike = false;
+    this.critStrike = null;
+    this.orbY = slab.index * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS;
+    this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.64;
+    this.combo = 0;
+    this.smashedThisHold = 0;
+    this.sound.playShieldDeflect();
+    this.platform.vibrate('medium');
+    this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, 64, 2.4, 'shield');
+    this.specialFeedback(pickup === 'timed' ? '限时盾 5 秒 · 再砸' : full ? '护盾已满 · 再砸' : '护盾 +1 · 再砸');
+    this.emitHud(true);
+  }
+
   private triggerFatalImpact(slab = this.slabs[this.activeIndex]): void {
     const wasHolding = this.isHolding;
 
     // 教学第 2 步误触斜纹：弹起提示松手
-    if (this.tutorialStep !== 'OFF') {
+    if (this.tutorialStep !== 'OFF' && this.shieldCharges === 0 && this.timedShieldRemaining === 0) {
       this.isHolding = false;
       this.inputLockedUntilRelease = wasHolding;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE;
@@ -2165,14 +2224,14 @@ export class GameEngine {
       return;
     }
 
-    // 偏折护盾救命（仅靠玩家擦边 3 次或芯片主动获取，绝不白送！）
-    if (this.shieldCharges > 0) {
-      this.shieldCharges -= 1;
+    if (this.timedShieldRemaining > 0 || this.shieldCharges > 0) {
+      if (this.timedShieldRemaining > 0) this.timedShieldRemaining = 0;
+      else this.shieldCharges -= 1;
       this.shieldSaves += 1;
       this.shieldDeflectedAt = this.elapsed;
       this.isHolding = false;
       this.inputLockedUntilRelease = wasHolding;
-      this.invulnTimer = 1.25;
+      this.invulnTimer = this.hasPerk('aegis_loop') ? 1.95 : 1.25;
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 1.08;
       this.sound.playShieldDeflect();
       this.platform.vibrate('medium');
@@ -2198,6 +2257,9 @@ export class GameEngine {
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.92;
       this.isOverdrive = true;
       this.overdriveTimer = 1.2;
+      this.overdriveDuration = 1.2;
+      this.overdriveLayerLimit = 10;
+      this.overdriveLayersRemaining = this.overdriveLayerLimit;
       this.overdriveCharge = 1;
       this.overdriveCount += 1;
       this.callbacks.onOverdriveChange(true);
@@ -2356,6 +2418,10 @@ export class GameEngine {
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     }
+    if (this.timedShieldRemaining > 0) {
+      this.timedShieldRemaining = Math.max(0, this.timedShieldRemaining - dt);
+      this.emitHud(this.timedShieldRemaining === 0);
+    }
     if (this.overdriveCooldown > 0) {
       this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
     }
@@ -2502,33 +2568,9 @@ export class GameEngine {
     // 狂热倒计时与强制安全起跳 + 冷却期（彻底杜绝一直按住无限狂热！）
     if (this.isOverdrive) {
       this.overdriveTimer -= dt;
-      if (this.overdriveTimer <= 0) {
-        this.isOverdrive = false;
-        this.overdriveTimer = 0;
-        this.overdriveCharge = 0;
-        this.overdriveCooldown = getDifficultyProfile(this.difficulty).overdriveCooldown;
-        const wasHolding = this.isHolding;
-        this.isHolding = false;
-        this.pendingTapStrike = false;
-        this.critStrike = null;
-        this.inputLockedUntilRelease = wasHolding; // 仅在当前正按住时拦截持续连按，已松手时绝不锁死下次按下！
-        this.combo = 0;
-        this.siphonComboAwarded = false;
-        if (this.hasPerk('phantom_step')) {
-          this.invulnTimer = Math.max(this.invulnTimer, 0.9);
-        }
-        this.callbacks.onOverdriveChange(false);
-        this.sound.stopOverdriveDrone();
-
-        const bounceMult = this.hasPerk('overclock') ? 1.05 : 0.85;
-        this.orbVy = -PHYSICS.BOUNCE_IMPULSE * bounceMult;
-        this.platform.vibrate('light');
-        this.spawnRipple(this.orbY + PHYSICS.ORB_RADIUS, 68, 2.2, 'overdrive');
-        this.emitHud(true);
-      } else {
-        this.emitHud();
-      }
-    } else if (!this.isHolding && this.overdriveCharge > 0) {
+      if (this.overdriveTimer <= 0) this.endOverdrive();
+      else this.emitHud();
+    } else if (!this.isHolding && this.overdriveCharge > 0 && this.tutorialStep !== 'FEVER') {
       this.overdriveCharge = Math.max(0, this.overdriveCharge - dt * 0.72);
     }
     if (this.slowMoTimer > 0) {
@@ -2593,6 +2635,11 @@ export class GameEngine {
           this.elapsed,
           isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
         );
+
+        if (activeSlab.shieldPickup) {
+          this.openShieldPickup(activeSlab);
+          return;
+        }
 
         if (event === 'domino' || event === 'autopilot' ||
           (event === 'wall' && !onPerkSlab && this.isHolding)) {

@@ -2,7 +2,7 @@ import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTH
 import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
 import { createPRNG, normalizeAngle } from '../prng';
 import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
-import { TUTORIAL_GATE_CLOSED_ANGLE, TUTORIAL_GATE_INDEX } from './TutorialRules';
+import { SHIELD_TUTORIAL_INDEX, TUTORIAL_GATE_CLOSED_ANGLE, TUTORIAL_GATE_INDEX } from './TutorialRules';
 
 type SetPieceKind =
   | 'phase-wall'       // 错位断层墙：上下层安全区错开 145°~215°，长按必撞斜纹！
@@ -101,6 +101,17 @@ export class TowerGenerator {
 
     if (isSpecialMode(this.mode)) {
       return this.buildSpecialSlab(i, this.mode);
+    }
+
+    const shieldInterval = [48, 40, 34, 28, 24][getDifficultyProfile(this.difficulty).tierIndex - 1];
+    if (i % (shieldInterval * 2) === shieldInterval - 1) {
+      const speed = this.runwaySpeedScale * Math.sign(this.runwayDrift);
+      return {
+        index: i, angle: 0, baseSpeed: speed, currentVel: speed,
+        modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0,
+        shieldPickup: Math.floor(i / shieldInterval) % 4 === 0 ? 'charge' : 'timed',
+        segments: [{ start: 0, end: TWO_PI, type: 'safe' }],
+      };
     }
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
@@ -215,14 +226,17 @@ export class TowerGenerator {
     const speed = i > TUTORIAL_GATE_INDEX ? 0.9 : 0;
     return {
       index: i,
-      angle: isGate ? TUTORIAL_GATE_CLOSED_ANGLE : normalizeAngle(-safeSpan / 2 + i * 0.042),
+      angle: isGate ? TUTORIAL_GATE_CLOSED_ANGLE : i === SHIELD_TUTORIAL_INDEX + 6 ? 0.8 : normalizeAngle(-safeSpan / 2 + i * 0.042),
       baseSpeed: speed,
       currentVel: speed,
       modType: 'steady',
       modPhase: 0,
       breatheAmp: 0,
       breatheSpeed: 0,
-      segments: [
+      shieldPickup: i === SHIELD_TUTORIAL_INDEX ? 'charge' : undefined,
+      segments: i >= SHIELD_TUTORIAL_INDEX && i < SHIELD_TUTORIAL_INDEX + 6
+        ? [{ start: 0, end: TWO_PI, type: 'safe' }]
+        : [
         { start: 0, end: safeSpan, type: 'safe' },
         { start: safeSpan, end: TWO_PI, type: 'hazard' },
       ],

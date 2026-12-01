@@ -31,7 +31,7 @@ export type GamePhase =
   | 'GAMEOVER';
 
 export type TutorialStep = 'OFF' | 'TAP_SMASH' | 'HOLD_SMASH' | 'RELEASE_DODGE' | 'PERK_LAYER' |
-  'TOWER_EVENT' | 'EVENT_COMPLETE' | 'PERFORMANCE';
+  'TOWER_EVENT' | 'EVENT_COMPLETE' | 'SUPPLY' | 'FEVER' | 'PERFORMANCE';
 export type TutorialGate = 'release' | 'turning' | 'safe';
 
 export type HapticMode = 'off' | 'normal' | 'strong';
@@ -70,6 +70,7 @@ export interface Slab {
   segments: SlabSegment[];
   waveTag?: string;
   perkChoices?: RunPerkDef[];
+  shieldPickup?: import('./engine/ShieldRules').ShieldPickup;
 }
 
 export type PerkId =
@@ -393,9 +394,12 @@ export interface EngineHudSnapshot {
   isOverdrive: boolean;
   overdriveCharge: number;
   overdriveTimer: number;
+  overdriveDuration: number;
+  overdriveLayersRemaining: number;
+  overdriveLayerLimit: number;
   overdriveCooldown: number;
   shieldCharges: number;
-  nearMissForShield: number;
+  timedShieldRemaining: number;
   slowMoTimer: number;
   blitzTimeLeft: number;
   waveBanner: string | null;
