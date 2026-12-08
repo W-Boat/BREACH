@@ -20,7 +20,7 @@ import { createLocalSharedTower, getSharedTowerThemes, SHARED_TOWER_DEPTH, type 
 import type { GameShareConfig, ShareUnlockQuote } from './GameShare';
 import { recordRankedResult } from './RankedResults';
 import { DEFAULT_KEYS, isGameplayKey } from '../controls';
-import { drawUnowned, PACK_THEMES } from './EquipmentPacks';
+import { drawUnowned, OWNABLE_CARDS, PACK_THEMES } from './EquipmentPacks';
 import { clampDifficulty, GENIUS_MIN, GENIUS_RUNS } from '../engine/TowerMechanics';
 import { parseBlitzTrace } from './BlitzGhost';
 import { getTodayInfo, getYesterdayIso } from '../prng';
@@ -534,10 +534,18 @@ export class ProgressionStore {
     }
   }
 
-  public async openEquipmentPack(count: 1 | 5) {
-    const open = () => {
+  public async withEquipmentCollection<T>(work: (profile: PlayerProfile) => T | Promise<T>): Promise<T> {
+    const apply = () => {
       const fresh = this.load();
       if (fresh.playerId === this.profile.playerId) this.profile = fresh;
+      return work(this.profile);
+    };
+    return typeof navigator !== 'undefined' && navigator.locks
+      ? navigator.locks.request('breach-equipment-packs', apply) : apply();
+  }
+
+  public openEquipmentPack(count: 1 | 5) {
+    return this.withEquipmentCollection(() => {
       const owned = new Set([...this.profile.unlockedSkins, ...this.profile.purchasedThemeIds]);
       const result = drawUnowned(owned, count, this.profile.crystals);
       if (!result) return undefined;
@@ -548,9 +556,22 @@ export class ProgressionStore {
       this.evaluateSkinCollectionAchievements();
       this.save();
       return result.picked;
-    };
-    return typeof navigator !== 'undefined' && navigator.locks
-      ? navigator.locks.request('breach-equipment-packs', open) : open();
+    });
+  }
+
+  public addOnlineEquipment(rewards: ReadonlyArray<{ kind: 'theme' | 'skin'; id: string }>) {
+    let changed = false;
+    for (const { id, kind } of rewards) {
+      if (!OWNABLE_CARDS.some(card => card.id === id && card.kind === kind)) continue;
+      const owned = kind === 'theme' ? this.profile.purchasedThemeIds : this.profile.unlockedSkins;
+      if (owned.includes(id)) continue;
+      owned.push(id);
+      changed = true;
+    }
+    if (changed) {
+      this.evaluateSkinCollectionAchievements();
+      this.save();
+    }
   }
 
   public getShareUnlockQuote(config: GameShareConfig): ShareUnlockQuote {

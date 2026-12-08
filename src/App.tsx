@@ -287,6 +287,10 @@ export default function App() {
   }, [services.store, services.platform]);
 
   useEffect(() => {
+    if (services.backend.isRemote) void services.backend.syncProfile(services.store.getProfile());
+  }, [services]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 

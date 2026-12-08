@@ -1,4 +1,4 @@
-import type { EquipmentBackend, EquipmentOpenReceipt, EquipmentOpenRequest } from './GameplayContract';
+import type { EquipmentBackend, EquipmentOpenReceipt, EquipmentOpenRequest, EquipmentWallet, GameAnnouncement } from './GameplayContract';
 import { getDifficultyProfile, getRankTitle } from '../config';
 import { createPRNG, getTodayInfo, hashString } from '../prng';
 import type {
@@ -10,6 +10,10 @@ import type {
 } from '../types';
 
 import { compareScores } from './RankedResults';
+import { OWNABLE_CARDS } from './EquipmentPacks';
+
+const ownedCards = (profile: PlayerProfile) => OWNABLE_CARDS.filter(({ id, kind }) =>
+  (kind === 'theme' ? profile.purchasedThemeIds : profile.unlockedSkins).includes(id)).map(({ id }) => id).join(',');
 
 const RIVAL_NAMES = [
   '白昼节拍',
@@ -135,26 +139,78 @@ export class LocalBackendAdapter implements BackendAdapter {
   }
 }
 
-/**
- * 远程服务端适配器骨架（待接入正式后端 API 或小游戏云函数时启用）
- */
 export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
-  public readonly modeLabel = '线上实时榜单';
+  public modeLabel = '线上实时榜单';
   public readonly isRemote = true;
   private readonly apiBase: string;
   private readonly fallback = new LocalBackendAdapter();
+  private readonly registration = new Map<string, Promise<string>>();
+  private pendingDailyScore: Promise<{ accepted: boolean }> | undefined;
 
   constructor(apiBase: string) {
     this.apiBase = apiBase.replace(/\/$/, '');
   }
 
-  public async openEquipmentPack(request: EquipmentOpenRequest): Promise<EquipmentOpenReceipt> {
+  private async getToken(playerId: string): Promise<string> {
+    const key = `breach-online-player:${playerId}`;
+    const readOrCreate = () => {
+      const previous = localStorage.getItem(key);
+      if (previous && /^[0-9a-f]{64}$/.test(previous)) return previous;
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(key, token);
+      return token;
+    };
+    return navigator.locks ? navigator.locks.request(key, readOrCreate) : readOrCreate();
+  }
+
+  private register(profile: PlayerProfile, force = false) {
+    const key = profile.playerId;
+    const previous = this.registration.get(key);
+    if (previous && !force) return previous;
+    const registration = (previous?.catch(() => undefined) ?? Promise.resolve()).then(async () => {
+      const token = await this.getToken(key);
+      const res = await fetch(`${this.apiBase}/profile/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ playerId: key, nickname: profile.nickname }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) throw Error('资料同步失败');
+      return token;
+    });
+    this.registration.set(key, registration);
+    void registration.catch(() => { if (this.registration.get(key) === registration) this.registration.delete(key); });
+    return registration;
+  }
+
+  public async fetchAnnouncements(signal?: AbortSignal): Promise<GameAnnouncement[]> {
+    const response = await fetch(`${this.apiBase}/announcements`, { signal });
+    if (!response.ok) throw Error('公告暂不可用');
+    return response.json();
+  }
+
+  public async fetchEquipmentWallet(profile: PlayerProfile): Promise<EquipmentWallet> {
+    const token = await this.register(profile);
+    const query = new URLSearchParams({ collection: ownedCards(profile) });
+    const response = await fetch(`${this.apiBase}/equipment/wallet?${query}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw Error('联机卡池暂不可用');
+    return response.json();
+  }
+
+  public async openEquipmentPack(request: EquipmentOpenRequest, profile: PlayerProfile): Promise<EquipmentOpenReceipt> {
+    const token = await this.register(profile);
     const response = await fetch(`${this.apiBase}/equipment/packs/open`, {
       method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': request.requestId },
-      body: JSON.stringify(request),
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': request.requestId, Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...request, collection: ownedCards(profile) }),
+      signal: AbortSignal.timeout(7000),
     });
-    if (!response.ok) throw Error(`卡包请求失败（${response.status}）`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined);
+      throw Object.assign(new Error(typeof body?.message === 'string' ? body.message : '卡包请求失败'), { status: response.status });
+    }
     const receipt = await response.json() as EquipmentOpenReceipt;
     if (receipt.requestId !== request.requestId || !Number.isSafeInteger(receipt.balance) ||
       receipt.balance < 0 || !Number.isSafeInteger(receipt.cost) || receipt.cost <= 0 ||
@@ -168,8 +224,9 @@ export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
 
   public async fetchDailyClearRate(date: string, target: number): Promise<number | null> {
     try {
+      await this.pendingDailyScore;
       const query = new URLSearchParams({ date, target: String(target) });
-      const response = await fetch(`${this.apiBase}/leaderboard/daily-clear-rate?${query}`);
+      const response = await fetch(`${this.apiBase}/leaderboard/daily-clear-rate?${query}`, { signal: AbortSignal.timeout(5000) });
       if (!response.ok) return null;
       const { rate } = await response.json() as { rate?: number };
       return typeof rate === 'number' && rate >= 0 && rate <= 1 ? rate : null;
@@ -186,22 +243,37 @@ export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
     try {
       const params = new URLSearchParams({ mode });
       if (difficulty !== undefined) params.set('difficulty', String(difficulty));
-      const res = await fetch(`${this.apiBase}/leaderboard?${params}`);
+      const token = await this.getToken(profile.playerId).catch(() => null);
+      const res = await fetch(`${this.apiBase}/leaderboard?${params}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal: AbortSignal.timeout(5000),
+      });
       if (!res.ok) throw new Error('Network error');
       const data = (await res.json()) as LeaderboardEntry[];
+      if (!Array.isArray(data)) throw Error('榜单无效');
+      this.modeLabel = '线上实时榜单';
       return data.filter((entry) => difficulty === undefined || entry.difficulty === difficulty)
-        .sort(compareScores).map((entry, index) => ({ ...entry, rank: index + 1 }));
+        .sort((a, b) => a.rank - b.rank);
     } catch {
+      this.modeLabel = this.fallback.modeLabel;
       return this.fallback.fetchLeaderboard(mode, profile, difficulty);
     }
   }
 
-  public async submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }> {
+  public submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }> {
+    const request = this.sendRunScore(run, profile);
+    if (run.mode === 'daily') this.pendingDailyScore = request;
+    return request;
+  }
+
+  private async sendRunScore(run: RunRecord, profile: PlayerProfile) {
     try {
+      const token = await this.register(profile);
       const res = await fetch(`${this.apiBase}/scores`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId: profile.playerId, nickname: profile.nickname, run }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ run }),
+        signal: AbortSignal.timeout(5000),
       });
       return { accepted: res.ok };
     } catch {
@@ -211,12 +283,7 @@ export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
 
   public async syncProfile(profile: PlayerProfile): Promise<{ syncedAt: number; status: 'local' | 'synced' }> {
     try {
-      const res = await fetch(`${this.apiBase}/profile/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(profile),
-      });
-      if (!res.ok) throw new Error('Sync failed');
+      await this.register(profile, true);
       return { syncedAt: Date.now(), status: 'synced' };
     } catch {
       return { syncedAt: Date.now(), status: 'local' };

@@ -1,4 +1,4 @@
-import type { GameplayRunMetadata } from './services/GameplayContract';
+import type { EquipmentBackend, EquipmentWallet, GameAnnouncement, GameplayRunMetadata } from './services/GameplayContract';
 import type { GeniusDrill, MechanicTile, StatusDuration } from './engine/TowerMechanics';
 import type { TowerEventId } from './engine/TowerEvents';
 
@@ -456,6 +456,9 @@ export interface BackendAdapter {
   readonly isRemote: boolean;
   fetchLeaderboard(mode: GameMode, profile: PlayerProfile, difficulty?: number): Promise<LeaderboardEntry[]>;
   fetchDailyClearRate?(date: string, target: number): Promise<number | null>;
+  fetchAnnouncements?(signal?: AbortSignal): Promise<GameAnnouncement[]>;
+  fetchEquipmentWallet?(profile: PlayerProfile): Promise<EquipmentWallet>;
+  openEquipmentPack?: EquipmentBackend['openEquipmentPack'];
   submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }>;
   syncProfile(profile: PlayerProfile): Promise<{ syncedAt: number; status: 'local' | 'synced' }>;
 }

@@ -29,6 +29,7 @@ import { PlayerIdentityEditor } from './PlayerIdentityEditor';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ShareConfigDrawer } from './ShareConfigDrawer';
 import { EquipmentPackDrawer } from './EquipmentPackDrawer';
+import type { GameAnnouncement } from '../game/services/GameplayContract';
 import { SkinsDrawer } from './SkinsDrawer';
 import { StatsDrawer } from './StatsDrawer';
 import { ThemeDrawer } from './ThemeDrawer';
@@ -164,6 +165,16 @@ export function SecondaryHub({
   const { orb, customOrbImage } = currentShare.appearance;
   const ballAvatar = { orb, image: customOrbImage, theme: effectiveTheme };
   const showIdentity = isMenu || (classic && activeTab === 'settings');
+  const [announcements, setAnnouncements] = useState<GameAnnouncement[]>([]);
+  useEffect(() => {
+    if (!showIdentity || !backend.fetchAnnouncements) return;
+    const request = new AbortController();
+    setAnnouncements([]);
+    void backend.fetchAnnouncements(request.signal).then((notices) => {
+      if (!request.signal.aborted && Array.isArray(notices)) setAnnouncements(notices);
+    }).catch(() => undefined);
+    return () => request.abort();
+  }, [showIdentity, backend]);
 
   return (
     <div
@@ -240,6 +251,17 @@ export function SecondaryHub({
                 </button>
               )}
             </div>
+          )}
+
+          {showIdentity && announcements.length > 0 && (
+            <section aria-label="游戏公告" className="mb-3 space-y-2">
+              {announcements.map(({ id, title, message }) => (
+                <details key={id} className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-sm">
+                  <summary className="cursor-pointer font-bold">{title}</summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed">{message}</p>
+                </details>
+              ))}
+            </section>
           )}
 
           {isMenu && (
@@ -343,7 +365,7 @@ export function SecondaryHub({
             />
           )}
 
-          {activeTab === 'packs' && <EquipmentPackDrawer profile={profile} store={store} />}
+          {activeTab === 'packs' && <EquipmentPackDrawer profile={profile} store={store} backend={backend} />}
           {(activeTab === 'themes' || activeTab === 'skins') && <button type="button" onClick={() => onChangeTab('packs')}
             className="arcade-key mb-3 min-h-11 px-3 text-sm font-black">碎晶卡池</button>}
           {activeTab === 'themes' && (

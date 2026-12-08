@@ -2,6 +2,8 @@ node_modules/
 build/
 dist/
 coverage/
+/.breach/
+/.npm-cache/
 .DS_Store
 *.log
 .env*

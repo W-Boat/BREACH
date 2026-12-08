@@ -21,5 +21,20 @@ export interface EquipmentOpenReceipt {
 }
 
 export interface EquipmentBackend {
-  openEquipmentPack(request: EquipmentOpenRequest): Promise<EquipmentOpenReceipt>;
+  openEquipmentPack(request: EquipmentOpenRequest, profile: import('../types').PlayerProfile): Promise<EquipmentOpenReceipt>;
+}
+
+export interface EquipmentWallet {
+  balance: number;
+  rewards: EquipmentOpenReceipt['rewards'];
+  available: Array<EquipmentOpenReceipt['rewards'][number] & { label: string }>;
+  unitCost: number;
+  enabled: boolean;
+}
+
+export interface GameAnnouncement {
+  id: number;
+  title: string;
+  message: string;
+  updated: number;
 }
