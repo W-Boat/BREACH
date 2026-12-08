@@ -1,9 +1,11 @@
 /** 为 5 档难度提供深浅背景皆高对比度且配色和谐的专属进度条强调色 */
 export function getTierAccentColor(
-  tier: 1 | 2 | 3 | 4 | 5,
+  tier: 1 | 2 | 3 | 4 | 5 | 6 | 7,
   isDark: boolean,
   softMode: boolean
 ): string {
+  if (tier === 6) return isDark ? '#C9ABF4' : '#7744A0';
+  if (tier === 7) return isDark ? '#F59BD2' : '#A32E72';
   if (softMode) {
     const softDark: Record<1 | 2 | 3 | 4 | 5, string> = {
       1: '#5AB394',

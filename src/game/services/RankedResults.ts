@@ -1,4 +1,5 @@
 import { getDifficultyProfile, isSpecialMode } from '../config';
+import { GENIUS_MAX } from '../engine/TowerMechanics';
 import { getTodayInfo } from '../prng';
 import type { RankedResult, RunRecord } from '../types';
 
@@ -16,7 +17,7 @@ function legacyScoreMultiplier(level: number): number {
 
 export function recordRankedResult(results: Record<string, RankedResult>, run: RunRecord, today: string, legacy = false): void {
   if (run.assisted || isSpecialMode(run.mode) || !Number.isInteger(run.difficulty) || run.difficulty === undefined ||
-    run.difficulty < 0 || run.difficulty > 100 || !Number.isFinite(run.score) || run.score <= 0) return;
+    run.difficulty < 0 || run.difficulty > (run.gameplay?.intensity === 'genius' ? GENIUS_MAX : 100) || !Number.isFinite(run.score) || run.score <= 0) return;
   const date = run.mode === 'daily' ? run.dailyDate ?? getTodayInfo(new Date(run.timestamp)).iso : '';
   if (date && date !== today) return;
   const result: RankedResult = {

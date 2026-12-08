@@ -1,6 +1,10 @@
+import { clampDifficulty, GENIUS_DRILLS, GENIUS_MAX, GENIUS_MIN, LEVEL_SIX, STRUCTURE_FIXTURES, TOWER_MECHANICS,
+  type ActiveMechanic, type MechanicTile, type StatusDuration, type StructureFixture, type TowerMechanic } from './TowerMechanics';
+import { GAMEPLAY_RULESET } from '../services/GameplayContract';
 import { SoundEngine } from '../audio/SoundEngine';
 import { INSCRIPTION_INTERVAL, SHARED_TOWER_DEPTH, THEME_MILESTONE, type SharedTowerSnapshot } from '../services/SharedTower';
 import {
+  PHRASE_BEATS, beatLength, getRhythmPhrase,
   BOSS_ARMOR, BOSS_THICKNESS, DISTORTION_LABELS, getBossPhase, getDistortionRule,
   COLLAPSE_HIT_ADVANCE, COLLAPSE_MAX_LEAD, COLLAPSE_REPEL_CHAIN,
   HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD, HEAT_LOCK_SECONDS, SONAR_REVEAL_LAYERS, SONAR_REVEAL_TIME,
@@ -14,7 +18,7 @@ import {
   DAILY_CLEAR_DEPTH,
   getDifficultyProfile,
   isSpecialMode,
-  RHYTHM_BEAT_SECONDS,
+
   RHYTHM_HIT_WINDOW,
   getStageConfig,
   isSkinAllowedInSoftMode,
@@ -22,7 +26,7 @@ import {
   RUN_PERKS,
   TWO_PI,
 } from '../config';
-import { getTodayInfo, hashString, normalizeAngle } from '../prng';
+import { createPRNG, getTodayInfo, hashString, normalizeAngle } from '../prng';
 import type { ProgressionStore } from '../services/ProgressionStore';
 import type {
   CorePhase,
@@ -61,6 +65,18 @@ import {
   resolveImpactSegment,
   TowerGenerator,
 } from './TowerGenerator';
+
+export interface MechanicSandbox {
+  seed: number;
+  difficulty: number;
+  gravity: number;
+  rotation: number;
+  density: number;
+  durationScale: number;
+  mode: GameMode;
+  event?: TowerEventId;
+  fixture?: TowerMechanic | StructureFixture | 'choice' | 'shield' | 'supply' | 'timedShield' | 'fever' | 'armor' | 'star' | 'gate' | 'gear';
+}
 
 export interface GameEngineCallbacks {
   onHudChange: (snapshot: EngineHudSnapshot) => void;
@@ -122,6 +138,19 @@ export class GameEngine {
   private tutorialReleaseTime = 0;
   private temperature = 0;
   private coolingLock = 0;
+  private runSeconds = 0;
+  private collapseHits = 0;
+  private collapseGrace = 0;
+  private geniusRun = false;
+  private geniusTraining = false;
+  private geniusDrill = 0;
+  private sandbox?: MechanicSandbox;
+  private deferredChoices: Slab[] = [];
+  private activeMechanics = new Map<TowerMechanic, ActiveMechanic>();
+  private orbAngle = 0;
+  private orbAngleVelocity = 0;
+  private boardTilt = 0;
+  private boardFlip = 0;
   private collapseFront = -COLLAPSE_MAX_LEAD;
   private isTutorialRun = false;
   private isPausedByModal = false;
@@ -263,7 +292,8 @@ export class GameEngine {
     sound: SoundEngine,
     platform: PlatformBridge,
     store: ProgressionStore,
-    callbacks: GameEngineCallbacks
+    callbacks: GameEngineCallbacks,
+    private readonly viewport?: HTMLElement,
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d', { alpha: false });
@@ -331,7 +361,7 @@ export class GameEngine {
     if (this.mode === 'resonance') return { mode: 'resonance', color: this.resonanceColor, chain: this.resonanceChain, lives: this.resonanceLives };
     if (this.mode === 'rhythm') return {
       mode: 'rhythm',
-      beat: (this.rhythmTime / RHYTHM_BEAT_SECONDS) % 1,
+      beat: this.rhythmTime % 1,
       pressure: this.rhythmPressure,
     };
   }
@@ -440,7 +470,7 @@ export class GameEngine {
   }
 
   public setDifficulty(level: number): void {
-    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    const clamped = clampDifficulty(level, this.store.getProfile().geniusEnabled);
     if (this.selectedDifficulty === clamped) return;
     this.selectedDifficulty = clamped;
     if (this.mode === 'stage') {
@@ -451,8 +481,8 @@ export class GameEngine {
   }
 
   public resize(): void {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = this.viewport ? Math.max(1, this.viewport.clientWidth) : window.innerWidth;
+    const height = this.viewport ? Math.max(1, this.viewport.clientHeight) : window.innerHeight;
     const mobile = window.matchMedia('(pointer: coarse)').matches;
     this.compactRendering = mobile && this.performanceMode;
     const pixelBudget = mobile ? 850_000 : 2_500_000;
@@ -500,7 +530,7 @@ export class GameEngine {
   }
 
   private get tutorialRequiresTap(): boolean {
-    return this.tutorialStep === 'TAP_SMASH' || this.tutorialStep === 'TOWER_EVENT' || this.tutorialStep === 'SUPPLY' ||
+    return this.tutorialStep === 'TAP_SMASH' || this.tutorialStep === 'PERK_LAYER' || this.tutorialStep === 'TOWER_EVENT' || this.tutorialStep === 'SUPPLY' ||
       (this.tutorialStep === 'RELEASE_DODGE' && this.tutorialGate === 'safe');
   }
 
@@ -526,15 +556,34 @@ export class GameEngine {
     this.startRun(this.mode, this.stageNumber, false);
   }
 
-  public startRun(mode: GameMode = this.mode, stageNumber?: number, asTutorial = false): void {
+  public startGeniusTraining(): void {
+    this.tutorialStep = 'OFF';
+    this.startRun('endless', 1, false, true);
+  }
+
+  public startSandbox(config: MechanicSandbox): void {
+    this.startRun(config.mode, 1, false, false, config);
+  }
+
+  public startRun(mode: GameMode = this.mode, stageNumber?: number, asTutorial = false, geniusTraining = false, sandbox?: MechanicSandbox): void {
+    const profile = this.store.getProfile();
+    this.geniusTraining = geniusTraining;
+    this.geniusDrill = 0;
+    this.sandbox = sandbox;
+    this.geniusRun = !asTutorial && mode !== 'daily' && (geniusTraining || profile.geniusEnabled === true || (sandbox?.difficulty ?? 0) >= LEVEL_SIX);
+    this.activeMechanics.clear();
+    this.deferredChoices.length = 0;
+    this.orbAngle = this.orbAngleVelocity = this.boardTilt = this.boardFlip = 0;
+    this.collapseHits = this.collapseGrace = this.runSeconds = 0;
     this.clearTowerEvent();
-    this.difficulty = this.selectedDifficulty;
+    this.difficulty = asTutorial || mode === 'daily' ? 25 : geniusTraining ? GENIUS_MAX : clampDifficulty(sandbox?.difficulty ?? this.selectedDifficulty, this.geniusRun);
+    if (mode === 'freeze' && !sandbox && this.difficulty < LEVEL_SIX) mode = 'endless';
     this.mode = mode;
     this.trialRule = undefined;
     if (mode === 'stage') {
       const profile = this.store.getProfile();
       this.stageNumber = stageNumber ?? profile.trialCleared + 1;
-      const cfg = getStageConfig(this.stageNumber);
+      const cfg = getStageConfig(this.stageNumber, this.difficulty >= LEVEL_SIX);
       this.trialRule = cfg.specialRule;
       this.stageTarget = cfg.targetDepth;
       this.stageName = `第 ${cfg.stage} 关 · ${cfg.name}`;
@@ -550,7 +599,7 @@ export class GameEngine {
     this.temperature = 0;
     this.coolingLock = 0;
     this.collapseFront = -COLLAPSE_MAX_LEAD;
-    this.assisted = !asTutorial && this.store.shouldAssistRun(mode, this.difficulty);
+    this.assisted = !asTutorial && !this.geniusRun && !sandbox && this.store.shouldAssistRun(mode, this.difficulty);
     this.hasTriggeredTowerEvent = false;
     this.frameDirty = true;
     this.sleepyDelay = 0;
@@ -579,7 +628,11 @@ export class GameEngine {
     this.passedBestLine = false;
 
     // 真高熵随机种子（无尽/极速每局截然不同；今日同图同日一致）
-    if (asTutorial) {
+    if (sandbox) {
+      this.runSeed = sandbox.seed;
+    } else if (geniusTraining) {
+      this.runSeed = 250107;
+    } else if (asTutorial) {
       this.runSeed = 20260888;
     } else if (mode === 'daily') {
       this.runSeed = hashString(`BREACH-DAILY-V4-${this.dailyDate}`);
@@ -597,11 +650,27 @@ export class GameEngine {
       this.stageNumber,
       asTutorial,
       this.difficulty,
-      this.assisted
+      this.assisted, this.geniusRun, sandbox?.density
     );
     this.slabs = [];
     for (let i = 0; i < 58; i++) {
       this.slabs.push(this.generator.nextSlab());
+    }
+
+    if (geniusTraining) {
+      for (let index = 0; index < 12; index++) {
+        const drill = GENIUS_DRILLS[Math.floor(index / 4)];
+        this.slabs[index] = this.generator.trainingSlab(index, index % 4 === 0 ? drill : 'supply');
+        if (index % 4 !== 0) this.slabs[index].supplyPerk = undefined;
+      }
+    } else if (sandbox?.fixture) {
+      const fixture = sandbox.fixture;
+      this.slabs[0] = this.generator.trainingSlab(0, fixture === 'timedShield' || fixture === 'fever' ? 'shield' : fixture);
+      if (fixture === 'timedShield') this.slabs[0].shieldPickup = 'timed';
+      if (fixture === 'fever') this.slabs[0].shieldPickup = undefined;
+      if (fixture === 'offset' || fixture === 'scissors' || fixture === 'breathing') {
+        for (let index = 1; index < 6; index++) this.slabs[index] = this.generator.trainingSlab(index, fixture);
+      }
     }
 
     this.phase = 'PLAYING';
@@ -668,6 +737,7 @@ export class GameEngine {
     this.resonanceChain = 0;
     this.resonanceLives = 3;
     this.rhythmTime = 0;
+    if (this.sandbox?.fixture === 'fever') this.overdriveCharge = .98;
     this.rhythmPressure = 0;
     this.nextBeatSound = 0;
     this.lastRotatedBeat = 0;
@@ -700,6 +770,7 @@ export class GameEngine {
     this.shards = [];
     this.ripples = [];
     this.floatTexts = [];
+    if (this.sandbox?.event) this.startTowerEvent(this.sandbox.event);
 
     this.emitHud(true);
   }
@@ -831,8 +902,8 @@ export class GameEngine {
         return;
       }
       if (this.mode === 'rhythm') {
-        const beat = Math.round(this.rhythmTime / RHYTHM_BEAT_SECONDS);
-        const error = Math.abs(this.rhythmTime - beat * RHYTHM_BEAT_SECONDS);
+        const beat = Math.round(this.rhythmTime);
+        const error = Math.abs(this.rhythmTime - beat) * beatLength(this.runSeed, Math.floor(this.rhythmTime));
         this.beatAtPress = error <= RHYTHM_HIT_WINDOW && beat > this.lastScoredBeat ? beat : -1;
         return;
       }
@@ -992,9 +1063,9 @@ export class GameEngine {
     for (let k = 0; k < extraLayers; k++) {
       if (this.phase !== 'PLAYING' || this.towerEvent !== activeEvent) break;
       const nextSlab = this.slabs[this.activeIndex];
-      if (!nextSlab || nextSlab.shieldPickup || this.isPerkSlab(nextSlab)) break;
-      const nextHit = resolveImpactSegment(this.impactSlab(nextSlab), this.elapsed, edgeForgiveness);
-      if (!this.isOverdrive && nextHit.type === 'hazard') break;
+      if (!nextSlab || nextSlab.shieldPickup || (this.isPerkSlab(nextSlab) && !this.deferChoice(nextSlab))) break;
+      const nextHit = resolveImpactSegment(this.impactSlab(nextSlab), this.elapsed, edgeForgiveness, this.orbAngle);
+      if (nextHit.type === 'spikes' || (!this.isOverdrive && nextHit.type === 'hazard')) break;
       this.smashActiveSlab(nextSlab, nextHit.type, false, false, nextHit.hp);
     }
   }
@@ -1002,6 +1073,29 @@ export class GameEngine {
   private get eventControlsBreach(): boolean {
     const event = this.towerEvent?.id;
     return event === 'autopilot' || event === 'domino' || event === 'wall' || event === 'reverse';
+  }
+
+  private deferChoice(slab: Slab): boolean {
+    if (!this.isOverdrive || this.tutorialStep !== 'OFF') return false;
+    this.deferredChoices.push({ ...slab });
+    slab.segments = [{ start: 0, end: TWO_PI, type: 'safe' }];
+    slab.perkChoices = undefined;
+    slab.waveTag = undefined;
+    return true;
+  }
+
+  private restoreChoices(): void {
+    let index = this.activeIndex + 1;
+    for (const pending of this.deferredChoices) {
+      while (this.slabs[index]?.shieldPickup || this.slabs[index]?.supplyPerk ||
+        this.slabs[index]?.mechanic || this.slabs[index]?.core || this.isPerkSlab(this.slabs[index])) index++;
+      this.ensureSlabsAhead();
+      const destination = this.slabs[index];
+      if (!destination) break;
+      Object.assign(destination, { ...pending, index: destination.index });
+      index += 2;
+    }
+    this.deferredChoices.length = 0;
   }
 
   private isPerkSlab(slab: Slab | undefined): boolean {
@@ -1013,10 +1107,13 @@ export class GameEngine {
     for (let i = this.activeIndex; i < end; i++) {
       const slab = this.slabs[i];
       if (this.isPerkSlab(slab) && !slab.perkChoices) {
-        const unowned = RUN_PERKS.filter((p) => !this.activePerks.includes(p.id));
-        const pool = unowned.length >= 3 ? [...unowned] : [...RUN_PERKS];
+        const eligible = RUN_PERKS.filter(perk => this.difficulty >= LEVEL_SIX ||
+          !['bullet_time', 'time_bank', 'gear_master'].includes(perk.id));
+        const unowned = eligible.filter(perk => !this.activePerks.includes(perk.id));
+        const pool = unowned.length >= 3 ? [...unowned] : [...eligible];
+        const random = createPRNG(hashString(`perks:${this.runSeed}:${slab.index}`));
         for (let k = pool.length - 1; k > 0; k--) {
-          const j = Math.floor(Math.random() * (k + 1));
+          const j = Math.floor(random() * (k + 1));
           [pool[k], pool[j]] = [pool[j], pool[k]];
         }
         slab.perkChoices = pool.slice(0, 3);
@@ -1029,13 +1126,14 @@ export class GameEngine {
     focusedIndex: number;
     distance: number;
   } {
+    if (this.isOverdrive) return { choices: [], focusedIndex: -1, distance: -1 };
     this.ensurePerkChoicesAssigned();
     const maxLookahead = Math.min(this.slabs.length - 1, this.activeIndex + 5);
     for (let i = this.activeIndex; i <= maxLookahead; i++) {
       const slab = this.slabs[i];
       if (this.isPerkSlab(slab) && slab.perkChoices) {
         const dist = i - this.activeIndex;
-        const seg = resolveImpactSegment(slab, this.elapsed);
+        const seg = resolveImpactSegment(slab, this.elapsed, 0, this.orbAngle);
         const focusedIndex =
           seg.type === 'perk_1'
             ? 0
@@ -1052,6 +1150,53 @@ export class GameEngine {
       }
     }
     return { choices: [], focusedIndex: -1, distance: -1 };
+  }
+
+  private getStatuses(): StatusDuration[] {
+    const list: StatusDuration[] = [];
+    const add = (id: string, name: string, mark: string, seconds: number, total = seconds) => {
+      if (seconds > 0) list.push({ id, name, mark, seconds, fraction: seconds / total });
+    };
+    if (this.isOverdrive) list.push({ id: 'fever', name: '超神', mark: 'ϟ', seconds: this.overdriveTimer,
+      layers: this.overdriveLayersRemaining, fraction: Math.min(this.overdriveLayersRemaining / this.overdriveLayerLimit, this.overdriveTimer / this.overdriveDuration) });
+    for (const [id, effect] of this.activeMechanics) {
+      const { name, mark } = TOWER_MECHANICS[id];
+      add(id, name, id === 'conveyor' && effect.direction < 0 ? '←' : mark, effect.remaining, effect.duration);
+    }
+    add('timedShield', '限时护盾', '◈', this.timedShieldRemaining, TIMED_SHIELD_SECONDS);
+    add('invulnerable', '伤害免疫', '◇', this.invulnTimer, 3);
+    add('slowMotion', '子弹时间', '◷', this.slowMoTimer, 1.6);
+    add('feverCooldown', '超神冷却', 'ϟ', this.overdriveCooldown, getDifficultyProfile(this.difficulty).overdriveCooldown);
+    add('collapseGrace', '脱险窗口', '⇢', this.collapseGrace, PHYSICS.BLITZ_STUN_SEC + .6);
+    add('stun', '撞击眩晕', '⊘', this.impactStun, PHYSICS.BLITZ_STUN_SEC);
+    add('cooling', '散热', '◷', this.coolingLock, HEAT_LOCK_SECONDS);
+    add('sonar', '声呐显影', '≋', this.sonarUntil - this.elapsed, SONAR_REVEAL_TIME);
+    if (this.mode === 'distortion') list.push({ id: 'mutatedRule', name: DISTORTION_LABELS[this.rule], mark: '↻', layers: 10 - this.depth % 10 });
+    if (this.mode === 'rhythm' && this.hasStartedAction) {
+      const beat = Math.floor(this.rhythmTime);
+      const offset = beat % PHRASE_BEATS;
+      if (offset >= PHRASE_BEATS - 2) {
+        const seconds = (1 - (this.rhythmTime % 1)) * beatLength(this.runSeed, beat) +
+          (offset === PHRASE_BEATS - 2 ? beatLength(this.runSeed, beat + 1) : 0);
+        add('phrase', '即将换拍', '♪', seconds, 1.35);
+      }
+    }
+    if (this.sleepyBonusUntil > this.depth) list.push({ id: 'comboBonus', name: '双倍连击', mark: '×', layers: this.sleepyBonusUntil - this.depth });
+    if (this.towerEvent && this.eventNotice) {
+      const event = this.towerEvent;
+      list.push({ id: 'event', name: this.eventNotice.title, mark: '!', seconds: event.time === null ? undefined : event.time,
+        layers: event.endDepth > this.depth ? event.endDepth - this.depth : undefined, fraction: this.eventNotice.progress });
+    }
+    if (this.mode === 'freeze' || this.trialRule === 'freeze') {
+      list.push({ id: 'timeRate', name: '时停规则', mark: 'Ⅱ', lasting: this.isHolding ? '松手减速' : '按下恢复' });
+    }
+    if (this.gearCount) list.push({ id: 'rotation', name: '齿轮旋向', mark: this.globalDir < 0 ? '↶' : '↷', lasting: '持续至再换向' });
+    if (this.shieldCharges) list.push({ id: 'shield', name: '护盾', mark: '⬡', hits: this.shieldCharges });
+    for (const perk of RUN_PERKS) {
+      if (!this.hasPerk(perk.id) || (perk.id === 'last_stand' && this.lastStandUsed)) continue;
+      list.push({ id: perk.id, name: perk.name, mark: '✚', hits: perk.id === 'last_stand' ? 1 : undefined, wholeRun: perk.id !== 'last_stand' });
+    }
+    return list;
   }
 
   public getHudSnapshot(): EngineHudSnapshot {
@@ -1080,6 +1225,9 @@ export class GameEngine {
       shieldCharges: this.shieldCharges,
       timedShieldRemaining: this.timedShieldRemaining,
       slowMoTimer: this.slowMoTimer,
+      statuses: this.getStatuses(),
+      genius: this.geniusRun,
+      geniusDrill: this.geniusTraining ? { id: GENIUS_DRILLS[this.geniusDrill], step: this.geniusDrill + 1, count: GENIUS_DRILLS.length } : undefined,
       blitzTimeLeft: this.blitzTimeLeft,
       waveBanner: this.waveBanner,
       towerEvent: this.eventNotice ?? undefined,
@@ -1260,7 +1408,9 @@ export class GameEngine {
     for (let k = 0; k < count; k++) {
       if (this.phase !== 'PLAYING') break;
       const slab = this.slabs[this.activeIndex];
-      if (!slab || slab.shieldPickup || (!throughPerks && (this.isPerkSlab(slab) || this.eventControlsBreach))) break;
+      if (!slab || slab.shieldPickup || (this.isPerkSlab(slab) && !this.deferChoice(slab) && !throughPerks) ||
+        (!throughPerks && this.eventControlsBreach)) break;
+      this.claimSupply(slab);
       this.advanceDepth();
       this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
@@ -1309,6 +1459,7 @@ export class GameEngine {
     this.isOverdrive = false;
     this.overdriveTimer = 0;
     this.overdriveLayersRemaining = 0;
+    this.restoreChoices();
     this.overdriveCharge = 0;
     if (this.tutorialStep === 'FEVER') this.tutorialStep = 'PERFORMANCE';
     this.overdriveCooldown = getDifficultyProfile(this.difficulty).overdriveCooldown;
@@ -1382,7 +1533,7 @@ export class GameEngine {
     const distToSlab = topY - (this.orbY + PHYSICS.ORB_RADIUS);
     if (distToSlab > 56) return;
 
-    let dangerImminent = resolveImpactSegment(slab, this.elapsed).type === 'hazard';
+    let dangerImminent = ['hazard', 'spikes'].includes(resolveImpactSegment(slab, this.elapsed, undefined, this.orbAngle).type);
     if (!dangerImminent) {
       const vel = slab.currentVel;
       const steps = this.hasPerk('edge_dancer')
@@ -1411,7 +1562,7 @@ export class GameEngine {
       this.score += earnedBonus;
       this.nearMissCooldown = 0.38;
       this.nearMissFlash = 1.0;
-      this.slowMoTimer = Math.max(this.slowMoTimer, 0.24); // 极爽微子弹时间！
+      if (this.difficulty >= LEVEL_SIX) this.slowMoTimer = Math.max(this.slowMoTimer, 0.24); // 极爽微子弹时间！
       this.addOverdriveCharge(chargeBonus);
       this.sound.playNearMiss();
       this.platform.vibrate('light');
@@ -1458,7 +1609,49 @@ export class GameEngine {
     );
   }
 
+  private claimSupply(slab: Slab): void {
+    if (!slab.supplyPerk) return;
+    const perk = RUN_PERKS.find(({ id }) => id === slab.supplyPerk);
+    if (!perk || this.hasPerk(perk.id)) return;
+    this.activePerks.push(perk.id);
+    this.sound.playNewBest();
+    this.specialFeedback(perk.name);
+  }
+
+  private beginMechanic(tile: MechanicTile): void {
+    const definition = TOWER_MECHANICS[tile.id];
+    if (!definition.seconds) return;
+    const duration = definition.seconds * (this.sandbox?.durationScale ?? 1);
+    this.activeMechanics.set(tile.id, { ...tile, remaining: duration, duration });
+    this.sound.playStarHit();
+    this.specialFeedback(definition.name);
+    this.emitHud(true);
+  }
+
+  private updateMechanic(dt: number): void {
+    let expired = false;
+    for (const [id, effect] of this.activeMechanics) {
+      effect.remaining = Math.max(0, effect.remaining - dt);
+      if (effect.remaining === 0) {
+        expired = true;
+        this.activeMechanics.delete(id);
+      }
+    }
+    const conveyor = this.activeMechanics.get('conveyor');
+    const ricochet = this.activeMechanics.get('ricochet');
+    const oscillation = ricochet ? Math.sin((ricochet.duration - ricochet.remaining) * 8) * .63 * ricochet.direction : 0;
+    const target = Math.max(-.65, Math.min(.65, (conveyor?.direction ?? 0) * .52 + oscillation));
+    this.orbAngleVelocity += ((target - this.orbAngle) * 86 - this.orbAngleVelocity * 14) * dt;
+    this.orbAngle = Math.max(-.69, Math.min(.69, this.orbAngle + this.orbAngleVelocity * dt));
+    const tilt = (this.activeMechanics.get('tilt')?.direction ?? 0) * .115;
+    this.boardTilt += (tilt - this.boardTilt) * (1 - Math.exp(-7 * dt));
+    const flipped = this.activeMechanics.has('invert') ? 1 : 0;
+    this.boardFlip += (flipped - this.boardFlip) * (1 - Math.exp(-12 * dt));
+    if (expired || this.activeMechanics.size) this.emitHud(expired);
+  }
+
   private smashActiveSlab(slab: Slab, hitType: SegmentType, isCrit: boolean, tap = false, armorHp?: number): void {
+    this.claimSupply(slab);
     const eventAtImpact = this.towerEvent?.id;
     let bonusCharge = 0;
     this.advanceDepth();
@@ -1502,19 +1695,19 @@ export class GameEngine {
       const slowDur = this.hasPerk('bullet_time')
         ? PHYSICS.SLOWMO_DURATION * 1.9
         : PHYSICS.SLOWMO_DURATION;
-      this.slowMoTimer = Math.max(this.slowMoTimer, slowDur);
+      if (this.difficulty >= LEVEL_SIX || this.sandbox) this.slowMoTimer = Math.max(this.slowMoTimer, slowDur);
       this.sound.playStarHit();
       if (this.hasPerk('crystal_siphon')) {
         this.store.grantBonusCrystals(2);
         this.spawnFloatText('星标虹吸 · +2 碎晶', cx, surfaceY - 40, true);
       } else {
-        this.spawnFloatText('刀尖星标 · 子弹时间', cx, surfaceY - 40, true);
+        this.spawnFloatText(this.difficulty >= LEVEL_SIX || this.sandbox ? '刀尖星标 · 子弹时间' : '击中星标 · 充能加速', cx, surfaceY - 40, true);
       }
       this.addOverdriveCharge(0.24);
     } else if (hitType === 'gate') {
       this.gateCount += 1;
       this.microFreezeTimer = 0.055;
-      if (this.hasPerk('bullet_time')) {
+      if (this.difficulty >= LEVEL_SIX && this.hasPerk('bullet_time')) {
         this.slowMoTimer = Math.max(this.slowMoTimer, PHYSICS.SLOWMO_DURATION * 1.2);
       }
       this.sound.playStarHit();
@@ -1529,7 +1722,7 @@ export class GameEngine {
     } else if (hitType === 'gear') {
       this.gearCount += 1;
       this.globalDir *= -1;
-      if (this.hasPerk('gear_master')) {
+      if (this.difficulty >= LEVEL_SIX && this.hasPerk('gear_master')) {
         this.slowMoTimer = Math.max(this.slowMoTimer, 0.9);
       }
       this.sound.playSlowMo();
@@ -1615,6 +1808,14 @@ export class GameEngine {
     this.ensureSlabsAhead();
     this.consumeOverdriveLayer();
     this.observeBlitzDepth();
+    if (slab.mechanic && hitType === 'safe') this.beginMechanic(slab.mechanic);
+    if (this.geniusTraining && this.depth >= 12) {
+      this.store.completeGeniusTraining();
+      this.startRun('endless');
+      this.callbacks.onToast?.('天才训练完成');
+      return;
+    }
+    if (this.geniusTraining) this.geniusDrill = Math.min(2, Math.floor(this.depth / 4));
     this.onEventLayerBroken();
     if (this.phase !== 'PLAYING') return;
     this.addOverdriveCharge(1 / (this.tutorialStep === 'FEVER' ? 5 : reqCombo) + bonusCharge, eventAtImpact === 'gravity');
@@ -1639,7 +1840,7 @@ export class GameEngine {
 
     // 时停蓄能：每砸穿 12 层自动开启 0.85 秒免费子弹时间
     if (
-      this.hasPerk('time_bank') &&
+      this.difficulty >= LEVEL_SIX && this.hasPerk('time_bank') &&
       this.depth > 0 &&
       this.depth % 12 === 0 &&
       this.tutorialStep === 'OFF'
@@ -1660,13 +1861,8 @@ export class GameEngine {
       this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.72;
     } else if (this.tutorialStep === 'RELEASE_DODGE' && slab.index === TUTORIAL_GATE_INDEX) {
       this.tutorialStep = 'PERK_LAYER';
-    } else if (this.tutorialStep === 'PERK_LAYER' && this.isPerkSlab(slab)) {
-      this.tutorialStep = 'TOWER_EVENT';
-      this.startTowerEvent('domino');
-      this.inputLockedUntilRelease = this.isHolding;
-      this.isHolding = false;
-      this.pendingTapStrike = false;
-      this.orbVy = -PHYSICS.BOUNCE_IMPULSE * 0.86;
+    } else if (this.tutorialStep === 'PERK_LAYER' && slab.supplyPerk) {
+      this.tutorialStep = 'SUPPLY';
     } else if (this.tutorialStep === 'SUPPLY') {
       this.tutorialStep = 'FEVER';
     }
@@ -1747,6 +1943,8 @@ export class GameEngine {
       perkCount: this.activePerks.length,
       prevBest: this.prevBestAtRunStart,
       reviveUsed: this.reviveUsed,
+      genius: this.geniusRun,
+      gameplay: this.getGameplayMetadata(),
     });
 
     this.emitHud(true);
@@ -1775,7 +1973,7 @@ export class GameEngine {
   }
 
   private onEventLayerBroken(allowRandomEvent = true): void {
-    if (!this.towerEventsEnabled) return;
+    if (!this.sandbox?.event && (!this.towerEventsEnabled || !this.geniusRun || this.difficulty < LEVEL_SIX || this.geniusTraining || this.sandbox || this.mode === 'daily')) return;
     const event = this.towerEvent;
     if (event?.id === 'drift') {
       for (const slab of this.slabs.slice(this.activeIndex, this.activeIndex + 30)) {
@@ -1785,11 +1983,10 @@ export class GameEngine {
     if (event && this.depth >= event.endDepth && event.id !== 'dayoff') {
       this.finishTowerEvent(true);
     }
-    if (this.hasTriggeredTowerEvent || this.isTutorialRun || isSpecialMode(this.mode) ||
-      this.depth < (this.mode === 'daily' ? 16 : 3)) return;
-    const guaranteed = this.assisted && this.depth === 8;
-    if (!guaranteed && (!allowRandomEvent || this.combo < 2 || (this.assisted && this.depth < 15))) return;
-    const choice = guaranteed ? 'domino' : chooseTowerEvent(this.runSeed, this.depth, this.trialRule ? TRIAL_SAFE_EVENTS : undefined);
+    if (this.sandbox || this.hasTriggeredTowerEvent || this.isTutorialRun || isSpecialMode(this.mode) ||
+      this.depth < 6) return;
+    if (!allowRandomEvent || this.combo < 2) return;
+    const choice = chooseTowerEvent(this.runSeed, this.depth, this.trialRule ? TRIAL_SAFE_EVENTS : undefined);
     if (choice) this.startTowerEvent(choice);
   }
 
@@ -2168,23 +2365,39 @@ export class GameEngine {
   }
 
   private updateRhythm(dt: number): void {
-    this.rhythmTime += dt;
-    const soundTime = this.nextBeatSound * RHYTHM_BEAT_SECONDS;
-    if (soundTime - this.rhythmTime <= 0.06) {
-      this.sound.playRhythmBeat(soundTime - this.rhythmTime, this.nextBeatSound % 2 === 0);
-      this.nextBeatSound += 1;
+    const previous = Math.floor(this.rhythmTime);
+    const duration = beatLength(this.runSeed, previous);
+    const untilBeat = (previous + 1 - this.rhythmTime) * duration;
+    this.rhythmTime = dt >= untilBeat
+      ? previous + 1 + (dt - untilBeat) / beatLength(this.runSeed, previous + 1)
+      : this.rhythmTime + dt / duration;
+    const beat = Math.floor(this.rhythmTime);
+    const phraseIndex = Math.floor(beat / PHRASE_BEATS);
+    const beatInPhrase = beat % PHRASE_BEATS;
+    if (this.nextBeatSound <= beat) {
+      const phrase = getRhythmPhrase(this.runSeed, phraseIndex);
+      this.sound.playRhythmBeat(0, phrase.accent.includes(beatInPhrase));
+      this.nextBeatSound = beat + 1;
     }
-    const beat = Math.floor(this.rhythmTime / RHYTHM_BEAT_SECONDS);
     if (beat > this.lastRotatedBeat) {
+      const refresh = Math.floor(this.lastRotatedBeat / PHRASE_BEATS) !== phraseIndex;
       this.lastRotatedBeat = beat;
-      for (let i = this.activeIndex; i < this.slabs.length; i++) {
-        this.slabs[i].angle = normalizeAngle(-TWO_PI * 0.84 * 0.35 + (beat % 18) * Math.PI / 9);
+      const { turn, lane } = getRhythmPhrase(this.runSeed, phraseIndex);
+      for (let i = this.activeIndex; i < Math.min(this.slabs.length, this.activeIndex + 30); i++) {
+        const slab = this.slabs[i];
+        if (refresh) {
+          const armor = slab.segments.find(part => part.type === 'armor');
+          const edge = TWO_PI * Math.min(.91, lane + Math.sin(i * 1.51 + phraseIndex) * .07);
+          slab.segments = [{ start: 0, end: edge, type: 'armor', hp: armor?.hp ?? 3 },
+            { start: edge, end: TWO_PI, type: 'hazard' }];
+        }
+        slab.angle = normalizeAngle(-(slab.segments[0]?.end ?? TWO_PI) * .5 + turn * (Math.sin(beatInPhrase * .97 + i * .38) * .78));
       }
     }
-    const checkedBeat = Math.floor((this.rhythmTime - 0.21) / RHYTHM_BEAT_SECONDS);
+    const checkedBeat = (this.rhythmTime % 1) * beatLength(this.runSeed, beat) >= .21 ? beat : beat - 1;
     if (checkedBeat > this.lastCheckedBeat) {
       this.lastCheckedBeat = checkedBeat;
-      if (this.lastScoredBeat < checkedBeat) this.rhythmPressure = Math.min(1, this.rhythmPressure + 0.065);
+      if (this.lastScoredBeat < checkedBeat) this.rhythmPressure = Math.min(1, this.rhythmPressure + .065);
     }
   }
 
@@ -2211,6 +2424,10 @@ export class GameEngine {
 
   private triggerFatalImpact(slab = this.slabs[this.activeIndex]): void {
     const wasHolding = this.isHolding;
+    if (this.sandbox && !this.shieldCharges && !this.timedShieldRemaining && this.mode !== 'blitz' && this.mode !== 'collapse') {
+      this.finishRunAsGameOver();
+      return;
+    }
 
     // 教学第 2 步误触斜纹：弹起提示松手
     if (this.tutorialStep !== 'OFF' && this.shieldCharges === 0 && this.timedShieldRemaining === 0) {
@@ -2289,8 +2506,13 @@ export class GameEngine {
 
     if (this.mode === 'blitz' || this.mode === 'collapse') {
       if (this.mode === 'collapse') {
-        this.collapseFront += COLLAPSE_HIT_ADVANCE;
-        if (this.finishCollapseIfCaught()) return;
+        this.collapseHits++;
+        const penalty = COLLAPSE_HIT_ADVANCE + Math.min(1.4, this.depth / 44);
+        this.collapseFront += penalty;
+        if (this.collapseHits <= 2) {
+          this.collapseFront = Math.min(this.collapseFront, this.depth - 1.2);
+          this.collapseGrace = PHYSICS.BLITZ_STUN_SEC + .6;
+        } else if (this.finishCollapseIfCaught()) return;
       }
       this.impactStun = PHYSICS.BLITZ_STUN_SEC;
       this.combo = 0;
@@ -2303,15 +2525,15 @@ export class GameEngine {
       this.sound.playPenalty();
       this.platform.vibrate('medium');
       this.addScreenShake(9, 0.2);
-      const feedback = this.mode === 'collapse' ? `塌方逼近 ${COLLAPSE_HIT_ADVANCE} 层` : '眩晕 0.8 秒';
+      const feedback = this.mode === 'collapse' ? this.collapseHits <= 2 ? '塌方逼近 · 还有补救时间' : '塌方加速逼近' : '眩晕 0.8 秒';
       this.spawnFloatText(feedback, this.vw * 0.5, this.getSurfaceY() - 44, true);
       this.emitHud(true);
       return;
     }
 
     this.fatalImpact = true;
-    const local = normalizeAngle(-slab.angle);
-    const safe = getEffectiveSegments(this.impactSlab(slab), this.elapsed).filter((segment) => segment.type !== 'hazard');
+    const local = normalizeAngle(this.orbAngle - slab.angle);
+    const safe = getEffectiveSegments(this.impactSlab(slab), this.elapsed).filter((segment) => segment.type !== 'hazard' && segment.type !== 'spikes');
     const gap = Math.min(...safe.flatMap(({ start, end }) => [start, end]).map((angle) =>
       Math.abs(Math.atan2(Math.sin(angle - local), Math.cos(angle - local)))));
     if (gap < Math.PI / 18 && Math.abs(slab.currentVel) > 0.01) {
@@ -2337,6 +2559,17 @@ export class GameEngine {
   }
 
   private finishRunAsGameOver(): void {
+    if (this.geniusTraining) { this.startGeniusTraining(); return; }
+    if (this.sandbox) {
+      this.clearTowerEvent();
+      this.phase = 'GAMEOVER';
+      this.isHolding = false;
+      this.pendingTapStrike = false;
+      this.isOverdrive = false;
+      this.sound.stopOverdriveDrone();
+      this.emitHud(true);
+      return;
+    }
     this.clearTowerEvent();
     this.phase = 'GAMEOVER';
     this.settleBankScore(false);
@@ -2376,13 +2609,25 @@ export class GameEngine {
       prevBest: this.prevBestAtRunStart,
       reviveUsed: this.reviveUsed,
       isTutorialRun: this.isTutorialRun,
+      genius: this.geniusRun,
+      gameplay: this.getGameplayMetadata(),
     });
 
     this.emitHud(true);
     this.callbacks.onRunFinished(summary);
   }
 
+  private getGameplayMetadata() {
+    return {
+      ruleset: GAMEPLAY_RULESET,
+      intensity: this.geniusRun ? 'genius' as const : 'standard' as const,
+      durationSeconds: Math.round(this.runSeconds * 1000) / 1000,
+      revived: this.reviveUsed,
+    };
+  }
+
   private update(dt: number): void {
+    if (this.phase === 'PLAYING' && this.hasStartedAction) this.runSeconds += dt;
     if (this.phase === 'PLAYING' && this.hasStartedAction && this.mode === 'blitz') {
       this.blitzElapsed += dt;
       this.blitzTimeLeft = Math.max(0, this.blitzTimeLeft - dt);
@@ -2392,6 +2637,10 @@ export class GameEngine {
       }
       this.emitHud();
     }
+    this.updateMechanic(dt);
+    const liveTimers = this.invulnTimer > 0 || this.slowMoTimer > 0 || this.impactStun > 0 ||
+      this.coolingLock > 0 || this.overdriveCooldown > 0 || this.collapseGrace > 0;
+    if (liveTimers) this.emitHud();
     this.sleepyDelay = Math.max(0, this.sleepyDelay - dt);
     this.tickTimedTowerEvent(dt);
     this.updateEventProgress();
@@ -2414,9 +2663,11 @@ export class GameEngine {
     if (this.slowMoTimer > 0) {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
       this.slowMoAge = this.slowMoTimer > 0 ? this.slowMoAge + dt : 0;
+      if (this.slowMoTimer === 0) this.emitHud(true);
     }
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+      if (this.invulnTimer === 0) this.emitHud(true);
     }
     if (this.timedShieldRemaining > 0) {
       this.timedShieldRemaining = Math.max(0, this.timedShieldRemaining - dt);
@@ -2424,6 +2675,7 @@ export class GameEngine {
     }
     if (this.overdriveCooldown > 0) {
       this.overdriveCooldown = Math.max(0, this.overdriveCooldown - dt);
+      if (this.overdriveCooldown === 0) this.emitHud(true);
     }
     if (this.waveBannerTimer > 0) {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
@@ -2457,33 +2709,35 @@ export class GameEngine {
       return;
     }
 
+    // 场景特效与坠落共用慢动作倍率，HUD 继续按真实秒数倒计时。
+    const visualDt = this.activeMechanics.has('slow') ? dt * .38 : dt;
     // 粒子、波纹、浮字更新
     for (let i = this.shards.length - 1; i >= 0; i--) {
       const p = this.shards[i];
-      p.life += dt;
+      p.life += visualDt;
       if (p.life >= p.maxLife) {
         this.shards.splice(i, 1);
         continue;
       }
-      p.vy += 1280 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.angle += p.vAngle * dt;
+      p.vy += 1280 * visualDt;
+      p.x += p.vx * visualDt;
+      p.y += p.vy * visualDt;
+      p.angle += p.vAngle * visualDt;
     }
 
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
-      rp.life += dt;
+      rp.life += visualDt;
       if (rp.life >= rp.maxLife) {
         this.ripples.splice(i, 1);
         continue;
       }
-      rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-12 * dt));
+      rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-12 * visualDt));
     }
 
     for (let i = this.floatTexts.length - 1; i >= 0; i--) {
       const ft = this.floatTexts[i];
-      ft.life += dt;
+      ft.life += visualDt;
       if (ft.life >= ft.maxLife) {
         this.floatTexts.splice(i, 1);
         continue;
@@ -2531,27 +2785,30 @@ export class GameEngine {
       if (this.temperature === 1) this.triggerOverheat();
     }
     if (this.mode === 'collapse' && this.hasStartedAction) {
-      this.collapseFront += dt * (1.4 + Math.min(2.6, this.depth / 28));
+      this.collapseGrace = Math.max(0, this.collapseGrace - dt);
+      if (this.collapseGrace === 0) this.collapseFront += dt * (1.05 + Math.min(3.2, this.depth / 24));
       if (this.finishCollapseIfCaught()) return;
     }
 
     // 旋转所有可见层（受子弹时间与全塔转向齿轮控制）
     const awaitingInput = (this.mode === 'daily' || this.mode === 'collapse') && !this.hasStartedAction;
-    if (!awaitingInput) this.elapsed += dt;
+    const simulationScale = this.activeMechanics.has('slow') ? .38 : 1;
+    if (!awaitingInput) this.elapsed += dt * simulationScale;
     if (this.rule === 'release' && this.isHolding) return;
     if (this.mode === 'freeze' && this.hasStartedAction && this.timeRate < 1 && this.elapsed >= this.nextHeartbeatAt) {
       this.nextHeartbeatAt = this.elapsed + 1.2;
       this.sound.playRhythmBeat(0, true, true);
     }
-    const worldDt = dt * (this.mode === 'freeze' ? this.timeRate : 1) * (this.mode === 'core' && this.slowMoTimer > 0 ? 0.55 : 1);
+    const worldDt = dt * simulationScale * (this.mode === 'freeze' ? this.timeRate : 1) * (this.mode === 'core' && this.slowMoTimer > 0 ? 0.55 : 1);
     const event = this.towerEvent?.id;
     const rotationDt = worldDt * (this.trialRule === 'freeze' ? this.timeRate : 1) * (event === 'sleepy' ? 0.7 : 1);
     const slowFactor = this.slowMoTimer > 0 ? PHYSICS.SLOWMO_FACTOR : 1;
     const rotEnd = awaitingInput ? this.activeIndex : Math.min(this.slabs.length, this.activeIndex + 30);
     for (let i = this.activeIndex; i < rotEnd; i++) {
       const slab = this.slabs[i];
-      const frozen = event === 'silence' && this.depth + i - this.activeIndex < (this.towerEvent?.endDepth ?? 0);
-      slab.currentVel = frozen ? 0 : computeSlabVelocity(slab, this.elapsed, slowFactor * this.dailyRotationScale, this.globalDir);
+      const frozen = this.activeMechanics.has('stasis') || event === 'silence' && this.depth + i - this.activeIndex < (this.towerEvent?.endDepth ?? 0);
+      slab.currentVel = frozen ? 0 : computeSlabVelocity(slab, this.elapsed, slowFactor * this.dailyRotationScale * (this.sandbox?.rotation ?? 1) * (this.activeMechanics.has('surge') ? 1.7 : 1),
+        this.globalDir * (this.activeMechanics.has('surge') ? -1 : 1));
       slab.angle = normalizeAngle(slab.angle + slab.currentVel * rotationDt);
     }
 
@@ -2559,6 +2816,7 @@ export class GameEngine {
     if (this.impactStun > 0) {
       this.impactStun = Math.max(0, this.impactStun - dt);
       const progress = 1 - this.impactStun / PHYSICS.BLITZ_STUN_SEC;
+      if (this.impactStun === 0) this.emitHud(true);
       this.orbY = this.activeIndex * PHYSICS.SLAB_PITCH - PHYSICS.ORB_RADIUS -
         Math.sin(progress * Math.PI) * PHYSICS.SLAB_PITCH * 2;
       this.orbVy = 0;
@@ -2596,7 +2854,7 @@ export class GameEngine {
 
     const activeSlab = this.slabs[this.activeIndex];
     const surfaceWorldY = activeSlab.index * PHYSICS.SLAB_PITCH;
-    const onPerkSlab = this.isPerkSlab(activeSlab);
+    let onPerkSlab = this.isPerkSlab(activeSlab);
 
     if (onPerkSlab) {
       this.ensurePerkChoicesAssigned();
@@ -2628,12 +2886,13 @@ export class GameEngine {
       this.orbY += this.orbVy * worldDt;
 
       if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
+        if (onPerkSlab && this.deferChoice(activeSlab)) onPerkSlab = false;
         const waitingForHold = this.isHolding && this.isInShortPressWindow();
         const diffProfile = getDifficultyProfile(this.difficulty);
         const hitSeg = this.needleHit?.segment ?? resolveImpactSegment(
           this.impactSlab(activeSlab),
           this.elapsed,
-          isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness
+          isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : diffProfile.edgeForgiveness, this.orbAngle
         );
 
         if (activeSlab.shieldPickup) {
@@ -2727,7 +2986,7 @@ export class GameEngine {
 
         const canPierceAll = this.isOverdrive || this.invulnTimer > 0;
 
-        if (hitSeg.type === 'hazard' && !canPierceAll) {
+        if ((hitSeg.type === 'hazard' || hitSeg.type === 'spikes') && !canPierceAll) {
           this.pendingTapStrike = false;
           this.critStrike = null;
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
@@ -2790,7 +3049,7 @@ export class GameEngine {
         ? 1
         : getDifficultyProfile(this.difficulty).gravityMult;
       const prevVy = this.orbVy;
-      this.orbVy += PHYSICS.GRAVITY * bounceTempo * worldDt;
+      this.orbVy += PHYSICS.GRAVITY * bounceTempo * (this.sandbox?.gravity ?? 1) * worldDt;
       this.orbY += this.orbVy * worldDt;
 
       // 弹跳抵达最高点附近，打开高点重砸节拍窗（顶峰节拍强化可延长至 0.46s）
@@ -2799,6 +3058,12 @@ export class GameEngine {
       }
 
       if (this.orbY + PHYSICS.ORB_RADIUS >= surfaceWorldY) {
+        if (!this.isOverdrive && this.invulnTimer <= 0 &&
+          resolveImpactSegment(this.impactSlab(activeSlab), this.elapsed, 0, this.orbAngle).type === 'spikes') {
+          this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
+          this.triggerFatalImpact(activeSlab);
+          return;
+        }
         this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
         this.orbVy = -PHYSICS.BOUNCE_IMPULSE * Math.sqrt(bounceTempo);
         this.orbScaleX = 1.28;
@@ -2818,7 +3083,7 @@ export class GameEngine {
   private render(): void {
     const activeSlab = this.slabs[this.activeIndex];
     const sonarReveal = this.mode === 'sonar' && this.sonarUntil > this.elapsed;
-    const target = activeSlab ? resolveImpactSegment(this.impactSlab(activeSlab), this.elapsed, isSpecialMode(this.mode) ? 0 : undefined).type : 'safe';
+    const target = activeSlab ? resolveImpactSegment(this.impactSlab(activeSlab), this.elapsed, isSpecialMode(this.mode) ? 0 : undefined, this.orbAngle).type : 'safe';
     const surfaceHitType: SegmentType = this.corePhase === 'counter' || (this.rule === 'reverse' && target !== 'hazard')
       ? 'hazard' : this.rule === 'reverse' ? 'safe' : target;
 
@@ -2875,6 +3140,7 @@ export class GameEngine {
       slabs: this.slabs,
       camY: this.camY,
       orbY: this.orbY,
+      orbAngle: this.orbAngle, boardTilt: this.boardTilt, boardFlip: this.boardFlip,
       orbVy: this.orbVy,
       orbScaleX: this.orbScaleX,
       orbScaleY: this.orbScaleY,

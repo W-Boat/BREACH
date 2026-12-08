@@ -6,6 +6,7 @@ import { PerkSideLegend } from './components/PerkSideLegend';
 import { SecondaryHub } from './components/SecondaryHub';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
+import { LEVEL_SIX, TOWER_MECHANICS } from './game/engine/TowerMechanics';
 import { DefenseHud } from './components/DefenseHud';
 import { TowerEventBanner } from './components/TowerEventBanner';
 import { SoundEngine } from './game/audio/SoundEngine';
@@ -234,11 +235,18 @@ export default function App() {
   }, []);
 
   const openSpecialIntro = useCallback((mode: GameMode) => {
+    if (mode === 'freeze') {
+      const player = services.store.getProfile();
+      if (!player.geniusEnabled || player.difficulty < LEVEL_SIX) {
+        showToast('时停破层需要天才模式 Lv.6');
+        return true;
+      }
+    }
     if (!isSpecialMode(mode) || services.store.hasSeenSpecialMode(mode)) return false;
     setSpecialIntroMode(mode);
     setActiveDrawer('special-intro');
     return true;
-  }, [services.store]);
+  }, [services.store, showToast]);
 
   // 实时监听系统深浅色切换：夜间模式自动进入夜间皮肤
   useEffect(() => {
@@ -593,6 +601,19 @@ export default function App() {
     [services.store, showToast]
   );
 
+  const handleReplayGenius = () => {
+    setSummary(null);
+    setActiveDrawer(null);
+    engineRef.current?.startGeniusTraining();
+  };
+  const handleChooseGenius = (enabled: boolean) => {
+    const before = services.store.getProfile();
+    if (!services.store.setGenius(enabled)) return;
+    setSummary(null);
+    setActiveDrawer(null);
+    if (enabled && !before.geniusTutorialDone) engineRef.current?.startGeniusTraining();
+    else engineRef.current?.startRun(hud.mode);
+  };
   const handleReplayTutorial = useCallback(() => {
     setSummary(null);
     setActiveDrawer(null);
@@ -770,6 +791,14 @@ export default function App() {
       />
 
       <DefenseHud hud={hud} visible={!modalOpen && hud.phase === 'PLAYING'} />
+      {hud.geniusDrill && !modalOpen && <aside className="pointer-events-none fixed inset-x-3 bottom-5 z-40 mx-auto flex max-w-sm items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3 font-bold">
+        <div><p>天才训练 {hud.geniusDrill.step}/{hud.geniusDrill.count}</p>
+          <p>{hud.geniusDrill.id === 'choice' ? '等编号转到球下，再按住选择强化' : TOWER_MECHANICS[hud.geniusDrill.id].cue}</p></div>
+        <button type="button" className="arcade-key pointer-events-auto min-h-11 shrink-0 px-2" onClick={() => {
+          services.store.completeGeniusTraining();
+          engineRef.current?.startRun('endless');
+        }}>跳过</button>
+      </aside>}
 
       {/* 高连击（>10）屏幕边缘微震动与缩放节奏光效层 */}
       <ComboFeedbackLayer
@@ -919,6 +948,8 @@ export default function App() {
           osDarkMode={osDarkMode}
           onToggleAutoNightTheme={handleToggleAutoNightTheme}
           onReplayTutorial={handleReplayTutorial}
+          onChooseGenius={handleChooseGenius}
+          onReplayGenius={handleReplayGenius}
         />
       )}
 

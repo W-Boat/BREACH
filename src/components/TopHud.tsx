@@ -692,6 +692,7 @@ export function TopHud({
       {/* 开局顶部：渐进解锁的剪辑风格难度滑动条 */}
       {rulerOpen && (
         <DifficultyRuler
+          genius={profile.geniusEnabled}
           value={profile.difficulty ?? 25}
           visualState={readyPopup}
           isDarkTheme={isDarkTheme}

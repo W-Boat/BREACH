@@ -178,7 +178,7 @@ export function GameOverModal({
         </>
       )}
 
-      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-[540px] flex-col justify-between px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(22px,env(safe-area-inset-bottom))] sm:px-8 sm:py-10">
+      <div className="relative z-10 mx-auto flex min-h-full w-full max-w-[620px] flex-col justify-between px-3 min-[370px]:px-5 md:max-w-[760px] pt-[max(20px,env(safe-area-inset-top))] pb-[max(22px,env(safe-area-inset-bottom))] sm:px-8 sm:py-10">
         {/* 顶栏：极简标题与单行无框元数据 */}
         <header
           className={`animate-stagger-1 flex items-baseline justify-between gap-3 border-b pb-3.5 ${
@@ -212,7 +212,7 @@ export function GameOverModal({
 
         {/* 核心视觉区：超大「层数」+ 超大「分数」双主指标 + 精炼难度语录 */}
         <main className="my-auto py-5 sm:py-7">
-          <div className="animate-stagger-1">
+          <div className="animate-stagger-1 md:grid md:grid-cols-[1fr_auto_1fr] md:items-end md:gap-6">
             <div style={{ '--result-depth-color': summary.isTutorialRun || special ? 'var(--fg)' : tierColor } as CSSProperties}>
               <div className="flex items-baseline justify-between gap-2 text-xs font-semibold sm:text-sm">
                 <span className="shrink-0 text-[var(--muted)]">破层深度</span>
@@ -222,7 +222,7 @@ export function GameOverModal({
                 <div className="flex min-w-0 items-baseline gap-1.5 leading-none sm:gap-2.5">
                   <span
                     style={depthDigits >= 4 ? { fontSize: `clamp(20px, calc((100vw - 170px) / ${depthDigits * 0.64}), 75px)` } : undefined}
-                    className={`font-mono-num min-w-0 break-all text-[58px] font-black leading-[0.88] tracking-tight min-[390px]:text-[68px] sm:text-[86px] ${isNewBest ? 'new-best-numeral' : 'text-[var(--result-depth-color)]'}`}>
+                    className={`font-mono-num min-w-0 break-all text-[clamp(45px,15vw,58px)] font-black leading-[0.88] tracking-tight min-[390px]:text-[68px] sm:text-[86px] ${isNewBest ? 'new-best-numeral' : 'text-[var(--result-depth-color)]'}`}>
                     {animDepth}
                   </span>
                   <span className="text-xl font-black text-[var(--muted)] sm:text-2xl">层</span>
@@ -238,7 +238,7 @@ export function GameOverModal({
               </div>
             </div>
 
-            <div className="my-4 border-t border-[var(--hairline)] sm:my-5" />
+            <div className="my-4 border-t border-[var(--hairline)] sm:my-5 md:my-0 md:self-stretch md:border-t-0 md:border-l" />
 
             {/* 主指标二：综合分数 */}
             <div>

@@ -10,8 +10,8 @@ import {
   resolveThemePalette,
   SOFT_DARK_THEME,
   SOFT_LIGHT_THEME,
-  THEME_PRESETS,
 } from '../game/config';
+import { PACK_THEMES } from '../game/services/EquipmentPacks';
 import { TowerSwatch } from './TowerSwatch';
 import { SwitchIndicator } from './SwitchIndicator';
 import { renderSkinPreviewCanvas } from '../game/engine/CanvasRenderer';
@@ -20,14 +20,13 @@ import type { CustomThemeConfig, PlayerProfile, ThemeSelection } from '../game/t
 interface ThemeDrawerProps {
   profile: PlayerProfile;
   effectiveTheme: CustomThemeConfig;
-  sharedThemes: CustomThemeConfig[];
   osDarkMode: boolean;
   onSelect: (selection: ThemeSelection) => void;
   onToggleAutoNightTheme: (enabled: boolean) => void;
   onOpenShare: () => void;
 }
 
-export function ThemeDrawer({ profile, effectiveTheme, sharedThemes, osDarkMode, onSelect, onToggleAutoNightTheme, onOpenShare }: ThemeDrawerProps) {
+export function ThemeDrawer({ profile, effectiveTheme, osDarkMode, onSelect, onToggleAutoNightTheme, onOpenShare }: ThemeDrawerProps) {
   const active = getThemeEquipmentKey(profile);
   const customColors = resolveThemePalette(effectiveTheme);
   const followSystem = profile.autoNightTheme;
@@ -88,12 +87,14 @@ export function ThemeDrawer({ profile, effectiveTheme, sharedThemes, osDarkMode,
       <section className="rounded-xl border border-[var(--hairline)] px-3 py-3">
         <h3 className="text-sm font-bold">更多配色与自定义</h3>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {[...THEME_PRESETS.filter((preset) => preset.id !== DEFAULT_THEME.id), ...sharedThemes].map((preset) => (
-            <button key={preset.id} type="button" aria-pressed={active === preset.id} onClick={() => onSelect(preset)}
+          {PACK_THEMES.map((preset) => (
+            <div key={preset.id} className="min-w-0">
+            <button type="button" aria-pressed={active === preset.id} disabled={!profile.purchasedThemeIds.includes(preset.id)} onClick={() => onSelect(preset)}
               className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--hairline)] p-2 text-left text-xs font-semibold hover:border-[var(--fg)]/45 aria-pressed:border-[var(--fg)]">
               <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full" style={{ backgroundColor: resolveThemePalette(preset).slab }} />
-              {preset.name}
+              <span>{preset.name}{!profile.purchasedThemeIds.includes(preset.id) && <small className="block text-[var(--muted)]">卡池获得</small>}</span>
             </button>
+            </div>
           ))}
         </div>
         <div className="mt-4 border-t border-[var(--hairline)] pt-3">

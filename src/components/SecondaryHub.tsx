@@ -28,6 +28,7 @@ import { PlayerAvatar } from './PlayerAvatar';
 import { PlayerIdentityEditor } from './PlayerIdentityEditor';
 import { SettingsDrawer } from './SettingsDrawer';
 import { ShareConfigDrawer } from './ShareConfigDrawer';
+import { EquipmentPackDrawer } from './EquipmentPackDrawer';
 import { SkinsDrawer } from './SkinsDrawer';
 import { StatsDrawer } from './StatsDrawer';
 import { ThemeDrawer } from './ThemeDrawer';
@@ -76,6 +77,8 @@ interface SecondaryHubProps {
   osDarkMode: boolean;
   onToggleAutoNightTheme: (enabled: boolean) => void;
   onReplayTutorial: () => void;
+  onChooseGenius: (enabled: boolean) => void;
+  onReplayGenius: () => void;
 }
 
 export function SecondaryHub({
@@ -119,7 +122,7 @@ export function SecondaryHub({
   onChangeMenuLayout,
   osDarkMode,
   onToggleAutoNightTheme,
-  onReplayTutorial,
+  onReplayTutorial, onChooseGenius, onReplayGenius,
 }: SecondaryHubProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -134,7 +137,7 @@ export function SecondaryHub({
   const profileReturnTab = classic ? 'settings' : 'menu';
   const [closing, setClosing] = useState(false);
   const title = isMenu ? '游戏菜单' : isProfile ? '编辑玩家资料' : isSpecial ? '特殊玩法' : isSpecialIntro ? '特殊玩法教学'
-    : isSpecialInvite ? '要不要试试特殊模式？' : isReviveOffer ? '点击复活' : activeTab === 'share' ? '分享配置'
+    : isSpecialInvite ? '要不要试试特殊模式？' : isReviveOffer ? '点击复活' : activeTab === 'share' ? '分享配置' : activeTab === 'packs' ? '碎晶卡池'
     : GAME_MENU_ITEMS.find((item) => item.id === activeTab)?.label;
 
   const counts = { missions: claimableMissions, achievements: claimableAchievements };
@@ -340,11 +343,13 @@ export function SecondaryHub({
             />
           )}
 
+          {activeTab === 'packs' && <EquipmentPackDrawer profile={profile} store={store} />}
+          {(activeTab === 'themes' || activeTab === 'skins') && <button type="button" onClick={() => onChangeTab('packs')}
+            className="arcade-key mb-3 min-h-11 px-3 text-sm font-black">碎晶卡池</button>}
           {activeTab === 'themes' && (
             <ThemeDrawer
               profile={profile}
               effectiveTheme={effectiveTheme}
-              sharedThemes={store.getSharedTowerThemes()}
               osDarkMode={osDarkMode}
               onSelect={onSelectTheme}
               onToggleAutoNightTheme={onToggleAutoNightTheme}
@@ -418,6 +423,9 @@ export function SecondaryHub({
               onChangeHudBuffLayout={onChangeHudBuffLayout}
               onChangeMenuLayout={onChangeMenuLayout}
               onReplayTutorial={onReplayTutorial}
+              profile={profile}
+              onChooseGenius={onChooseGenius}
+              onReplayGenius={onReplayGenius}
               onClose={onClose}
             />
           )}

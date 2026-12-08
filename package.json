@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "test:browser": "node tests/browser.cjs && node tests/engine-browser.cjs && node tests/tutorial-browser.cjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

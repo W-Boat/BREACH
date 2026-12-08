@@ -1,3 +1,5 @@
+import type { GameplayRunMetadata } from './services/GameplayContract';
+import type { GeniusDrill, MechanicTile, StatusDuration } from './engine/TowerMechanics';
 import type { TowerEventId } from './engine/TowerEvents';
 
 export type SpecialMode =
@@ -39,6 +41,7 @@ export type HapticMode = 'off' | 'normal' | 'strong';
 export type SegmentType =
   | 'safe'
   | 'hazard'
+  | 'spikes'
   | 'armor'
   | 'star'
   | 'gear'
@@ -70,6 +73,8 @@ export interface Slab {
   segments: SlabSegment[];
   waveTag?: string;
   perkChoices?: RunPerkDef[];
+  supplyPerk?: PerkId;
+  mechanic?: MechanicTile;
   shieldPickup?: import('./engine/ShieldRules').ShieldPickup;
 }
 
@@ -216,6 +221,7 @@ export interface StageConfig {
 }
 
 export interface RunRecord {
+  gameplay?: GameplayRunMetadata;
   id: string;
   runSeed?: number;
   timestamp: number;
@@ -278,6 +284,12 @@ export interface PlayerProfile {
   avatarImage: string | null;
   crystals: number;
   tutorialDone: boolean;
+  geniusEnabled?: boolean;
+  geniusUnlocked?: boolean;
+  geniusNormalRuns?: number;
+  geniusTutorialDone?: boolean;
+  normalDifficulty?: number;
+  geniusDifficulty?: number;
   tutorialGoalScore: number;
   hapticMode: HapticMode;
   difficulty: number;
@@ -299,6 +311,7 @@ export interface PlayerProfile {
   appearanceOverrides: Partial<Pick<EquippedLoadout, 'orb' | 'fx' | 'tower'>>;
   unlockedSkins: string[];
   purchasedThemeIds: string[];
+  packCatalogMigrated?: boolean;
   trialCleared: number;
   seenSpecialModes: SpecialMode[];
   specialInvite: { shown: boolean; completedRuns: number };
@@ -401,6 +414,9 @@ export interface EngineHudSnapshot {
   shieldCharges: number;
   timedShieldRemaining: number;
   slowMoTimer: number;
+  statuses?: StatusDuration[];
+  genius?: boolean;
+  geniusDrill?: { id: GeniusDrill; step: number; count: number };
   blitzTimeLeft: number;
   waveBanner: string | null;
   towerEvent?: TowerEventNotice;

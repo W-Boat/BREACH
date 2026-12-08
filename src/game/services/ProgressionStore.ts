@@ -20,6 +20,8 @@ import { createLocalSharedTower, getSharedTowerThemes, SHARED_TOWER_DEPTH, type 
 import type { GameShareConfig, ShareUnlockQuote } from './GameShare';
 import { recordRankedResult } from './RankedResults';
 import { DEFAULT_KEYS, isGameplayKey } from '../controls';
+import { drawUnowned, PACK_THEMES } from './EquipmentPacks';
+import { clampDifficulty, GENIUS_MIN, GENIUS_RUNS } from '../engine/TowerMechanics';
 import { parseBlitzTrace } from './BlitzGhost';
 import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
@@ -42,8 +44,7 @@ import type {
 
 const STORAGE_KEY = 'breach_profile_v3';
 const SEASON_THEMES = getSharedTowerThemes(SHARED_TOWER_DEPTH);
-const IMPORT_THEME_PRICE = 120;
-const IMPORT_ACHIEVEMENT_SKIN_PRICE = 180;
+
 
 type Listener = (profile: PlayerProfile) => void;
 
@@ -56,6 +57,8 @@ function createInitialProfile(): PlayerProfile {
     avatarImage: null,
     crystals: 60,
     tutorialDone: false,
+    geniusEnabled: false, geniusUnlocked: false, geniusNormalRuns: 0, geniusTutorialDone: false,
+    normalDifficulty: 25, geniusDifficulty: GENIUS_MIN,
     tutorialGoalScore: 0,
     hapticMode: 'strong',
     difficulty: 25,
@@ -83,6 +86,7 @@ function createInitialProfile(): PlayerProfile {
     appearanceOverrides: {},
     unlockedSkins: ['classic', 'blocks', 'hatch'],
     purchasedThemeIds: [],
+    packCatalogMigrated: true,
     trialCleared: 0,
     seenSpecialModes: [],
     specialInvite: { shown: false, completedRuns: 0 },
@@ -151,6 +155,7 @@ export class ProgressionStore {
     this.platform = platform;
     this.backend = backend;
     this.profile = this.load();
+    this.platform.setStorage(STORAGE_KEY, JSON.stringify(this.profile));
     this.platform.setHapticMode(this.profile.hapticMode);
     this.ensureDailyRollover();
   }
@@ -164,6 +169,13 @@ export class ProgressionStore {
 
     try {
       const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+      const historicRuns = Math.max(Number(parsed.stats?.totalRuns) || 0, Array.isArray(parsed.recentRuns) ? parsed.recentRuns.length : 0);
+      const geniusNormalRuns = Math.max(0, Math.floor(Number(parsed.geniusNormalRuns) || 0));
+      const geniusUnlocked = parsed.geniusUnlocked === true || geniusNormalRuns >= GENIUS_RUNS ||
+        (parsed.geniusUnlocked === undefined && historicRuns > 0);
+      const geniusEnabled = geniusUnlocked && parsed.geniusEnabled === true;
+      const normalDifficulty = clampDifficulty(Number(parsed.normalDifficulty ?? parsed.difficulty) || 0);
+      const geniusDifficulty = clampDifficulty(Number(parsed.geniusDifficulty ?? GENIUS_MIN), true);
       const storedTheme = parsed.equipped?.theme;
       const usesOldDefault =
         storedTheme?.id === 'mono_classic' &&
@@ -174,16 +186,16 @@ export class ProgressionStore {
       const merged: PlayerProfile = {
         ...fallback,
         ...parsed,
+        geniusNormalRuns, geniusUnlocked, geniusEnabled, geniusDifficulty,
+        normalDifficulty: parsed.difficulty === undefined && parsed.normalDifficulty === undefined ? 25 : normalDifficulty,
         avatarImage: typeof parsed.avatarImage === 'string' ? parsed.avatarImage : null,
         tutorialGoalScore:
           typeof parsed.tutorialGoalScore === 'number'
             ? Math.max(0, Math.round(parsed.tutorialGoalScore))
             : 0,
         hapticMode: parsed.hapticMode || 'strong',
-        difficulty:
-          typeof parsed.difficulty === 'number'
-            ? Math.max(0, Math.min(100, Math.round(parsed.difficulty)))
-            : 25,
+        difficulty: geniusEnabled ? geniusDifficulty
+          : parsed.difficulty === undefined && parsed.normalDifficulty === undefined ? 25 : normalDifficulty,
         towerLength:
           typeof parsed.towerLength === 'number'
             ? Math.max(0, Math.min(100, Math.round(parsed.towerLength)))
@@ -246,8 +258,14 @@ export class ProgressionStore {
         completedRuns: parsed.specialInvite?.completedRuns ?? merged.stats.totalRuns,
       };
       merged.purchasedThemeIds = Array.isArray(parsed.purchasedThemeIds)
-        ? parsed.purchasedThemeIds.filter((id) => SEASON_THEMES.some((theme) => theme.id === id))
+        ? parsed.purchasedThemeIds.filter((id) => PACK_THEMES.some((theme) => theme.id === id))
         : [];
+      if (!parsed.packCatalogMigrated) {
+        const legacyIds = getSharedTowerThemes(this.sharedTower.read().dug).map(({ id }) => id);
+        if (storedTheme && PACK_THEMES.some(({ id }) => id === storedTheme.id)) legacyIds.push(storedTheme.id);
+        merged.purchasedThemeIds = [...new Set([...merged.purchasedThemeIds, ...legacyIds])];
+        merged.packCatalogMigrated = true;
+      }
       const today = getTodayInfo().iso;
       if (!parsed.leaderboardBests) {
         for (const run of merged.recentRuns) recordRankedResult(merged.leaderboardBests, run, today, true);
@@ -397,9 +415,7 @@ export class ProgressionStore {
   }
 
   public getSharedTowerThemes(): CustomThemeConfig[] {
-    const earned = getSharedTowerThemes(this.sharedTower.read().dug);
-    return SEASON_THEMES.filter(({ id }) =>
-      this.profile.purchasedThemeIds.includes(id) || earned.some((theme) => theme.id === id));
+    return SEASON_THEMES.filter(({ id }) => this.profile.purchasedThemeIds.includes(id));
   }
 
   public recordCoreDefeat(): void {
@@ -441,10 +457,26 @@ export class ProgressionStore {
     this.save();
   }
 
+  public setGenius(enabled: boolean): boolean {
+    if (enabled && !this.profile.geniusUnlocked) return false;
+    if (this.profile.geniusEnabled === enabled) return true;
+    this.profile.geniusEnabled = enabled;
+    this.profile.difficulty = enabled ? this.profile.geniusDifficulty ?? GENIUS_MIN : this.profile.normalDifficulty ?? 25;
+    this.save();
+    return true;
+  }
+
+  public completeGeniusTraining(): void {
+    this.profile.geniusTutorialDone = true;
+    this.save();
+  }
+
   public setDifficulty(level: number): void {
-    const clamped = Math.max(0, Math.min(100, Math.round(level)));
+    const clamped = clampDifficulty(level, this.profile.geniusEnabled);
     if (this.profile.difficulty === clamped) return;
     this.profile.difficulty = clamped;
+    if (this.profile.geniusEnabled) this.profile.geniusDifficulty = clamped;
+    else this.profile.normalDifficulty = clamped;
     this.profile.trialCleared = 0;
     this.save();
   }
@@ -488,27 +520,44 @@ export class ProgressionStore {
   }
 
   public selectTheme(selection: ThemeSelection): void {
+    if (typeof selection !== 'string' && PACK_THEMES.some(({ id }) => id === selection.id) &&
+      !this.profile.purchasedThemeIds.includes(selection.id)) return;
     this.applyThemeSelection(selection);
     this.save();
   }
 
   private applyThemeSelection(selection: ThemeSelection): void {
-    const previousBase = getThemeEquipmentKey(this.profile);
     this.profile.naiwaMode = selection === 'naiwa';
     this.profile.softMode = selection === 'soft';
     if (typeof selection !== 'string') {
       this.profile.equipped = { ...this.profile.equipped, theme: { ...selection } };
     }
-    if (getThemeEquipmentKey(this.profile) !== previousBase) {
-      this.profile.appearanceOverrides = {};
-    }
+  }
+
+  public async openEquipmentPack(count: 1 | 5) {
+    const open = () => {
+      const fresh = this.load();
+      if (fresh.playerId === this.profile.playerId) this.profile = fresh;
+      const owned = new Set([...this.profile.unlockedSkins, ...this.profile.purchasedThemeIds]);
+      const result = drawUnowned(owned, count, this.profile.crystals);
+      if (!result) return undefined;
+      this.profile.crystals -= result.cost;
+      for (const card of result.picked) {
+        (card.kind === 'theme' ? this.profile.purchasedThemeIds : this.profile.unlockedSkins).push(card.id);
+      }
+      this.evaluateSkinCollectionAchievements();
+      this.save();
+      return result.picked;
+    };
+    return typeof navigator !== 'undefined' && navigator.locks
+      ? navigator.locks.request('breach-equipment-packs', open) : open();
   }
 
   public getShareUnlockQuote(config: GameShareConfig): ShareUnlockQuote {
     const items: ShareUnlockQuote['items'] = [];
-    const seasonTheme = config.themeStyle === 'standard' && SEASON_THEMES.find(({ id }) => id === config.theme.id);
-    if (seasonTheme && !this.getSharedTowerThemes().some(({ id }) => id === seasonTheme.id)) {
-      items.push({ id: seasonTheme.id, name: seasonTheme.name, price: IMPORT_THEME_PRICE, category: 'theme' });
+    const theme = config.themeStyle === 'standard' && PACK_THEMES.find(({ id }) => id === config.theme.id);
+    if (theme && !this.profile.purchasedThemeIds.includes(theme.id)) {
+      items.push({ id: theme.id, name: theme.name, price: 0, category: 'theme' });
     }
     const { orb, fx, tower } = config.appearance;
     for (const item of ALL_SKINS) {
@@ -517,7 +566,7 @@ export class ProgressionStore {
       items.push({
         id: item.id,
         name: item.name,
-        price: item.achievementId ? IMPORT_ACHIEVEMENT_SKIN_PRICE : item.price,
+        price: 0,
         category: 'skin',
       });
     }
@@ -525,18 +574,13 @@ export class ProgressionStore {
   }
 
   public applyGameShare(config: GameShareConfig, approvedAmount: number): string | null {
-    const { items, total, balance } = this.getShareUnlockQuote(config);
+    const { items, total } = this.getShareUnlockQuote(config);
     if (total !== approvedAmount) return '解锁费用已变化，请重新确认';
-    if (balance < total) return `碎晶不足，还差 ${total - balance}`;
+    if (items.length) return '请先在卡池获得所需外观，再应用配置';
 
     const { theme, themeStyle, appearance } = config;
     const knownTheme = [MONO_THEME, ...THEME_PRESETS, ...SEASON_THEMES].some(({ id }) => id === theme.id);
     this.applyThemeSelection(themeStyle === 'standard' ? { ...theme, id: knownTheme ? theme.id : 'custom' } : themeStyle);
-    this.profile.crystals -= total;
-    for (const item of items) {
-      if (item.category === 'theme') this.profile.purchasedThemeIds.push(item.id);
-      else this.profile.unlockedSkins.push(item.id);
-    }
     const { customOrbImage, ...overrides } = appearance;
     this.profile.appearanceOverrides = overrides;
     if (customOrbImage) this.profile.equipped.customOrbImage = customOrbImage;
@@ -622,19 +666,9 @@ export class ProgressionStore {
       return { ok: true };
     }
 
-    if (item.achievementId) {
-      return { ok: false, reason: item.unlockHint || '需达成对应成就解锁' };
-    }
-
-    if (this.profile.crystals < item.price) {
-      return { ok: false, reason: `碎晶不足，还差 ${item.price - this.profile.crystals}` };
-    }
-
-    this.profile.crystals -= item.price;
-    this.profile.unlockedSkins.push(item.id);
-    this.setAppearanceOverrides({ [item.category]: skinId });
-    this.evaluateSkinCollectionAchievements();
-    this.save();
+    if (item.id !== 'naiwa') return { ok: false, reason: '卡池获得' };
+    this.profile.unlockedSkins.push(skinId);
+    this.equipSkin(item.category, skinId);
     return { ok: true };
   }
 
@@ -654,8 +688,6 @@ export class ProgressionStore {
     const def = ACHIEVEMENTS.find((achievement) => achievement.id === id);
     if (!def || this.profile.unlockedAchievements.includes(id) || this.getAchievementProgress(def) < this.getAchievementTarget(def)) return;
     this.profile.unlockedAchievements.push(id);
-    const linkedSkin = ALL_SKINS.find((item) => item.achievementId === id);
-    if (linkedSkin && !this.profile.unlockedSkins.includes(linkedSkin.id)) this.profile.unlockedSkins.push(linkedSkin.id);
     return def;
   }
 
@@ -803,6 +835,8 @@ export class ProgressionStore {
     prevBest: number;
     reviveUsed: boolean;
     isTutorialRun?: boolean;
+    genius?: boolean;
+    gameplay?: RunRecord['gameplay'];
   }): RunSummary {
     this.ensureDailyRollover();
     const prevUnlock = computeProgressiveUnlock(this.profile);
@@ -875,6 +909,10 @@ export class ProgressionStore {
     this.profile.crystals += crystalsEarned;
 
     s.totalRuns += 1;
+    if (!input.genius && !isSpecialMode(input.mode)) {
+      this.profile.geniusNormalRuns = (this.profile.geniusNormalRuns ?? 0) + 1;
+      if (this.profile.geniusNormalRuns >= GENIUS_RUNS) this.profile.geniusUnlocked = true;
+    }
     if (!input.reviveUsed && !this.profile.specialInvite.shown) this.profile.specialInvite.completedRuns += 1;
     s.totalDepth += input.depth;
     s.lifetimeBestRunDepth = Math.max(s.lifetimeBestRunDepth ?? 0, input.depth);
@@ -944,6 +982,7 @@ export class ProgressionStore {
     const runRecord: RunRecord = {
       id: `run_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
       runSeed: input.runSeed,
+      gameplay: input.gameplay,
       timestamp: Date.now(),
       mode: input.mode,
       dailyDate: input.dailyDate,

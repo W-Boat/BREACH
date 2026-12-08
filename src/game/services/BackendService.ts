@@ -1,3 +1,4 @@
+import type { EquipmentBackend, EquipmentOpenReceipt, EquipmentOpenRequest } from './GameplayContract';
 import { getDifficultyProfile, getRankTitle } from '../config';
 import { createPRNG, getTodayInfo, hashString } from '../prng';
 import type {
@@ -137,7 +138,7 @@ export class LocalBackendAdapter implements BackendAdapter {
 /**
  * 远程服务端适配器骨架（待接入正式后端 API 或小游戏云函数时启用）
  */
-export class RemoteBackendAdapter implements BackendAdapter {
+export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
   public readonly modeLabel = '线上实时榜单';
   public readonly isRemote = true;
   private readonly apiBase: string;
@@ -145,6 +146,24 @@ export class RemoteBackendAdapter implements BackendAdapter {
 
   constructor(apiBase: string) {
     this.apiBase = apiBase.replace(/\/$/, '');
+  }
+
+  public async openEquipmentPack(request: EquipmentOpenRequest): Promise<EquipmentOpenReceipt> {
+    const response = await fetch(`${this.apiBase}/equipment/packs/open`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': request.requestId },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) throw Error(`卡包请求失败（${response.status}）`);
+    const receipt = await response.json() as EquipmentOpenReceipt;
+    if (receipt.requestId !== request.requestId || !Number.isSafeInteger(receipt.balance) ||
+      receipt.balance < 0 || !Number.isSafeInteger(receipt.cost) || receipt.cost <= 0 ||
+      !Array.isArray(receipt.rewards) || receipt.rewards.length !== request.count ||
+      new Set(receipt.rewards.map(reward => reward.id)).size !== request.count ||
+      receipt.rewards.some(reward => !reward.id || !['theme','skin'].includes(reward.kind))) {
+      throw Error('卡包回执无效');
+    }
+    return receipt;
   }
 
   public async fetchDailyClearRate(date: string, target: number): Promise<number | null> {

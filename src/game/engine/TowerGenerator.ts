@@ -1,6 +1,7 @@
+import { clampDifficulty, MECHANIC_IDS, TOWER_MECHANICS, shieldDepth, STANDARD_SUPPLIES, supplyDepth, type GeniusDrill, type StructureFixture, type TowerMechanic } from './TowerMechanics';
 import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, RUN_PERKS, TWO_PI } from '../config';
 import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
-import { createPRNG, normalizeAngle } from '../prng';
+import { createPRNG, hashString, normalizeAngle } from '../prng';
 import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
 import { SHIELD_TUTORIAL_INDEX, TUTORIAL_GATE_CLOSED_ANGLE, TUTORIAL_GATE_INDEX } from './TutorialRules';
 
@@ -46,6 +47,9 @@ export class TowerGenerator {
   private pieceDir = 1;
   private pieceSpeed = 1.85;
   private pieceMod: RotationMod = 'steady';
+  private readonly mechanicsRng: () => number;
+  private previousMechanic?: TowerMechanic;
+  private nextMechanic = 7;
 
   constructor(
     seed: number,
@@ -53,13 +57,16 @@ export class TowerGenerator {
     stageNumber = 1,
     isTutorial = false,
     difficulty = 25,
-    assisted = false
+    assisted = false,
+    private readonly genius = false,
+    private readonly mechanicSpacing = 1,
   ) {
     this.rng = createPRNG(seed);
+    this.mechanicsRng = createPRNG(hashString('mechanics:' + seed));
     this.mode = mode;
     this.stageNumber = stageNumber;
     this.isTutorial = isTutorial;
-    this.difficulty = mode === 'daily' ? 25 : Math.max(0, Math.min(100, Math.round(difficulty)));
+    this.difficulty = mode === 'daily' ? 25 : clampDifficulty(difficulty, genius);
     this.assisted = assisted;
     this.prevSafeMid = this.rng() * TWO_PI;
     this.runwayDrift = (this.rng() < 0.5 ? -1 : 1) * (0.7 + this.rng() * 0.5);
@@ -86,7 +93,62 @@ export class TowerGenerator {
         slab.angle = normalizeAngle(slab.angle + (safe - (safe + gain)) / 2);
       }
     }
+    this.placeMechanic(slab);
     return slab;
+  }
+
+  private placeMechanic(slab: Slab): void {
+    if (this.isTutorial || this.mode === 'daily' || isSpecialMode(this.mode) || this.mechanicSpacing <= 0 || slab.index < this.nextMechanic) return;
+    if (slab.supplyPerk || slab.shieldPickup || slab.core || slab.segments.some(part => part.type !== 'safe' && part.type !== 'hazard')) return;
+    const tier = getDifficultyProfile(this.difficulty).tierIndex;
+    const supplyAt = supplyDepth(tier);
+    const shieldAt = shieldDepth(tier);
+    const level = slab.index + 1;
+    const near = (first: number, interval: number) => {
+      const offset = ((level - first) % interval + interval) % interval;
+      return level >= first - 3 && Math.min(offset, interval - offset) <= 3;
+    };
+    if (near(shieldAt, 68) || (!this.genius && near(supplyAt, 58)) ||
+      (this.genius && (PERK_TRIGGER_DEPTHS.some(index => Math.abs(index - slab.index) <= 3) ||
+        (slab.index > 171 && (slab.index % 42 <= 3 || slab.index % 42 >= 39))))) return;
+    const pool = MECHANIC_IDS.filter(id => id !== this.previousMechanic && tier >= TOWER_MECHANICS[id].minimumTier);
+    if (tier >= 6) pool.push(...pool.filter(id => TOWER_MECHANICS[id].minimumTier > 1));
+    const random = this.mechanicsRng;
+    const id = pool[Math.floor(random() * pool.length)];
+    if (!slab.segments.some(part => part.type === 'safe')) return;
+    if (id === 'spikes') {
+      const hazard = slab.segments.find(part => part.type === 'hazard');
+      if (!hazard) return;
+      hazard.type = 'spikes';
+    } else {
+      slab.mechanic = { id, direction: random() < .5 ? -1 : 1 };
+    }
+    this.previousMechanic = id;
+    this.nextMechanic = slab.index + Math.max(5, Math.round((9 + random() * 8) / this.mechanicSpacing));
+  }
+
+  public trainingSlab(index: number, lesson: GeniusDrill | TowerMechanic | StructureFixture | 'shield' | 'supply' | 'armor' | 'star' | 'gate' | 'gear'): Slab {
+    if (lesson === 'choice') return this.buildPerkSlab(index, 0);
+    const slab = this.makeSafeSlab(index);
+    if (lesson === 'shield') slab.shieldPickup = 'charge';
+    else if (lesson === 'supply') slab.supplyPerk = 'overclock';
+    else if (lesson === 'offset' || lesson === 'scissors' || lesson === 'breathing') {
+      slab.segments = [{ start: 0, end: Math.PI * 1.24, type: 'safe' },
+        { start: Math.PI * 1.24, end: TWO_PI, type: 'hazard' }];
+      slab.angle = normalizeAngle(-Math.PI * .62 + (lesson === 'offset' && index % 2 ? Math.PI * .8 : 0));
+      slab.baseSpeed = slab.currentVel = lesson === 'scissors' && index % 2 ? -1.25 : 1.25;
+      if (lesson === 'breathing') { slab.breatheAmp = .36; slab.breatheSpeed = 2.25; }
+    } else if (lesson === 'armor' || lesson === 'star' || lesson === 'gate' || lesson === 'gear') {
+      slab.segments[0].type = lesson;
+      if (lesson === 'armor') slab.segments[0].hp = 2;
+    } else if (lesson === 'spikes') slab.segments = [{ start: 0, end: Math.PI * 1.5, type: 'safe' }, { start: Math.PI * 1.5, end: TWO_PI, type: 'spikes' }];
+    else slab.mechanic = { id: lesson, direction: 1 };
+    return slab;
+  }
+
+  private makeSafeSlab(index: number): Slab {
+    return { index, angle: 0, baseSpeed: .45, currentVel: .45, modType: 'steady',
+      modPhase: 0, breatheAmp: 0, breatheSpeed: 0, segments: [{ start: 0, end: TWO_PI, type: 'safe' }] };
   }
 
   private get layoutDifficulty(): number {
@@ -103,27 +165,32 @@ export class TowerGenerator {
       return this.buildSpecialSlab(i, this.mode);
     }
 
-    const shieldInterval = [48, 40, 34, 28, 24][getDifficultyProfile(this.difficulty).tierIndex - 1];
-    if (i % (shieldInterval * 2) === shieldInterval - 1) {
+    const tier = getDifficultyProfile(this.difficulty).tierIndex;
+    const shieldInterval = shieldDepth(tier);
+    if (i + 1 >= shieldInterval && (i + 1 - shieldInterval) % 68 === 0) {
       const speed = this.runwaySpeedScale * Math.sign(this.runwayDrift);
       return {
         index: i, angle: 0, baseSpeed: speed, currentVel: speed,
         modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0,
-        shieldPickup: Math.floor(i / shieldInterval) % 4 === 0 ? 'charge' : 'timed',
+        shieldPickup: Math.floor((i + 1 - shieldInterval) / 68) % 2 === 0 ? 'charge' : 'timed',
         segments: [{ start: 0, end: TWO_PI, type: 'safe' }],
       };
     }
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
-    if (this.mode === 'endless' && PERK_TRIGGER_DEPTHS.includes(i)) {
+    if (this.mode !== 'daily' && this.genius && (PERK_TRIGGER_DEPTHS.includes(i) || (i > 168 && i % 42 === 0))) {
       return this.buildPerkSlab(i, this.rng() * TWO_PI);
+    }
+    const supply = i + 1 - supplyDepth(tier);
+    if (this.mode !== 'daily' && !this.genius && supply >= 0 && supply % 58 === 0) {
+      return { ...this.makeSafeSlab(i), supplyPerk: STANDARD_SUPPLIES[(supply / 58) % STANDARD_SUPPLIES.length] };
     }
 
     const diff = getDifficultyProfile(this.layoutDifficulty);
     const baseRunway = this.mode === 'stage'
       ? Math.min(diff.easyRunwayLayers, 6)
       : diff.easyRunwayLayers;
-    const runwayLayers = this.mode === 'daily' ? 15 : baseRunway > 0 ? Math.max(2, baseRunway + this.runwayStretch) : 0;
+    const runwayLayers = this.mode === 'daily' ? 15 : Math.max(6, baseRunway + this.runwayStretch);
 
     // 畅爽 / 简单 / 进阶起步：根据档位安排体感差异极大的速度与直穿宽裕度
     if (runwayLayers > 0 && i < runwayLayers) {
@@ -147,7 +214,7 @@ export class TowerGenerator {
         { start: safeSpan, end: TWO_PI, type: 'hazard' },
       ];
 
-      if (i === Math.max(3, Math.floor(runwayLayers * 0.55) + this.runwayStarOffset)) {
+      if (i === Math.max(this.mode === 'daily' ? 3 : 6, Math.floor(runwayLayers * 0.55) + this.runwayStarOffset)) {
         segments = this.injectSegment(segments, 'star', 0.26);
       }
 
@@ -216,10 +283,7 @@ export class TowerGenerator {
 
   private buildTutorialSlab(i: number): Slab {
     if (i === TUTORIAL_GATE_INDEX + 1) {
-      return {
-        ...this.buildPerkSlab(i, TWO_PI * 0.86),
-        perkChoices: ['armor_breaker', 'aegis_loop', 'bullet_time'].map((id) => RUN_PERKS.find((perk) => perk.id === id)!),
-      };
+      return { ...this.makeSafeSlab(i), supplyPerk: 'overclock' };
     }
     const isGate = i === TUTORIAL_GATE_INDEX;
     const safeSpan = TWO_PI * (isGate ? 0.5 : 0.78);
@@ -250,7 +314,7 @@ export class TowerGenerator {
 
     if (this.setPieceQueue.length === 0) {
       let bag: SetPieceKind[];
-      if (tier === 5) {
+      if (tier >= 5) {
         // LV.5 地狱：全程高压机关，零缓冲直穿段
         bag = [
           'phase-wall',
@@ -343,7 +407,7 @@ export class TowerGenerator {
       } else {
         this.pieceMod = depth < 3 ? 'steady' : cfg.preferredMod;
       }
-    } else if (tier === 5) {
+    } else if (tier >= 5) {
       const mRoll = r();
       if (mRoll < 0.1) this.pieceMod = 'steady';
       else if (mRoll < 0.36) this.pieceMod = 'pulse';
@@ -719,13 +783,14 @@ export function getSegmentAt(
 export function resolveImpactSegment(
   slab: Slab,
   elapsed: number,
-  forgiveness = 0.032
+  forgiveness = 0.032,
+  impactAngle = 0
 ): SlabSegment {
-  const center = getSegmentAt(slab, 0, elapsed);
+  const center = getSegmentAt(slab, impactAngle, elapsed);
   if (center.type !== 'hazard' || forgiveness <= 0) return center;
-  const right = getSegmentAt(slab, forgiveness, elapsed);
-  if (right.type !== 'hazard') return right;
-  const left = getSegmentAt(slab, -forgiveness, elapsed);
-  if (left.type !== 'hazard') return left;
+  const right = getSegmentAt(slab, impactAngle + forgiveness, elapsed);
+  if (right.type !== 'hazard' && right.type !== 'spikes') return right;
+  const left = getSegmentAt(slab, impactAngle - forgiveness, elapsed);
+  if (left.type !== 'hazard' && left.type !== 'spikes') return left;
   return center;
 }

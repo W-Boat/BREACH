@@ -20,7 +20,6 @@ const STEPS = [
   ['TAP_SMASH', 'HOLD_SMASH'],
   ['RELEASE_DODGE'],
   ['PERK_LAYER'],
-  ['TOWER_EVENT', 'EVENT_COMPLETE'],
   ['SUPPLY', 'FEVER'],
   ['PERFORMANCE'],
 ] as const;
@@ -99,41 +98,8 @@ export function TutorialOverlay({
 
         {step === 'PERK_LAYER' && (
           <>
-            <h2 id="tutorial-step-title" className={TITLE}>强化层 · 三选一</h2>
-            <p className="text-base font-bold">看准球下方的编号，按住画面砸穿</p>
-            <div className="grid grid-cols-3 gap-1.5">
-              {activePerkChoices.map((perk, index) => (
-                <div key={perk.id}
-                  className={`relative isolate flex min-h-12 min-w-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--hairline)] px-1 py-1 text-sm font-black ${focusedPerkIndex === index ? 'bg-[var(--inv-bg)] text-[var(--inv-fg)]' : 'bg-[var(--surface-subtle)]'}`}>
-                  <span className="font-mono-num">{index + 1}</span>
-                  <span>{perk.name}</span>
-                  {focusedPerkIndex === index && perkChargeProgress > 0 && (
-                    <span className="absolute inset-y-0 left-0 -z-10 bg-current/20" style={{ width: `${perkChargeProgress * 100}%` }} />
-                  )}
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        {step === 'TOWER_EVENT' && (
-          <>
-            <h2 id="tutorial-step-title" className="text-base font-bold">
-              {equippedPerk ? `已获得强化 · ${equippedPerk.name}` : '意外事件'}
-            </h2>
-            {towerEvent && <TowerEventBanner key={towerEvent.sequence} notice={towerEvent} />}
-          </>
-        )}
-
-        {step === 'EVENT_COMPLETE' && (
-          <>
-            <h2 id="tutorial-step-title" className={TITLE}>连锁击碎 {TOWER_EVENTS.domino.layers} 层</h2>
-            <SettingsToggle label="启用意外事件" icon={<Zap size={16} />} checked={towerEventsEnabled}
-              onToggle={onToggleTowerEvents} className="pointer-events-auto text-sm!" />
-            <button type="button" onClick={onShowPerformancePrompt}
-              className={`${STEP_BUTTON} border-[var(--inv-bg)] bg-[var(--inv-bg)] text-[var(--inv-fg)]`}>
-              继续
-            </button>
+            <h2 id="tutorial-step-title" className={TITLE}>轻点破开强化补给</h2>
+            <p className="text-base font-bold">破层即获得「连破更快进入超神」。</p>
           </>
         )}
 

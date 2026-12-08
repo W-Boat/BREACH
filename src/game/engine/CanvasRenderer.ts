@@ -1,4 +1,5 @@
-import { DEFAULT_THEME, HALF_PI, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
+import { TOWER_MECHANICS } from './TowerMechanics';
+import { DEFAULT_THEME, HALF_PI, RUN_PERKS, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
 import { eventSlab, type TowerEventId } from './TowerEvents';
 import type {
   CorePhase,
@@ -111,6 +112,9 @@ export interface RenderState {
   slabs: Slab[];
   camY: number;
   orbY: number;
+  orbAngle?: number;
+  boardTilt?: number;
+  boardFlip?: number;
   orbVy: number;
   orbScaleX: number;
   orbScaleY: number;
@@ -387,6 +391,18 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
+    const orbX = cx + halfW * Math.sin(s.orbAngle ?? 0);
+    const reduced = this.motionPreference.matches;
+    const flip = reduced ? (s.boardFlip ?? 0) >= .5 ? 1 : 0 : s.boardFlip ?? 0;
+    const tilt = reduced ? Math.round((s.boardTilt ?? 0) * 10) / 10 : s.boardTilt ?? 0;
+    if (flip > .001 || Math.abs(tilt) > .001) {
+      ctx.translate(cx, vh * .52);
+      ctx.rotate(tilt);
+      const scale = Math.cos(flip * Math.PI);
+      ctx.scale(1, Math.sign(scale || 1) * Math.max(.15, Math.abs(scale)));
+      ctx.translate(-cx, -vh * .52);
+    }
+
     // 2. 建筑中轴立柱
     const coreHalfW = 11;
     const spineTopY = surfaceY + (s.activeIndex * PHYSICS.SLAB_PITCH - s.camY) + 4;
@@ -409,7 +425,9 @@ export class CanvasRenderer {
     const endIdx = Math.min(s.slabs.length - 1, s.activeIndex + maxVisible);
 
     for (let idx = endIdx; idx >= s.activeIndex; idx--) {
-      const slab = eventSlab(s.slabs[idx], s.towerEventId, s.elapsed);
+      const source = eventSlab(s.slabs[idx], s.towerEventId, s.elapsed);
+      const slab: Slab = s.isOverdrive && source.segments[0]?.type === 'perk_1'
+        ? { ...source, segments: [{ start: 0, end: TWO_PI, type: 'safe' }] } : source;
       if (slab.core === 'body') continue;
       const y = surfaceY + (slab.index * PHYSICS.SLAB_PITCH - s.camY);
       if (y > vh + 40 || y < -50) continue;
@@ -539,7 +557,7 @@ export class CanvasRenderer {
       const distAbove = Math.max(0, topSlabWorldY - (s.orbY + PHYSICS.ORB_RADIUS));
       const prox = Math.max(0, Math.min(1, 1 - distAbove / 72));
       const orbScreenY = surfaceY + (s.orbY - s.camY);
-      const isDangerBelow = s.surfaceHitType === 'hazard' && !s.isOverdrive && s.invulnTimer <= 0;
+      const isDangerBelow = (s.surfaceHitType === 'hazard' || s.surfaceHitType === 'spikes') && !s.isOverdrive && s.invulnTimer <= 0;
 
       ctx.save();
 
@@ -553,8 +571,8 @@ export class CanvasRenderer {
           ctx.lineWidth = s.isHolding ? 1.5 : 1;
           ctx.setLineDash(isDangerBelow ? [3, 4] : []);
           ctx.beginPath();
-          ctx.moveTo(cx, lineStartY);
-          ctx.lineTo(cx, lineEndY);
+          ctx.moveTo(orbX, lineStartY);
+          ctx.lineTo(orbX, lineEndY);
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -567,7 +585,7 @@ export class CanvasRenderer {
         ctx.fillStyle = fgColor;
         ctx.globalAlpha = 0.08 + prox * 0.28;
         ctx.beginPath();
-        ctx.ellipse(cx, topSlabY + 1.5, shadowRx, shadowRy, 0, 0, TWO_PI);
+        ctx.ellipse(orbX, topSlabY + 1.5, shadowRx, shadowRy, 0, 0, TWO_PI);
         ctx.fill();
       }
 
@@ -579,13 +597,13 @@ export class CanvasRenderer {
       ctx.lineWidth = 1.6;
       // 左括号
       ctx.beginPath();
-      ctx.moveTo(cx - bracketSpread + 3, topSlabY + 2);
-      ctx.lineTo(cx - bracketSpread, topSlabY + 2);
-      ctx.lineTo(cx - bracketSpread, topSlabY + 2 + bracketH);
+      ctx.moveTo(orbX - bracketSpread + 3, topSlabY + 2);
+      ctx.lineTo(orbX - bracketSpread, topSlabY + 2);
+      ctx.lineTo(orbX - bracketSpread, topSlabY + 2 + bracketH);
       // 右括号
-      ctx.moveTo(cx + bracketSpread - 3, topSlabY + 2);
-      ctx.lineTo(cx + bracketSpread, topSlabY + 2);
-      ctx.lineTo(cx + bracketSpread, topSlabY + 2 + bracketH);
+      ctx.moveTo(orbX + bracketSpread - 3, topSlabY + 2);
+      ctx.lineTo(orbX + bracketSpread, topSlabY + 2);
+      ctx.lineTo(orbX + bracketSpread, topSlabY + 2 + bracketH);
       ctx.stroke();
 
       // 中央精准落点芯：安全为清晰白点，斜纹危险为锐利微叉
@@ -594,16 +612,16 @@ export class CanvasRenderer {
         ctx.globalAlpha = 0.72 + Math.sin(s.elapsed * 22) * 0.22;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(cx - 3.5, topSlabY - 6.5);
-        ctx.lineTo(cx + 3.5, topSlabY - 0.5);
-        ctx.moveTo(cx + 3.5, topSlabY - 6.5);
-        ctx.lineTo(cx - 3.5, topSlabY - 0.5);
+        ctx.moveTo(orbX - 3.5, topSlabY - 6.5);
+        ctx.lineTo(orbX + 3.5, topSlabY - 0.5);
+        ctx.moveTo(orbX + 3.5, topSlabY - 6.5);
+        ctx.lineTo(orbX - 3.5, topSlabY - 0.5);
         ctx.stroke();
       } else {
         ctx.fillStyle = bgColor;
         ctx.globalAlpha = 0.7 + prox * 0.3;
         ctx.beginPath();
-        ctx.arc(cx, topSlabY + 5, 1.8 + prox * 1.1, 0, TWO_PI);
+        ctx.arc(orbX, topSlabY + 5, 1.8 + prox * 1.1, 0, TWO_PI);
         ctx.fill();
       }
 
@@ -706,7 +724,7 @@ export class CanvasRenderer {
           ctx.globalAlpha = frac * (s.isOverdrive ? 0.28 : 0.16);
           ctx.fillStyle = fgColor;
           ctx.beginPath();
-          ctx.arc(cx, ty, PHYSICS.ORB_RADIUS * (0.4 + frac * 0.45), 0, TWO_PI);
+          ctx.arc(orbX, ty, PHYSICS.ORB_RADIUS * (0.4 + frac * 0.45), 0, TWO_PI);
           ctx.fill();
           ctx.restore();
         }
@@ -719,7 +737,7 @@ export class CanvasRenderer {
         ctx.globalAlpha = s.peakReady * 0.85;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY, pr, 0, TWO_PI);
+        ctx.arc(orbX, orbScreenY, pr, 0, TWO_PI);
         ctx.stroke();
         ctx.restore();
       }
@@ -735,7 +753,7 @@ export class CanvasRenderer {
         ctx.globalAlpha = 0.16;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY, ringR, 0, TWO_PI);
+        ctx.arc(orbX, orbScreenY, ringR, 0, TWO_PI);
         ctx.stroke();
 
         ctx.globalAlpha = s.overdriveCooldown > 0 && !s.isOverdrive ? 0.35 : 1;
@@ -745,7 +763,7 @@ export class CanvasRenderer {
           ctx.setLineDash([4, 4]);
         }
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY, ringR, -HALF_PI, -HALF_PI + TWO_PI * ringProgress);
+        ctx.arc(orbX, orbScreenY, ringR, -HALF_PI, -HALF_PI + TWO_PI * ringProgress);
         ctx.stroke();
         ctx.restore();
       }
@@ -753,7 +771,7 @@ export class CanvasRenderer {
       if (s.shieldCharges > 0) {
         const shieldR = PHYSICS.ORB_RADIUS + 15;
         ctx.save();
-        ctx.translate(cx, orbScreenY);
+        ctx.translate(orbX, orbScreenY);
         ctx.rotate(s.elapsed * 1.6);
         ctx.strokeStyle = fgColor;
         ctx.lineWidth = 1.6;
@@ -772,10 +790,10 @@ export class CanvasRenderer {
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.moveTo(cx - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
-        ctx.lineTo(cx - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
-        ctx.moveTo(cx + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
-        ctx.lineTo(cx + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
+        ctx.moveTo(orbX - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
+        ctx.lineTo(orbX - PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
+        ctx.moveTo(orbX + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 4);
+        ctx.lineTo(orbX + PHYSICS.ORB_RADIUS * 0.65, orbScreenY - PHYSICS.ORB_RADIUS - 22);
         ctx.stroke();
         ctx.restore();
       }
@@ -785,7 +803,7 @@ export class CanvasRenderer {
         const [pose, animationTime] = showCharacter ? getOrbAction(s) : ['idle', s.elapsed] as const;
         const contactOffset = showCharacter ? (1 - s.orbScaleY) * PHYSICS.ORB_RADIUS : 0;
         ctx.save();
-        ctx.translate(cx, orbScreenY + contactOffset);
+        ctx.translate(orbX, orbScreenY + contactOffset);
         ctx.scale(s.orbScaleX, s.orbScaleY);
         drawOrbSkin(
           ctx,
@@ -808,11 +826,11 @@ export class CanvasRenderer {
         const impactY = orbScreenY + PHYSICS.ORB_RADIUS;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(cx, impactY, PHYSICS.ORB_RADIUS + 5, 0, TWO_PI);
+        ctx.arc(orbX, impactY, PHYSICS.ORB_RADIUS + 5, 0, TWO_PI);
         ctx.stroke();
         ctx.globalAlpha = 0.8 * (1 - impact);
         ctx.beginPath();
-        ctx.arc(cx, impactY, PHYSICS.ORB_RADIUS + 8 + 23 * impact, 0, TWO_PI);
+        ctx.arc(orbX, impactY, PHYSICS.ORB_RADIUS + 8 + 23 * impact, 0, TWO_PI);
         ctx.stroke();
         ctx.restore();
       }
@@ -825,13 +843,13 @@ export class CanvasRenderer {
         ctx.globalAlpha = 0.22;
         ctx.lineWidth = 3.5;
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY, pr, 0, TWO_PI);
+        ctx.arc(orbX, orbScreenY, pr, 0, TWO_PI);
         ctx.stroke();
 
         ctx.globalAlpha = 0.96;
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(cx, orbScreenY, pr, -HALF_PI, -HALF_PI + TWO_PI * s.perkChargeProgress);
+        ctx.arc(orbX, orbScreenY, pr, -HALF_PI, -HALF_PI + TWO_PI * s.perkChargeProgress);
         ctx.stroke();
         ctx.restore();
       }
@@ -842,7 +860,7 @@ export class CanvasRenderer {
         ctx.font = '700 13px "JetBrains Mono", "Noto Sans SC", monospace';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`×${String(s.combo).padStart(2, '0')}`, cx + PHYSICS.ORB_RADIUS + 20, orbScreenY);
+        ctx.fillText(`×${String(s.combo).padStart(2, '0')}`, orbX + PHYSICS.ORB_RADIUS + 20, orbScreenY);
         ctx.restore();
       }
     }
@@ -1187,6 +1205,20 @@ export class CanvasRenderer {
             ctx.fill();
           }
           ctx.restore();
+        } else if (seg.type === 'spikes') {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(x0, y, segW, h);
+          ctx.fillStyle = hazardColor;
+          const teeth = Math.max(1, Math.round(segW / 9));
+          for (let tooth = 0; tooth < teeth; tooth++) {
+            const step = segW / teeth;
+            const x = x0 + tooth * step;
+            ctx.beginPath();
+            ctx.moveTo(x, y + h - 2);
+            ctx.lineTo(x + step * .5, y + 2);
+            ctx.lineTo(x + step, y + h - 2);
+            ctx.fill();
+          }
         } else if (seg.type === 'perk_1' || seg.type === 'perk_2' || seg.type === 'perk_3') {
           drawPerkSlabSegment(
             ctx,
@@ -1254,30 +1286,23 @@ export class CanvasRenderer {
     ctx.lineWidth = isTopActive ? 2 : 1.4;
     ctx.strokeRect(cx - halfW, y, halfW * 2, h);
 
-    if (slab.shieldPickup && !details.distant) {
+    if (slab.shieldPickup || slab.supplyPerk || slab.mechanic) {
+      const definition = slab.mechanic ? TOWER_MECHANICS[slab.mechanic.id] : undefined;
+      const name = slab.supplyPerk ? RUN_PERKS.find(({ id }) => id === slab.supplyPerk)?.name
+        : definition?.name;
       ctx.save();
-      const timed = slab.shieldPickup === 'timed';
-      ctx.fillStyle = fgColor;
-      ctx.fillRect(cx - 38, y + 1, 76, h - 2);
-      const midY = y + h / 2;
-      ctx.strokeStyle = bgColor;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(cx - 27, midY - 4.5);
-      ctx.lineTo(cx - 18, midY - 4.5);
-      ctx.lineTo(cx - 18, midY + 1);
-      ctx.lineTo(cx - 22.5, midY + 5);
-      ctx.lineTo(cx - 27, midY + 1);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fillStyle = bgColor;
-      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
-      ctx.fillText(timed ? '限时盾' : '护盾', cx - 12, midY);
+      ctx.font = `bold ${isTopActive && name ? 11 : 13}px system-ui, sans-serif`;
+      const mark = slab.mechanic?.id === 'conveyor' && slab.mechanic.direction < 0 ? '←' : definition?.mark ?? (slab.shieldPickup ? '◈' : '✚');
+      const text = name && isTopActive ? mark + ' ' + name : mark;
+      const width = Math.min(halfW * 1.9, ctx.measureText(text).width + 14);
+      ctx.fillStyle = fgColor;
+      ctx.fillRect(cx - width / 2, y + 1, width, h - 2);
+      ctx.fillStyle = bgColor;
+      ctx.fillText(text, cx, y + h / 2, width - 6);
       ctx.restore();
     }
-
     if (details.distant) return;
     ctx.globalAlpha = 0.24;
     ctx.beginPath();

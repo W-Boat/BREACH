@@ -13,6 +13,20 @@ export const COLLAPSE_ALERT_LEAD = 2.5;
 export const COLLAPSE_HIT_ADVANCE = 2;
 export const COLLAPSE_REPEL_CHAIN = 4;
 
+export const PHRASE_BEATS = 8;
+export function getRhythmPhrase(seed: number, phrase: number) {
+  const styles = [
+    { beats: [.58, .58, .58, .58], accent: [0, 4], turn: 1, lane: .83 },
+    { beats: [.65, .5, .65, .5], accent: [0, 3, 6], turn: -1, lane: .79 },
+    { beats: [.51, .51, .64, .51], accent: [0, 2, 5], turn: 1, lane: .76 },
+  ];
+  return styles[((seed >>> 0) + phrase) % styles.length];
+}
+export function beatLength(seed: number, beat: number): number {
+  const phrase = getRhythmPhrase(seed, Math.floor(beat / PHRASE_BEATS));
+  return phrase.beats[beat % phrase.beats.length];
+}
+
 const DISTORTION_ORDER: readonly DistortionRule[] = ['normal', 'reverse', 'release', 'armor', 'gravity'];
 
 export const DISTORTION_LABELS: Record<DistortionRule, string> = {

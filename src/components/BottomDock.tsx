@@ -9,6 +9,7 @@ export type DrawerType =
   | 'share'
   | 'themes'
   | 'skins'
+  | 'packs'
   | 'achievements'
   | 'stats'
   | 'leaderboard'

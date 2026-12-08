@@ -1,5 +1,6 @@
 import { Calendar, Check, Lock, Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { LEVEL_SIX } from '../game/engine/TowerMechanics';
 import { getStageConfig } from '../game/config';
 import { getTodayInfo } from '../game/prng';
 import type { PlayerProfile, RotationMod } from '../game/types';
@@ -47,7 +48,7 @@ export function MissionsDrawer({
   const today = getTodayInfo();
   const maxUnlockedStage = profile.trialCleared + 1;
   const displayStageCount = Math.max(18, Math.ceil((maxUnlockedStage + 3) / 6) * 6);
-  const currentStageCfg = getStageConfig(maxUnlockedStage);
+  const currentStageCfg = getStageConfig(maxUnlockedStage, Boolean(profile.geniusEnabled && profile.difficulty >= LEVEL_SIX));
 
   return (
     <DrawerShell
@@ -193,7 +194,7 @@ export function MissionsDrawer({
           {/* 清晰大号关卡矩阵 */}
           <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
             {Array.from({ length: displayStageCount }, (_, i) => i + 1).map((n) => {
-              const cfg = getStageConfig(n);
+              const cfg = getStageConfig(n, Boolean(profile.geniusEnabled && profile.difficulty >= LEVEL_SIX));
               const cleared = n <= profile.trialCleared;
               const unlocked = n <= maxUnlockedStage;
               const isCurrent = n === maxUnlockedStage;

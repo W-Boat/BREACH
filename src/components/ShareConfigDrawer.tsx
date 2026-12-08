@@ -35,7 +35,6 @@ export function ShareConfigDrawer({ current, initialImport, getQuote, onApply, o
   const [showLink, setShowLink] = useState(false);
   const link = buildGameShareUrl(current, window.location.href);
   const quote = candidate ? getQuote(candidate) : null;
-  const remaining = quote ? quote.total - quote.balance : 0;
 
   const preview = (contents: string) => {
     const config = parseGameShare(contents);
@@ -116,11 +115,10 @@ export function ShareConfigDrawer({ current, initialImport, getQuote, onApply, o
                 <ul className="space-y-1">
                   {quote.items.map((item) => (
                     <li key={item.id} className="flex justify-between gap-2">
-                      <span>{item.name}</span><span>{item.price ? `${item.price} 碎晶` : '免费'}</span>
+                      <span>{item.name}</span><span>{'卡池获得'}</span>
                     </li>
                   ))}
                 </ul>
-                {quote.total > 0 && <p className="text-[var(--muted)]">当前余额 {quote.balance} 碎晶{remaining > 0 && ` · 还差 ${remaining}`}</p>}
               </div>
             )}
             <div className="flex gap-2">
@@ -129,10 +127,10 @@ export function ShareConfigDrawer({ current, initialImport, getQuote, onApply, o
                 setError(null);
                 onCancel();
               }}>取消导入</button>
-              <button type="button" disabled={remaining > 0}
+              <button type="button" disabled={quote.items.length > 0}
                 onClick={() => setError(onApply(candidate, quote.total))}
                 className="min-h-10 flex-1 cursor-pointer rounded-lg bg-[var(--inv-bg)] px-2 text-xs font-black text-[var(--inv-fg)] disabled:cursor-default disabled:opacity-45">
-                {quote.total > 0 ? `花费 ${quote.total} 碎晶解锁并应用` : '应用配置'}
+                应用配置
               </button>
             </div>
           </div>

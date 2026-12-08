@@ -253,8 +253,6 @@ export function SkinsDrawer({
                   : 'hatch'
                 : loadout[item.category];
             const equipped = !lockedBySoftMode && effectiveEquippedId === item.id;
-            const lockedByAch = !owned && Boolean(item.achievementId);
-            const affordable = profile.crystals >= item.price;
 
             return (
               <div
@@ -319,25 +317,10 @@ export function SkinsDrawer({
                     >
                       立即装备
                     </button>
-                  ) : lockedByAch ? (
-                    <div className="flex h-9 items-center justify-center rounded-xl border border-dashed border-[var(--hairline)] bg-[var(--surface-subtle)] px-2 text-center text-[11px] font-medium text-[var(--muted)]">
-                      {item.unlockHint}
-                    </div>
+                  ) : item.id === 'naiwa' ? (
+                    <button type="button" onClick={() => onBuyOrEquip(item.id)} className="arcade-key min-h-11 w-full">免费装备</button>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={!affordable}
-                      onClick={() => onBuyOrEquip(item.id)}
-                      className={`h-9 w-full rounded-xl border text-xs font-bold transition-colors ${
-                        affordable
-                          ? 'border-[var(--fg)] bg-[var(--surface)] text-[var(--fg)] hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer'
-                          : 'cursor-not-allowed border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--muted)]'
-                      }`}
-                    >
-                      {item.price === 0 ? '免费装备' : affordable
-                        ? `解锁并使用 · ${item.price} 碎晶`
-                        : `需 ${item.price} 碎晶（当前不足）`}
-                    </button>
+                    <span className="grid min-h-11 place-items-center text-sm font-bold">卡池获得</span>
                   )}
                 </div>
               </div>

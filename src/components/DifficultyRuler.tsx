@@ -2,12 +2,14 @@ import { ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DifficultySignal } from './DifficultySignal';
 import { getTierAccentColor } from './difficultyAppearance';
+import { GENIUS_MAX, GENIUS_MIN, LEVEL_SIX, LEVEL_SEVEN } from '../game/engine/TowerMechanics';
 import { getDifficultyProfile } from '../game/config';
 
 export type RulerVisualState = 'expanded' | 'narrow' | 'hidden';
 
 interface DifficultyRulerProps {
   value: number;
+  genius?: boolean;
   visualState: Exclude<RulerVisualState, 'hidden'>;
   isDarkTheme?: boolean;
   softMode?: boolean;
@@ -17,12 +19,14 @@ interface DifficultyRulerProps {
 
 const TOTAL_TICKS = 40;
 const TIER_BOUNDARIES = [20, 40, 65, 85];
-const TIER_SNAPS: ReadonlyArray<{ tier: 1 | 2 | 3 | 4 | 5; label: string; snap: number }> = [
+const TIER_SNAPS: ReadonlyArray<{ tier: 1 | 2 | 3 | 4 | 5 | 6 | 7; label: string; snap: number }> = [
   { tier: 1, label: '畅爽', snap: 10 },
   { tier: 2, label: '简单', snap: 30 },
   { tier: 3, label: '进阶', snap: 52 },
   { tier: 4, label: '极难', snap: 75 },
   { tier: 5, label: '地狱', snap: 94 },
+  { tier: 6, label: 'LV.6', snap: 110 },
+  { tier: 7, label: 'LV.7', snap: 132 },
 ];
 const EXPANDED_IDLE_MS = 3200;
 const NARROW_IDLE_MS = 3200;
@@ -34,6 +38,7 @@ const NARROW_IDLE_MS = 3200;
  */
 export function DifficultyRuler({
   value,
+  genius = false,
   visualState,
   isDarkTheme = false,
   softMode = false,
@@ -48,6 +53,11 @@ export function DifficultyRuler({
   const [timerKey, setTimerKey] = useState(0);
 
   const profile = getDifficultyProfile(value);
+  const minimum = genius ? GENIUS_MIN : 0;
+  const maximum = genius ? GENIUS_MAX : 100;
+  const percent = (level: number) => (level - minimum) / (maximum - minimum) * 100;
+  const snaps = TIER_SNAPS.filter(({ snap }) => snap >= minimum && snap <= maximum);
+  const boundaries = [...TIER_BOUNDARIES, LEVEL_SIX, LEVEL_SEVEN].filter(level => level > minimum && level < maximum);
   const tierColor = getTierAccentColor(profile.tierIndex, isDarkTheme, softMode);
 
   useEffect(() => {
@@ -91,7 +101,7 @@ export function DifficultyRuler({
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const next = Math.round(ratio * 100);
+    const next = Math.round(minimum + ratio * (maximum - minimum));
     if (next !== lastValueRef.current) {
       lastValueRef.current = next;
       onChange(next);
@@ -130,10 +140,10 @@ export function DifficultyRuler({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
       e.preventDefault();
-      onChange(Math.max(0, value - 5));
+      onChange(Math.max(minimum, value - 5));
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
       e.preventDefault();
-      onChange(Math.min(100, value + 5));
+      onChange(Math.min(maximum, value + 5));
     }
   };
 
@@ -238,8 +248,8 @@ export function DifficultyRuler({
                 role="slider"
                 tabIndex={0}
                 aria-label="调整游戏难度"
-                aria-valuemin={0}
-                aria-valuemax={100}
+                aria-valuemin={minimum}
+                aria-valuemax={maximum}
                 aria-valuenow={profile.value}
                 aria-valuetext={`${profile.tierCode} ${profile.tierLabel} ${profile.value}`}
                 onPointerDown={handlePointerDown}
@@ -258,7 +268,7 @@ export function DifficultyRuler({
                         : 'transition-[width,background-color] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                     style={{
-                      width: `${profile.value}%`,
+                      width: `${percent(profile.value)}%`,
                       backgroundColor: tierColor,
                       opacity: isDarkTheme ? 0.28 : 0.2,
                     }}
@@ -272,19 +282,19 @@ export function DifficultyRuler({
                         : 'transition-[width,background-color] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                     style={{
-                      width: `${profile.value}%`,
+                      width: `${percent(profile.value)}%`,
                       backgroundColor: tierColor,
                     }}
                   />
 
                   {/* 5 档强视觉分界线（20% / 40% / 65% / 85%） */}
-                  {TIER_BOUNDARIES.map((pct) => (
+                  {boundaries.map((pct) => (
                     <span
                       key={pct}
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-y-0 w-[1.5px]"
                       style={{
-                        left: `${pct}%`,
+                        left: `${percent(pct)}%`,
                         backgroundColor: 'var(--fg)',
                         opacity: isDarkTheme ? 0.28 : 0.24,
                       }}
@@ -296,7 +306,7 @@ export function DifficultyRuler({
                       const isMajor = i % 10 === 0;
                       const isMid = i % 5 === 0 && !isMajor;
                       const pct = (i / TOTAL_TICKS) * 100;
-                      const passed = pct <= profile.value;
+                      const passed = pct <= percent(profile.value);
                       return (
                         <span
                           key={i}
@@ -325,7 +335,7 @@ export function DifficultyRuler({
                       ? ''
                       : 'transition-[left] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]'
                   }`}
-                  style={{ left: `${profile.value}%` }}
+                  style={{ left: `${percent(profile.value)}%` }}
                 >
                   <div
                     className={`mx-auto flex h-3 w-3.5 items-center justify-center rounded-t-[3px] rounded-b-[5px] shadow-[0_2px_8px_rgba(0,0,0,0.32)] transition-transform duration-150 ${
@@ -343,8 +353,8 @@ export function DifficultyRuler({
               </div>
 
               {/* 底部 5 档阶梯吸附按钮（深浅背景下文字均清晰可读） */}
-              <div className="mt-1.5 grid grid-cols-5 gap-1">
-                {TIER_SNAPS.map((item) => {
+              <div className="mt-1.5 grid grid-cols-5 gap-1" style={{ gridTemplateColumns: `repeat(${snaps.length}, minmax(0, 1fr))` }}>
+                {snaps.map((item) => {
                   const active = profile.tierIndex === item.tier;
                   const btnAccent = getTierAccentColor(item.tier, isDarkTheme, softMode);
                   return (

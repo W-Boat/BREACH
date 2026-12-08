@@ -99,7 +99,7 @@ export function computeProgressiveUnlock(profile: PlayerProfile): ProgressiveUnl
 
 export interface DifficultyProfile {
   value: number;
-  tierIndex: 1 | 2 | 3 | 4 | 5;
+  tierIndex: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   tierCode: string;
   tierLabel: string;
   shortLabel: string;
@@ -121,6 +121,19 @@ export interface DifficultyProfile {
  * 得分倍率：畅爽 0.30–0.45，简单 0.58–0.80，进阶 1.05–1.55，极难 2.20–3.20，地狱 4.00–6.50。
  */
 export function getDifficultyProfile(raw: number): DifficultyProfile {
+  if (raw > 100) {
+    const base = getDifficultyProfile(100);
+    const value = Math.min(140, Math.round(raw));
+    const expert = value >= 121;
+    const climb = (value - 100) / 40;
+    return {
+      ...base, value, tierIndex: expert ? 7 : 6, tierCode: expert ? 'LV.7' : 'LV.6',
+      tierLabel: expert ? '天才极限' : '天才进阶', shortLabel: expert ? '极限' : '天才',
+      feelDesc: expert ? '反向超频 · 高压机关' : '塔环冻结 · 时间机关',
+      speedMult: base.speedMult + climb * .65, scoreMult: base.scoreMult + climb * 2,
+      overdriveComboReq: base.overdriveComboReq + (expert ? 3 : 1), edgeForgiveness: 0,
+    };
+  }
   const value = Math.max(0, Math.min(100, Math.round(raw)));
 
   if (value < 20) {
@@ -561,112 +574,112 @@ export const PERK_TRIGGER_DEPTHS = [12, 28, 48, 72, 100, 132, 168];
 export const RUN_PERKS: RunPerkDef[] = [
   {
     id: 'heavy_cleave',
-    name: '重锤余震',
+    name: '重砸多穿一层',
     desc: '高点重砸额外多贯穿 1 层安全块，并直接震碎铁甲',
     tag: '爆发',
     tier: 'core',
   },
   {
     id: 'bullet_time',
-    name: '子弹时间',
+    name: '命中延长减速',
     desc: '命中刀尖星标或穿针窄门时，慢动作时长翻倍',
     tag: '控速',
     tier: 'core',
   },
   {
     id: 'edge_dancer',
-    name: '刀尖舞者',
+    name: '擦边多得分',
     desc: '危险擦边判定窗口扩大，每次擦边额外充能 25% 狂热并 +4 分',
     tag: '擦边',
     tier: 'core',
   },
   {
     id: 'armor_breaker',
-    name: '破甲连斩',
+    name: '连击加快破甲',
     desc: '达到 3 连击即可直接一击粉碎铁甲块，破甲得分 +3',
     tag: '攻坚',
     tier: 'core',
   },
   {
     id: 'aegis_loop',
-    name: '护盾余波',
+    name: '挡击延长保护',
     desc: '护盾挡住撞击后，多保护你 0.7 秒。',
     tag: '容错',
     tier: 'core',
   },
   {
     id: 'overclock',
-    name: '超频狂热',
+    name: '连破更快进入超神',
     desc: '狂热所需连击降低 2 层，但结束时弹跳高度更高',
     tag: '节奏',
     tier: 'core',
   },
   {
     id: 'greed_multiplier',
-    name: '高危悬赏',
+    name: '破层多得分',
     desc: '本局所有得分与碎晶收益提升 60%，但狂热时间缩减 0.25 秒',
     tag: '高回报',
     tier: 'rare',
   },
   {
     id: 'gear_master',
-    name: '齿轮掌控',
+    name: '击中齿轮减速',
     desc: '砸穿转向齿轮时额外 +5 分并触发 0.9 秒微减速',
     tag: '机关',
     tier: 'core',
   },
   {
     id: 'shockwave_core',
-    name: '震荡核爆',
+    name: '挡击震碎两层',
     desc: '触发狂热穿透或护盾偏折瞬间，额外震碎下方 2 层',
     tag: '爆发',
     tier: 'rare',
   },
   {
     id: 'apex_magnet',
-    name: '顶峰节拍',
+    name: '跃起扩大重砸窗口',
     desc: '高点重砸节拍窗口延长 65%，暴击砸层额外 +4 分',
     tag: '节拍',
     tier: 'core',
   },
   {
     id: 'phantom_step',
-    name: '残影缓冲',
+    name: '结束超神短暂无敌',
     desc: '狂热结束与续关后的无敌安全期延长 0.9 秒，容错拉满',
     tag: '容错',
     tier: 'core',
   },
   {
     id: 'crystal_siphon',
-    name: '碎晶虹吸',
+    name: '连破赚取碎晶',
     desc: '每次击碎星标或达成 8 连击，局内直接掠夺 +2 碎晶',
     tag: '收益',
     tier: 'rare',
   },
   {
     id: 'needle_sniper',
-    name: '穿针大师',
+    name: '穿窄门多破一层',
     desc: '命中穿针窄门额外 +10 分、直充 55% 狂热并多穿 1 层',
     tag: '攻坚',
     tier: 'rare',
   },
   {
     id: 'flow_surge',
-    name: '惯性洪流',
+    name: '连破提升下坠速度',
     desc: '连破穿透速度上限提升 30%，8 连击起每层额外 +2 分',
     tag: '节奏',
     tier: 'core',
   },
   {
     id: 'time_bank',
-    name: '时停蓄能',
+    name: '每破十二层减速',
     desc: '每砸穿 12 层自动开启 0.85 秒免费子弹时间，轻松读秒',
     tag: '控速',
     tier: 'rare',
   },
   {
     id: 'last_stand',
-    name: '绝境反击',
+    name: '挡一次撞击',
     desc: '本局首次撞上斜纹免死弹起，并立刻反手开启 1.2 秒狂热',
     tag: '奇袭',
     tier: 'rare',
@@ -1497,7 +1510,7 @@ const STAGE_THEMES: Array<{
 
 export const DAILY_CLEAR_DEPTH = 45;
 
-export function getStageConfig(stageNumber: number): StageConfig {
+export function getStageConfig(stageNumber: number, timeTrials = true): StageConfig {
   const n = Math.max(1, Math.floor(stageNumber));
   const theme = STAGE_THEMES[(n - 1) % STAGE_THEMES.length];
   const cycle = Math.floor((n - 1) / STAGE_THEMES.length);
@@ -1505,7 +1518,7 @@ export function getStageConfig(stageNumber: number): StageConfig {
   const speedMult = Math.min(1.68, 0.96 + (n - 1) * 0.055);
   const hazardDensity = Math.min(0.54, 0.28 + (n - 1) * 0.016);
   const reward = 30 + n * 10;
-  const specialRule = n % 6 === 3 ? 'freeze' : n % 6 === 0 ? 'bank' : undefined;
+  const specialRule = timeTrials && n % 6 === 3 ? 'freeze' : n % 6 === 0 ? 'bank' : undefined;
 
   return {
     stage: n,

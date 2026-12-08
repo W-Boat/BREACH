@@ -57,6 +57,9 @@ interface SettingsDrawerProps {
   onChangeHudBuffLayout: (layout: HudBuffLayout) => void;
   onChangeMenuLayout: (layout: MenuLayout) => void;
   onReplayTutorial: () => void;
+  profile: PlayerProfile;
+  onChooseGenius: (enabled: boolean) => void;
+  onReplayGenius: () => void;
   onClose: () => void;
 }
 
@@ -239,6 +242,7 @@ export function SettingsDrawer({
   onChangeHudBuffLayout,
   onChangeMenuLayout,
   onReplayTutorial,
+  profile, onChooseGenius, onReplayGenius,
   onClose,
 }: SettingsDrawerProps) {
   const [capture, setCapture] = useState<number | null>(null);
@@ -263,7 +267,7 @@ export function SettingsDrawer({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <SettingsToggle label="合成音效" icon={muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             checked={!muted} onToggle={onToggleMute} />
-          <SettingsToggle label="意外事件" icon={<Zap size={16} />} checked={towerEventsEnabled} onToggle={onToggleTowerEvents} />
+          {profile.geniusEnabled && <SettingsToggle label="意外事件（Lv.6–7）" icon={<Zap size={16} />} checked={towerEventsEnabled} onToggle={onToggleTowerEvents} />}
           <SettingsToggle label="死亡时询问复活" icon={<RotateCcw size={16} />} checked={promptForRevive} onToggle={onToggleRevivePrompt} />
           <SettingsToggle label="性能模式" icon={<Gauge size={16} />} checked={performanceMode} onToggle={onTogglePerformanceMode} />
         </div>
@@ -288,10 +292,18 @@ export function SettingsDrawer({
           <TowerSizeSlider label="横向塔宽" value={towerWidth} hint={getWidthLabel(towerWidth)} onChange={onChangeTowerWidth} />
         </SettingsSection>
 
-        <SettingsSection title="强化属性领取方式" icon={<Zap size={16} />}>
+        <SettingsSection title="玩法强度" icon={<Zap size={16} />}>
+          {profile.geniusUnlocked ? <>
+            <SettingsSegments label="玩法强度" options={[[ 'normal', '普通' ], [ 'genius', '天才' ]]}
+              value={profile.geniusEnabled ? 'genius' : 'normal'} onChange={(value) => onChooseGenius(value === 'genius')} />
+            <button type="button" onClick={onReplayGenius} className={BUTTON}>重练天才模式</button>
+          </> : <p>天才模式 · {profile.geniusNormalRuns ?? 0}/5 局普通对局</p>}
+        </SettingsSection>
+        <a href="?debug=1" className="arcade-key inline-flex min-h-11 w-full items-center rounded-xl border border-[var(--hairline)] px-3 font-bold">调试工作台</a>
+        {profile.geniusEnabled && <SettingsSection title="三选一强化领取" icon={<Zap size={16} />}>
           <SettingsSegments label="强化属性领取方式" options={[[ 'manual', '手动自选' ], [ 'auto', '自动领取' ]]}
             value={perkClaimMode} onChange={onChangePerkClaimMode} />
-        </SettingsSection>
+        </SettingsSection>}
 
         <SettingsSection title="顶部 Buff 显示方式" icon={<LayoutGrid size={16} />}>
           <SettingsSegments label="顶部 Buff 显示方式" options={[[ 'merged', '合并固定' ], [ 'split', '分离双栏' ]]}
