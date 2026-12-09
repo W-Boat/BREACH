@@ -131,6 +131,35 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
           check(engine.getHudSnapshot().statuses.some(status => status.id === 'spring' && status.lasting === '现在砸'),
             'HUD marks the spring timing window');
         }
+        const pulses = [];
+        window.wx = { vibrateShort: ({ type }) => pulses.push(type) };
+        try {
+          for (const mode of ['endless', 'bank', 'sonar']) {
+            const launch = () => {
+              engine.startSandbox({ ...cfg, mode });
+              for (const slab of engine.slabs.slice(0, 3)) {
+                slab.segments = [{ start: 0, end: Math.PI * 2, type: 'safe' }];
+              }
+              pulses.length = 0;
+              engine.platform.lastVibrateAt = -Infinity;
+            };
+            launch();
+            engine.beginHold();
+            engine.endHold();
+            hit();
+            check(engine.depth === 1 && pulses.join() === 'light,medium', mode + ': tap input and impact reach WeChat');
+            launch();
+            engine.beginHold();
+            engine.platform.lastVibrateAt = -Infinity;
+            hit(false);
+            engine.platform.lastVibrateAt = -Infinity;
+            hit(false);
+            check(engine.depth === 2 && pulses.join() === 'light,light,medium,medium',
+              mode + ': hold activation and each impact reach WeChat');
+          }
+        } finally {
+          delete window.wx;
+        }
         engine.startSandbox({ ...cfg, fixture: 'spring' });
         engine.slabs[1].segments = [{ start: 0, end: Math.PI * 2, type: 'hazard' }];
         engine.slabs[2].segments = [{ start: 0, end: Math.PI * 2, type: 'armor', hp: 3 }];

@@ -43,7 +43,7 @@ export function getHapticCapabilityInfo(): HapticCapabilityInfo {
  */
 export class WebPlatformBridge implements PlatformBridge {
   private hapticMode: HapticMode = 'strong';
-  private lastVibrateAt = 0;
+  private lastVibrateAt = -Infinity;
   private lastStylePriority = 0;
   private iosSwitchLabel: HTMLLabelElement | null = null;
   private readonly isIOS: boolean;
@@ -131,6 +131,8 @@ export class WebPlatformBridge implements PlatformBridge {
 
   public vibrate(style: HapticStyle): void {
     if (this.hapticMode === 'off') return;
+    const wechat = getWeChatHaptics();
+    if (!wechat && !this.isIOS && typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === false) return;
 
     const priority =
       style === 'heavy' ? 4 : style === 'burst' ? 3 : style === 'medium' ? 2 : 1;
@@ -142,7 +144,6 @@ export class WebPlatformBridge implements PlatformBridge {
     this.lastVibrateAt = now;
     this.lastStylePriority = priority;
 
-    const wechat = getWeChatHaptics();
     if (wechat) {
       const type = style === 'burst' || style === 'heavy' ? (this.hapticMode === 'strong' ? 'heavy' : 'medium') : style;
       let fellBack = false;

@@ -23,7 +23,8 @@ test('WeChat haptics take priority when available and fall back to the browser o
   const web: Array<number | number[]> = [];
   const native: string[] = [];
   let fail: (() => void) | undefined;
-  restore('navigator', { userAgent: '', vibrate: (pattern: number | number[]) => { web.push(pattern); return true; } });
+  const userActivation = { hasBeenActive: false };
+  restore('navigator', { userAgent: '', userActivation, vibrate: (pattern: number | number[]) => { web.push(pattern); return true; } });
   restore('wx', { vibrateShort: ({ type, fail: callback }: { type: string; fail: () => void }) => {
     native.push(type);
     fail = callback;
@@ -45,7 +46,11 @@ test('WeChat haptics take priority when available and fall back to the browser o
 
   Object.defineProperty(globalThis, 'wx', { value: { openLocation() {} } });
   assert.equal(getHapticCapabilityInfo().hasWeChatHaptics, false);
-  new WebPlatformBridge().vibrate('medium');
+  const browser = new WebPlatformBridge();
+  browser.vibrate('medium');
+  assert.deepEqual(web, [[48, 18, 56]]);
+  userActivation.hasBeenActive = true;
+  browser.vibrate('medium');
   assert.deepEqual(web, [[48, 18, 56], 42]);
 });
 

@@ -168,6 +168,7 @@ export class GameEngine {
   private pendingTapStrike = false;
   private critStrike: 'armed' | 'waitingForHold' | 'spring' | null = null;
   private holdStartedAt = 0;
+  private holdHapticPending = false;
   private inputLockedUntilRelease = false;
   private hasStartedAction = false;
   private peakDropWindow = 0;
@@ -743,6 +744,7 @@ export class GameEngine {
     this.pendingTapStrike = false;
     this.critStrike = null;
     this.holdStartedAt = 0;
+    this.holdHapticPending = false;
     this.inputLockedUntilRelease = false;
     this.hasStartedAction = false;
     this.peakDropWindow = 0;
@@ -945,8 +947,10 @@ export class GameEngine {
       this.sleepyDelay = this.towerEvent?.id === 'sleepy' ? 0.045 : 0;
       this.pendingTapStrike = false;
       this.holdStartedAt = performance.now();
+      this.holdHapticPending = true;
       this.smashedThisHold = 0;
       this.microFreezeTimer = 0;
+      this.platform.vibrate('light');
       const surfaceY = this.activeIndex * PHYSICS.SLAB_PITCH;
       const distAbove = surfaceY - (this.orbY + PHYSICS.ORB_RADIUS);
       const powered = this.springFlight === 'ready';
@@ -985,7 +989,6 @@ export class GameEngine {
       this.orbVy = Math.max(this.orbVy, PHYSICS.DIVE_SPEED);
       this.orbScaleX = 0.84;
       this.orbScaleY = 1.22;
-      this.platform.vibrate('light');
       if (this.tutorialStep !== 'OFF') {
         this.emitHud(true);
       }
@@ -994,6 +997,11 @@ export class GameEngine {
 
   public endHold({ cancelled = false } = {}): void {
     if (this.isHolding && this.combo > 0) this.sound.releaseSmashPitch();
+    const realRelease = this.isHolding && !cancelled;
+    const quickPress = realRelease && this.isInShortPressWindow();
+    this.holdHapticPending = false;
+    // A touch release can be the first gesture that unlocks browser vibration.
+    if (realRelease) this.platform.vibrate('light');
     const wasLocked = this.inputLockedUntilRelease;
     this.inputLockedUntilRelease = false;
 
@@ -1015,7 +1023,7 @@ export class GameEngine {
     if (!this.isHolding && !(cancelled && this.pendingTapStrike)) return;
 
     if (this.tutorialRequiresTap) {
-      this.pendingTapStrike = !cancelled && this.isHolding && this.isInShortPressWindow();
+      this.pendingTapStrike = quickPress;
       this.isHolding = false;
       this.emitHud(true);
       return;
@@ -1038,14 +1046,13 @@ export class GameEngine {
 
     if (this.mode === 'rhythm') {
       this.isHolding = false;
-      const quick = this.isInShortPressWindow();
       this.pendingTapStrike = !cancelled && this.phase === 'PLAYING';
-      if (!this.pendingTapStrike || !quick) this.beatAtPress = -1;
+      if (!quickPress) this.beatAtPress = -1;
       return;
     }
 
     const smashedBeforeRelease = this.smashedThisHold;
-    if (this.mode === 'sonar' && !cancelled && smashedBeforeRelease === 1 && this.isInShortPressWindow()) {
+    if (this.mode === 'sonar' && smashedBeforeRelease === 1 && quickPress) {
       this.revealSonar(this.activeIndex - 1);
     }
     if ((this.mode === 'bank' || this.trialRule === 'bank') && this.pendingBankScore > 0) {
@@ -1058,11 +1065,10 @@ export class GameEngine {
 
     // 短按早于撞击结束时，仍完成正在下砸的这一层。
     if (
-      !cancelled &&
+      quickPress &&
       this.tutorialStep !== 'HOLD_SMASH' &&
       smashedBeforeRelease === 0 &&
-      this.phase === 'PLAYING' &&
-      this.isInShortPressWindow()
+      this.phase === 'PLAYING'
     ) {
       this.isHolding = false;
       this.pendingTapStrike = true;
@@ -1088,7 +1094,6 @@ export class GameEngine {
         this.orbScaleX = 1.16;
         this.orbScaleY = 0.86;
         this.playBounceSound(true);
-        this.platform.vibrate('light');
       } else {
         this.orbVy = Math.min(this.orbVy, 180);
       }
@@ -2396,6 +2401,8 @@ export class GameEngine {
       this.sound.playRhythmBeat(0, true, true);
       this.platform.vibrate('burst');
       this.specialFeedback('共振爆破 · 炸穿 6 层');
+    } else {
+      this.platform.vibrate('medium');
     }
     this.reboundAfterFirstStrike(tap, this.isHolding && this.isInShortPressWindow());
     this.emitHud(true);
@@ -2446,6 +2453,7 @@ export class GameEngine {
     }
     this.applyComboImpact();
     if (this.loadout.orb === 'naiwa') void this.sound.playNaiwaLaugh();
+    this.platform.vibrate(corePhase || precise ? 'burst' : 'medium');
 
     if (tap && this.mode === 'sonar') {
       this.revealSonar(slab.index);
@@ -2457,12 +2465,10 @@ export class GameEngine {
       this.specialFeedback('核心击破 · +15 碎晶');
       this.callbacks.onToast?.('小龙：这下真把核心砸穿了！');
       this.sound.playStageClear();
-      this.platform.vibrate('burst');
     } else if (precise) {
       this.needlePerfects += 1;
       this.specialFeedback('贯通 · +2 层');
       this.sound.playStarHit();
-      this.platform.vibrate('medium');
     } else if (hit.type === 'star') {
       this.starCount += 1;
       this.sound.playStarHit();
@@ -2472,7 +2478,6 @@ export class GameEngine {
     } else if (repelledCollapse) {
       this.specialFeedback('震退塌方 · +20 分');
       this.sound.playStarHit();
-      this.platform.vibrate('medium');
     } else {
       this.sound.playSmash(this.combo, false);
     }
@@ -3058,6 +3063,10 @@ export class GameEngine {
     }
 
     const isStriking = this.isStrikeActive();
+    if (isStriking && this.isHolding && !this.pendingTapStrike && this.holdHapticPending && !this.isInShortPressWindow()) {
+      this.holdHapticPending = false;
+      this.platform.vibrate('light');
+    }
     if (isStriking && this.critStrike === 'waitingForHold') {
       this.critStrike = null;
       this.cleaveAfterCrit(this.towerDifficulty.edgeForgiveness);
