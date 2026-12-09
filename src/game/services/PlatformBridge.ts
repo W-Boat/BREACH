@@ -208,16 +208,16 @@ export class WebPlatformBridge implements PlatformBridge {
     return copied;
   }
 
-  public async shareText(text: string): Promise<boolean> {
+  public async shareText(text: string, { title = '破层战报', url }: { title?: string; url?: string } = {}): Promise<boolean> {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
-        await navigator.share({ title: '破层战报', text });
+        await navigator.share({ title, text, url });
         return true;
       } catch {
         // Fallback to copy
       }
     }
-    return this.copyText(text);
+    return this.copyText(url ? `${text}\n${url}` : text);
   }
 }
 

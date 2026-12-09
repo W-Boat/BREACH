@@ -42,6 +42,7 @@ const coreModeIcons = { endless: InfinityIcon, daily: CalendarDays, blitz: Zap, 
 export type HubTab = Exclude<DrawerType, null>;
 
 interface SecondaryHubProps {
+  gameTitle: string;
   onPackReveal: (treatment: PackTreatment) => void;
   packAnimations: boolean;
   activeTab: HubTab;
@@ -75,6 +76,8 @@ interface SecondaryHubProps {
   onStartStage: (stageNumber: number) => void;
   onUpdateNickname: (name: string) => void;
   onToggleMute: () => void;
+  musicEnabled: boolean;
+  onToggleMusic: () => void;
   onResetSettings: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
@@ -91,6 +94,7 @@ interface SecondaryHubProps {
 }
 
 export function SecondaryHub({
+  gameTitle,
   activeTab,
   unlockState,
   onChangeTab,
@@ -122,6 +126,8 @@ export function SecondaryHub({
   onStartStage,
   onUpdateNickname,
   onToggleMute,
+  musicEnabled,
+  onToggleMusic,
   onResetSettings,
   onChangeHaptic,
   onChangeTowerLength,
@@ -348,7 +354,7 @@ export function SecondaryHub({
                 <p>无惧深渊，无畏合围，无问归途<br />一念下坠，一击破壁，一路生风</p>
               </div>
               <p className="text-xs text-[var(--muted)] sm:text-sm">「始于心墙合围，成于孤身破局」</p>
-              <p className="text-xs text-[var(--muted)]">破层 {APP_VERSION}</p>
+              <p className="text-xs text-[var(--muted)]">{gameTitle} {APP_VERSION}</p>
             </div>
           )}
 
@@ -497,6 +503,8 @@ export function SecondaryHub({
               onResetSettings={onResetSettings}
               hudBuffLayout={profile.hudBuffLayout === 'split' ? 'split' : 'merged'}
               onToggleMute={onToggleMute}
+              musicEnabled={musicEnabled}
+              onToggleMusic={onToggleMusic}
               onChangeHaptic={onChangeHaptic}
               onChangeTowerLength={onChangeTowerLength}
               onChangeTowerWidth={onChangeTowerWidth}

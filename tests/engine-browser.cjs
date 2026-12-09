@@ -5,6 +5,89 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
   const browser = await chromium.launch({ executablePath: process.env.BREACH_CHROME });
   try {
     const base = process.env.BREACH_URL ?? 'http://127.0.0.1:3422/';
+    const naiwa = await browser.newPage({ viewport: { width: 320, height: 720 }, colorScheme: 'light' });
+    await naiwa.addInitScript(() => {
+      localStorage.breach_profile_v3 = JSON.stringify({ tutorialDone: true, stats: { totalRuns: 6 },
+        geniusInviteSeen: true, specialInvite: { shown: true },
+        softMode: true, appearanceOverrides: { orb: 'ring' } });
+      Object.defineProperty(navigator, 'share', { value: async data => { window.naiwaShare = data; } });
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        if (this.src.includes('/assets/music/')) window.testMusicPlayer = this;
+        return play.call(this);
+      };
+    });
+    await naiwa.goto(base + '?mode=naiwa', { waitUntil: 'domcontentloaded' });
+    await naiwa.getByText('奶蛙爱破层', { exact: true }).waitFor();
+    assert.equal(await naiwa.title(), '奶蛙爱破层');
+    const music = naiwa.getByRole('complementary', { name: '背景音乐' });
+    await music.waitFor();
+    assert.equal(await naiwa.evaluate(() => !!window.testMusicPlayer), false);
+    await music.getByRole('button', { name: '先不开' }).click();
+    await naiwa.reload({ waitUntil: 'domcontentloaded' });
+    await naiwa.getByText('奶蛙爱破层', { exact: true }).waitFor();
+    assert.equal(await music.count(), 0);
+    await naiwa.getByRole('button', { name: '游戏菜单', exact: true }).click();
+    await naiwa.getByRole('button', { name: '设置', exact: true }).click();
+    await naiwa.getByRole('switch', { name: '背景音乐' }).click();
+    await naiwa.waitForFunction(() => window.testMusicPlayer?.src.endsWith('/naiwa.mp3') &&
+      window.testMusicPlayer.currentTime > 0 && window.testMusicPlayer.loop);
+    await naiwa.goto(base + '?mode=naiwa', { waitUntil: 'domcontentloaded' });
+    const launch = await naiwa.evaluate(async () => {
+      const appSource = await fetch('/src/App.tsx').then(res => res.text());
+      const module = appSource.match(/from ["']([^"']*\/GameEngine\.ts[^"']*)["']/)[1];
+      const { GameEngine } = await import(module);
+      let engine;
+      const render = GameEngine.prototype.render;
+      GameEngine.prototype.render = function () { engine = this; return render.call(this); };
+      for (let frame = 0; frame < 25 && !engine; frame++) await new Promise(requestAnimationFrame);
+      GameEngine.prototype.render = render;
+      if (!engine) throw Error('active engine unavailable');
+      const loaded = { orb: engine.loadout.orb, bg: engine.loadout.theme.bg,
+        savedNaiwa: engine.store.getProfile().naiwaMode, savedSoft: engine.store.getProfile().softMode };
+      engine.phase = 'PLAYING';
+      engine.depth = 18;
+      engine.finishRunAsGameOver();
+      return loaded;
+    });
+    assert.deepEqual(launch, { orb: 'naiwa', bg: '#FFF3DE', savedNaiwa: false, savedSoft: true });
+    await naiwa.getByRole('button', { name: '分享战绩', exact: true }).click();
+    const share = await naiwa.evaluate(() => window.naiwaShare);
+    assert.equal(share.title, '奶蛙爱破层 · 战报');
+    assert.match(share.text, /带奶蛙砸穿 18 层/);
+    assert.equal(new URL(share.url).search, '?mode=naiwa');
+
+    const poster = naiwa.waitForEvent('download');
+    await naiwa.getByRole('button', { name: '战报海报', exact: true }).click();
+    const download = await poster;
+    assert.match(download.suggestedFilename(), /^奶蛙爱破层战报-.*-18层\.png$/);
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const artwork = await naiwa.evaluate(async png => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const paper = [...ctx.getImageData(0, 0, 1, 1).data];
+      const spritePixels = ctx.getImageData(644, 148, 80, 92).data;
+      const spriteVisible = spritePixels.some((channel, index) => channel !== paper[index % 4]);
+      return { paper, spriteVisible };
+    }, Buffer.concat(chunks).toString('base64'));
+    assert.deepEqual(artwork, { paper: [255, 243, 222, 255], spriteVisible: true });
+    await naiwa.goto(base, { waitUntil: 'domcontentloaded' });
+    await naiwa.getByText('破层', { exact: true }).waitFor();
+    assert.equal(await naiwa.title(), '破层');
+    await naiwa.waitForFunction(() => window.testMusicPlayer?.src.endsWith('/standard.mp3'));
+    assert.equal(await music.count(), 0);
+    await naiwa.getByRole('button', { name: '游戏菜单', exact: true }).click();
+    await naiwa.waitForFunction(() => window.testMusicPlayer.currentTime > 0 && window.testMusicPlayer.loop);
+    await naiwa.close();
+    console.log('Naiwa entry, share, themed PNG, music opt-in persistence and both tracks passed');
+
     for (const width of [320, 1280]) {
       const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
       page.setDefaultTimeout(8000);

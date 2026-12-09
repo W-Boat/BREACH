@@ -13,6 +13,7 @@ import type {
 import { DifficultyRuler, type RulerVisualState } from './DifficultyRuler';
 
 interface TopHudProps {
+  gameTitle: string;
   hud: EngineHudSnapshot;
   detailedStatusIds: ReadonlySet<string>;
   profile: PlayerProfile;
@@ -40,6 +41,7 @@ const MODE_BAR_IDLE_MS = 3800;
  * - 局内实时呈现狂热充能、子弹时间、护盾与试炼进度
  */
 export function TopHud({
+  gameTitle,
   hud,
   detailedStatusIds,
   profile,
@@ -351,8 +353,8 @@ export function TopHud({
         {/* 左侧：品牌卡片 + 可点击切换模式名 + 难度档位徽标（移动端严格防溢出） */}
         <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
           <div className="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface)]/92 px-2.5 py-1.5 shadow-[0_6px_20px_rgba(10,10,10,0.06)] backdrop-blur-md sm:px-3">
-            <span className="breach-serif shrink-0 text-lg leading-none tracking-[0.08em] whitespace-nowrap sm:text-xl">
-              破层
+            <span className={`breach-serif shrink-0 leading-none whitespace-nowrap ${gameTitle.length > 2 ? 'text-sm tracking-normal sm:text-xl' : 'text-lg tracking-[0.08em] sm:text-xl'}`}>
+              {gameTitle}
             </span>
             <span className="h-3.5 w-px shrink-0 bg-[var(--hairline)]" aria-hidden="true" />
 

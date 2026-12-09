@@ -4,6 +4,7 @@ import {
   Keyboard,
   LayoutGrid,
   Maximize2,
+  Music2,
   RotateCcw,
   Smartphone,
   Volume2,
@@ -49,6 +50,8 @@ interface SettingsDrawerProps {
   onResetSettings: () => void;
   embedded?: boolean;
   onToggleMute: () => void;
+  musicEnabled: boolean;
+  onToggleMusic: () => void;
   onChangeHaptic: (mode: HapticMode) => void;
   onChangeTowerLength: (val: number) => void;
   onChangeTowerWidth: (val: number) => void;
@@ -219,6 +222,8 @@ export function SettingsDrawer({
   onResetSettings,
   embedded = false,
   onToggleMute,
+  musicEnabled,
+  onToggleMusic,
   onChangeHaptic,
   onChangeTowerLength,
   onChangeTowerWidth,
@@ -251,6 +256,7 @@ export function SettingsDrawer({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <SettingsToggle label="合成音效" icon={muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             checked={!muted} onToggle={onToggleMute} />
+          <SettingsToggle label="背景音乐" icon={<Music2 size={16} />} checked={musicEnabled} onToggle={onToggleMusic} />
           {profile.geniusEnabled && <SettingsToggle label="意外事件（Lv.6–7）" icon={<Zap size={16} />} checked={towerEventsEnabled} onToggle={onToggleTowerEvents} />}
           <SettingsToggle label="死亡时询问复活" icon={<RotateCcw size={16} />} checked={promptForRevive} onToggle={onToggleRevivePrompt} />
           <SettingsToggle label="性能模式" icon={<Gauge size={16} />} checked={performanceMode} onToggle={onTogglePerformanceMode} />

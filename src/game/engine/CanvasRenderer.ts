@@ -1,4 +1,5 @@
 import { paintMechanicIcon } from './MechanicIcons';
+import { getNaiwaSprite, NAIWA_FRAME_HEIGHT, NAIWA_FRAME_WIDTH } from '../utils/NaiwaSprite';
 import { isDebuffMechanic } from './TowerMechanics';
 import { DEFAULT_THEME, HALF_PI, RUN_PERKS, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
 import { eventSlab, type HazardShift, type TowerEventId } from './TowerEvents';
@@ -1828,8 +1829,6 @@ function getOrbAction(s: RenderState): readonly [OrbPose, number] {
   return ['idle', s.elapsed];
 }
 
-const NAIWA_FRAME_WIDTH = 96;
-const NAIWA_FRAME_HEIGHT = 104;
 const NAIWA_ANIMATIONS = {
   idle: { row: 0, frames: 7, fps: 5 },
   bounce: { row: 1, frames: 4, fps: 12 },
@@ -1843,17 +1842,8 @@ const NAIWA_ANIMATIONS = {
   celebrate: { row: 1, frames: 4, fps: 8 },
 } satisfies Record<OrbPose, { row: number; frames: number; fps: number }>;
 
-let naiwaSprite: HTMLImageElement | undefined;
 let slimeSprite: HTMLImageElement | undefined;
 let dafeiyuSprite: HTMLImageElement | undefined;
-
-function getNaiwaSprite(): HTMLImageElement {
-  if (!naiwaSprite) {
-    naiwaSprite = new Image();
-    naiwaSprite.src = `${import.meta.env.BASE_URL}assets/naiwa/spritesheet.webp`;
-  }
-  return naiwaSprite;
-}
 
 function getSlimeSprite(): HTMLImageElement {
   if (!slimeSprite) {

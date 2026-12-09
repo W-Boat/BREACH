@@ -22,7 +22,7 @@ function exportConfig(config: GameShareConfig) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'breach-config.json';
+  link.download = config.themeStyle === 'naiwa' ? 'breach-naiwa-config.json' : 'breach-config.json';
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

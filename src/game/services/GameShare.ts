@@ -1,5 +1,6 @@
 import { ALL_SKINS, isSkinAllowedInSoftMode, MODE_LIST, resolveThemePalette } from '../config';
 import type { CustomThemeConfig, EquippedLoadout, GameMode, PlayerProfile } from '../types';
+import { isNaiwaEntry, setNaiwaEntry } from './NaiwaEntry';
 
 export const SHARE_PARAMETER = 'share';
 export const MAX_SHARE_INPUT = 96_000;
@@ -45,8 +46,10 @@ export function createGameShare(mode: GameMode, profile: PlayerProfile, loadout:
 
 export function buildGameShareUrl(config: GameShareConfig, pageUrl: string): string | null {
   const url = new URL(pageUrl);
+  const naiwa = config.themeStyle === 'naiwa' && isNaiwaEntry(url);
   url.search = '';
   url.hash = '';
+  if (naiwa) setNaiwaEntry(url);
   url.searchParams.set(SHARE_PARAMETER, JSON.stringify(config));
   return url.href.length <= 7500 ? url.href : null;
 }

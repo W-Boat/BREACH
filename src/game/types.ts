@@ -453,7 +453,7 @@ export interface PlatformBridge {
   getHapticMode(): HapticMode;
   vibrate(style: 'light' | 'medium' | 'heavy' | 'burst'): void;
   copyText(text: string): Promise<boolean>;
-  shareText(text: string): Promise<boolean>;
+  shareText(text: string, options?: { title?: string; url?: string }): Promise<boolean>;
 }
 
 export interface BackendAdapter {

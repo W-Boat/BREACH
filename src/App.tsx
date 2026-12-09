@@ -11,7 +11,10 @@ import { LEVEL_SIX } from './game/engine/TowerMechanics';
 import { DefenseHud, getDetailedStatuses } from './components/DefenseHud';
 import { TowerEventBanner } from './components/TowerEventBanner';
 import { SoundEngine } from './game/audio/SoundEngine';
+import { useBackgroundMusic } from './game/audio/useBackgroundMusic';
+import { ARCADE_CONTROL, ARCADE_PRIMARY } from './components/ArcadeControls';
 import {
+  ALL_SKINS,
   computeProgressiveUnlock,
   DAILY_CLEAR_DEPTH,
   DEFAULT_THEME,
@@ -34,7 +37,8 @@ import { DEFAULT_TOWER_LENGTH, DEFAULT_TOWER_WIDTH } from './game/engine/CanvasR
 import { GameEngine } from './game/engine/GameEngine';
 import { createBackendService } from './game/services/BackendService';
 import { BLITZ_GHOST_PARAM, buildBlitzGhostUrl, parseBlitzTrace } from './game/services/BlitzGhost';
-import { createGameShare, parseGameShare, SHARE_PARAMETER, type GameShareConfig } from './game/services/GameShare';
+import { createGameShare, parseGameShare, SHARE_PARAMETER, type GameShareConfig, type SharedAppearance } from './game/services/GameShare';
+import { buildNaiwaUrl, isNaiwaEntry, NAIWA_TITLE } from './game/services/NaiwaEntry';
 import { defaultPlatformBridge } from './game/services/PlatformBridge';
 import { ProgressionStore } from './game/services/ProgressionStore';
 import type {
@@ -51,7 +55,7 @@ import type {
   PlayerProfile,
   RunSummary,
 } from './game/types';
-import { buildShareText, exportMonochromePoster } from './game/utils/PosterGenerator';
+import { buildShareText, exportPoster } from './game/utils/PosterGenerator';
 
 const INITIAL_HUD: EngineHudSnapshot = {
   mode: 'endless',
@@ -109,6 +113,10 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g)
     .toString(16)
     .padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
+}
+
+function withNaiwaPreset(profile: PlayerProfile, appearance: Partial<SharedAppearance> | null): PlayerProfile {
+  return appearance ? { ...profile, naiwaMode: true, softMode: false, appearanceOverrides: appearance } : profile;
 }
 
 function resolveEffectiveLoadout(
@@ -198,12 +206,17 @@ export default function App() {
     getDifficultyProfile(services.store.getProfile().difficulty ?? 25).tierIndex
   );
 
-  const [profile, setProfile] = useState<PlayerProfile>(() => services.store.getProfile());
+  const [naiwaEntry, setNaiwaEntry] = useState(() => isNaiwaEntry(new URL(window.location.href)));
+  const [naiwaAppearance, setNaiwaAppearance] = useState<Partial<SharedAppearance> | null>(() => naiwaEntry ? {} : null);
+  const [savedProfile, setProfile] = useState<PlayerProfile>(() => services.store.getProfile());
+  const profile = useMemo(() => withNaiwaPreset(savedProfile, naiwaAppearance), [savedProfile, naiwaAppearance]);
+  const gameTitle = naiwaEntry ? NAIWA_TITLE : '破层';
   const [osDarkMode, setOsDarkMode] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
   const [hud, setHud] = useState<EngineHudSnapshot>(INITIAL_HUD);
+  const music = useBackgroundMusic(profile.naiwaMode, hud.mode === 'rhythm');
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerType>(null);
   const [packAnimations, setPackAnimations] = useState(true);
@@ -237,6 +250,21 @@ export default function App() {
       toastTimerRef.current = null;
     }, 2200);
   }, []);
+
+  const leaveNaiwaEntry = useCallback(() => {
+    setNaiwaAppearance(null);
+    setNaiwaEntry(false);
+    const url = new URL(window.location.href);
+    if (isNaiwaEntry(url)) {
+      url.searchParams.delete('mode');
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.title = gameTitle;
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', gameTitle);
+  }, [gameTitle]);
 
   const openSpecialIntro = useCallback((mode: GameMode) => {
     if (mode === 'freeze') {
@@ -283,7 +311,6 @@ export default function App() {
         next.towerWidth ?? DEFAULT_TOWER_WIDTH
       );
       engineRef.current?.setPerkClaimMode(next.perkClaimMode === 'auto' ? 'auto' : 'manual');
-      engineRef.current?.setSoftMode(next.softMode === true);
       engineRef.current?.setTowerEventsEnabled(next.towerEventsEnabled);
       engineRef.current?.setPerformanceMode(next.performanceMode);
     });
@@ -380,7 +407,17 @@ export default function App() {
         window.history.replaceState(window.history.state, '', url);
       }
     }
-    const initialProfile = services.store.getProfile();
+    if (importedMode) {
+      if (imported?.themeStyle !== 'naiwa') {
+        setNaiwaEntry(false);
+        if (isNaiwaEntry(url)) {
+          url.searchParams.delete('mode');
+          window.history.replaceState(window.history.state, '', url);
+        }
+      }
+      setNaiwaAppearance(null);
+    }
+    const initialProfile = withNaiwaPreset(services.store.getProfile(), !importedMode && isNaiwaEntry(url) ? {} : null);
     const initDark =
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
@@ -551,12 +588,14 @@ export default function App() {
     const error = services.store.applyGameShare(config, total);
     if (error) return error;
     clearPendingShare();
+    if (config.themeStyle === 'naiwa') setNaiwaAppearance(null);
+    else leaveNaiwaEntry();
     setSummary(null);
     setActiveDrawer(null);
     if (!openSpecialIntro(config.mode)) engineRef.current?.startRun(config.mode);
     showToast('已应用分享配置');
     return null;
-  }, [services.store, clearPendingShare, showToast, openSpecialIntro]);
+  }, [services.store, clearPendingShare, leaveNaiwaEntry, showToast, openSpecialIntro]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = services.sound.toggleMute();
@@ -674,11 +713,13 @@ export default function App() {
 
   const handleShare = useCallback(() => {
     if (!summary) return;
-    const text = buildShareText(summary, profile.nickname);
-    void services.platform.shareText(text).then((ok) => {
+    const naiwa = profile.naiwaMode;
+    const text = buildShareText(summary, profile.nickname, naiwa);
+    const options = naiwa ? { title: `${NAIWA_TITLE} · 战报`, url: buildNaiwaUrl(window.location.href) } : undefined;
+    void services.platform.shareText(text, options).then((ok) => {
       showToast(ok ? '战绩已分享，文案已就绪' : '分享暂不可用，请截屏保存');
     });
-  }, [summary, profile.nickname, services.platform, showToast]);
+  }, [summary, profile.nickname, profile.naiwaMode, services.platform, showToast]);
 
   const handleShareGhost = useCallback(async () => {
     if (!summary?.blitzTrace) return;
@@ -693,16 +734,18 @@ export default function App() {
     else handleRestart();
   }, [activeDrawer, summary, handleNextStage, handleRestart]);
 
-  const handleExportPoster = useCallback(() => {
+  const handleExportPoster = useCallback(async () => {
     if (!summary) return;
-    const ok = exportMonochromePoster(summary, profile.nickname);
-    showToast(ok ? '黑白战报海报已导出' : '导出受限，请截屏保存');
-  }, [summary, profile.nickname, showToast]);
+    const ok = await exportPoster(summary, profile.nickname, profile.naiwaMode);
+    showToast(ok ? (profile.naiwaMode ? '奶蛙战报海报已导出' : '黑白战报海报已导出') : '导出受限，请截屏保存');
+  }, [summary, profile.nickname, profile.naiwaMode, showToast]);
 
   const handleBuyOrEquipSkin = useCallback(
     (skinId: string) => {
       const res = services.store.buyAndEquipSkin(skinId);
       if (res.ok) {
+        const item = ALL_SKINS.find(({ id }) => id === skinId);
+        if (item) setNaiwaAppearance(current => current ? { ...current, [item.category]: skinId } : current);
         showToast('外观已装备');
       } else if (res.reason) {
         showToast(res.reason);
@@ -713,14 +756,17 @@ export default function App() {
 
   const handleSelectTheme = useCallback(
     (theme: ThemeSelection) => {
+      if (theme === 'naiwa' && naiwaEntry) return;
       services.store.selectTheme(theme);
+      if (naiwaEntry) leaveNaiwaEntry();
     },
-    [services.store]
+    [services.store, naiwaEntry, leaveNaiwaEntry]
   );
 
   const handleUploadOrbImage = useCallback(
     (dataUrl: string | null) => {
       services.store.setCustomOrbImage(dataUrl);
+      setNaiwaAppearance(current => current ? { ...current, orb: dataUrl ? 'custom_image' : 'naiwa', customOrbImage: dataUrl } : current);
       showToast(dataUrl ? '自定义球体图片已应用' : '已清除自定义图片');
     },
     [services.store, showToast]
@@ -853,6 +899,7 @@ export default function App() {
 
       {/* 顶部卡片化数值栏 + 点击切换模式条 + 渐进式解锁的剪辑风格难度滑杆 */}
       <TopHud
+        gameTitle={gameTitle}
         hud={hud}
         detailedStatusIds={detailedStatusIds}
         profile={profile}
@@ -869,6 +916,18 @@ export default function App() {
           setActiveDrawer('missions');
         }}
       />
+
+      {showReadyPrompt && !hud.geniusDrill && music.enabled === null && (
+        <aside aria-label="背景音乐" className="pointer-events-none fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-20 flex justify-center">
+          <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 shadow-lg">
+            <span className="whitespace-nowrap text-sm font-black">开启背景音乐？</span>
+            <div className="flex gap-1.5">
+              <button type="button" className={`${ARCADE_CONTROL} min-h-9 px-2.5 text-xs`} onClick={() => music.choose(false)}>先不开</button>
+              <button type="button" className={`${ARCADE_PRIMARY} min-h-9 px-2.5 text-xs`} onClick={() => music.choose(true)}>开启音乐</button>
+            </div>
+          </div>
+        </aside>
+      )}
 
       {/* 首次上手引导 */}
       <TutorialOverlay
@@ -944,6 +1003,7 @@ export default function App() {
       {/* 菜单与选关面板 */}
       {activeDrawer !== null && (
         <SecondaryHub
+          gameTitle={gameTitle}
           activeTab={activeDrawer}
           packAnimations={packAnimations}
           onPackReveal={(treatment) => {
@@ -986,9 +1046,12 @@ export default function App() {
           onStartStage={handleStartStage}
           onUpdateNickname={handleUpdateNickname}
           onToggleMute={handleToggleMute}
+          musicEnabled={music.enabled === true}
+          onToggleMusic={() => music.choose(music.enabled !== true)}
           onResetSettings={() => {
             services.store.resetSettings();
             if (services.sound.isMuted()) setMuted(services.sound.toggleMute());
+            music.choose(false);
             showToast('已恢复默认设置');
           }}
           onChangeHaptic={handleChangeHaptic}
