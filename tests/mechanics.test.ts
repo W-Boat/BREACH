@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TowerGenerator, resolveImpactSegment } from '../src/game/engine/TowerGenerator';
-import { getDifficultyProfile, TWO_PI } from '../src/game/config';
+import { TowerGenerator, getEffectiveSegments, resolveImpactSegment } from '../src/game/engine/TowerGenerator';
+import { ACHIEVEMENTS, getDifficultyProfile, getTowerDifficulty, TWO_PI } from '../src/game/config';
 import { beatLength, getRhythmPhrase, PHRASE_BEATS } from '../src/game/engine/SpecialRules';
+import { eventSlab } from '../src/game/engine/TowerEvents';
+import { supplyInterval } from '../src/game/engine/TowerMechanics';
 import { drawUnowned, OWNABLE_CARDS, PACK_COST } from '../src/game/services/EquipmentPacks';
 import { ProgressionStore } from '../src/game/services/ProgressionStore';
 import { LocalBackendAdapter } from '../src/game/services/BackendService';
@@ -16,8 +18,9 @@ test('ordinary difficulty reserves a hazard-only opening and schedules the first
   for (const [difficulty, first] of [[10, 40], [52, 30], [94, 22]]) {
     for (const seed of [1, 91, 9027145]) {
       const slabs = generate(difficulty, false, seed);
+      const interval = supplyInterval(getDifficultyProfile(difficulty).tierIndex);
       assert.ok(slabs.slice(0, 6).every(slab => !slab.mechanic && slab.segments.every(part => ['safe','hazard'].includes(part.type))));
-      assert.deepEqual(slabs.filter(slab => slab.supplyPerk).slice(0, 3).map(slab => slab.index + 1), [first, first + 58, first + 116]);
+      assert.deepEqual(slabs.filter(slab => slab.supplyPerk).slice(0, 3).map(slab => slab.index + 1), [first, first + interval, first + interval * 2]);
       assert.equal(slabs.find(slab => slab.shieldPickup)?.index, first + 13);
       assert.ok(!slabs.some(slab => slab.segments[0].type === 'perk_1'));
       let last = -100;
@@ -38,8 +41,44 @@ test('genius levels extend five tiers and gate the legacy and new time mechanics
     assert.ok(!slabs.some(slab => slab.supplyPerk));
     assert.equal(slabs.some(slab => slab.mechanic?.id === 'stasis'), level >= 6);
     assert.equal(slabs.some(slab => slab.mechanic?.id === 'surge'), level >= 7);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'spikeBloom'), level >= 6);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'swap'), level >= 6);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'blink'), level >= 7);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'echo'), level >= 6);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'spring'), level >= 7);
+    assert.equal(slabs.some(slab => slab.mechanic?.id === 'timedGate'), level >= 7);
   }
   assert.deepEqual(generate(25, false, 15, 'daily'), generate(140, true, 15, 'daily'));
+});
+
+test('echo paints and collides on both sides of the angular seam and never erases spikes', () => {
+  const slab = new TowerGenerator(7, 'endless').trainingSlab(0, 'echo');
+  slab.segments = [{ start: 0, end: 6, type: 'safe' }, { start: 6, end: TWO_PI, type: 'spikes' }];
+  const shaded = eventSlab(slab, undefined, 0, undefined, .1);
+  assert.equal(resolveImpactSegment(shaded, 0, .08, .49).echo, true);
+  assert.equal(resolveImpactSegment(shaded, 0, 0, 6.1).type, 'spikes');
+  assert.equal(resolveImpactSegment(shaded, 0, 0, 6.68).echo, true);
+  assert.equal(resolveImpactSegment(shaded, 0, 0, .51).type, 'safe');
+  assert.equal(resolveImpactSegment(slab, 0, 0, .49).type, 'safe');
+  const plain = { ...slab, segments: [{ start: 0, end: TWO_PI, type: 'safe' as const }] };
+  assert.equal(resolveImpactSegment(eventSlab(plain, undefined, 0, undefined, .1), 0, 0, 6.1).echo, true);
+});
+
+test('operator-disabled mechanics are excluded from newly generated towers', () => {
+  const generator = new TowerGenerator(18, 'endless', 1, false, 140, false, true, 1, undefined, ['timedGate', 'spring']);
+  const slabs = Array.from({ length: 800 }, () => generator.nextSlab());
+  assert.ok(!slabs.some(slab => slab.mechanic?.id === 'timedGate' || slab.mechanic?.id === 'spring'));
+  assert.ok(slabs.some(slab => slab.mechanic?.id === 'echo'));
+});
+test('genius hazard changes use the same segments for painting and impacts', () => {
+  const slab = new TowerGenerator(7, 'endless').trainingSlab(0, 'breathing');
+  const hazard = slab.segments.find(segment => segment.type === 'hazard')!;
+  const angle = slab.angle + (hazard.start + hazard.end) / 2;
+  assert.equal(resolveImpactSegment(slab, 0, 0, angle).type, 'hazard');
+  assert.equal(resolveImpactSegment(eventSlab(slab, undefined, 0, 'spikeBloom'), 0, 0, angle).type, 'spikes');
+  assert.equal(resolveImpactSegment(eventSlab(slab, undefined, 0, 'swap'), 0, 0, angle).type, 'safe');
+  assert.equal(resolveImpactSegment(eventSlab(slab, undefined, 0, 'swap'), 0, 0, slab.angle + .5).type, 'hazard');
+  assert.equal(slab.segments[1].type, 'hazard');
 });
 test('spikes are never softened by angular forgiveness and the orb can move the actual point of contact', () => {
   const slab = generate(25, false)[0];
@@ -47,6 +86,63 @@ test('spikes are never softened by angular forgiveness and the orb can move the 
   slab.segments = [{ start: 0, end: .3, type: 'safe' }, { start: .3, end: TWO_PI, type: 'spikes' }];
   assert.equal(resolveImpactSegment(slab, 0, .1, .32).type, 'spikes');
   assert.equal(resolveImpactSegment(slab, 0, .1, .22).type, 'safe');
+});
+test('seeded trigger zones move or resize independently and use the same visible boundaries for impacts', () => {
+  const target = (slab: ReturnType<TowerGenerator['nextSlab']>, time: number) =>
+    getEffectiveSegments(slab, time).find(segment => segment.mechanic)!;
+  for (let seed = 1; seed <= 16; seed++) {
+    const tower = new TowerGenerator(seed, 'endless');
+    for (const placement of ['center', 'random', 'moving', 'breathing', 'mixed'] as const) {
+      const geometry = { placement, widthScale: 1.6 };
+      const slab = tower.trainingSlab(0, 'spikes', geometry);
+      assert.deepEqual(slab, new TowerGenerator(seed, 'endless').trainingSlab(0, 'spikes', geometry));
+      const sample = Array.from({ length: 25 }, (_, index) => target(slab, index / 5));
+      const width = (segment: typeof sample[number]) => segment.end - segment.start;
+      const center = (segment: typeof sample[number]) => (segment.end + segment.start) / 2;
+      if (placement === 'moving') {
+        assert.ok(sample.some(part => Math.abs(center(part) - center(sample[0])) > .2));
+        assert.ok(sample.every(part => Math.abs(width(part) - width(sample[0])) < 1e-9));
+      }
+      if (placement === 'breathing') {
+        assert.ok(sample.some(part => Math.abs(width(part) - width(sample[0])) > .1));
+        assert.ok(sample.every(part => Math.abs(center(part) - center(sample[0])) < 1e-9));
+      }
+      for (const [step, zone] of sample.entries()) {
+        assert.ok(zone.start > 0 && zone.end < TWO_PI);
+        assert.equal(resolveImpactSegment(slab, step / 5, .1, slab.angle + center(zone)).type, 'spikes');
+        assert.equal(resolveImpactSegment(slab, step / 5, .1, slab.angle + zone.end + .01).type, 'safe');
+      }
+      if (placement === 'center') {
+        const narrower = tower.trainingSlab(0, 'spikes', { ...geometry, widthScale: .6 });
+        assert.ok(width(target(narrower, 0)) < width(sample[0]));
+      }
+    }
+  }
+});
+test('ordinary upper tiers have runway and tolerance, Genius refreshes buffs faster, and Daily keeps its original profile', () => {
+  const capped = getTowerDifficulty(100, false);
+  assert.ok(capped.easyRunwayLayers >= 8);
+  assert.ok(capped.speedMult < getDifficultyProfile(100).speedMult);
+  assert.ok(capped.edgeForgiveness > 0);
+  assert.deepEqual(getTowerDifficulty(100, true), capped);
+  assert.deepEqual(getTowerDifficulty(76, false, true), getDifficultyProfile(76));
+  const opening = (difficulty: number) => generate(difficulty, true).filter(slab => slab.segments[0].type === 'perk_1').slice(0, 4);
+  assert.ok(opening(99)[2].index > opening(110)[2].index && opening(110)[2].index > opening(130)[2].index);
+  const { store } = memoryStore({ stats: { totalRuns: 10 } });
+  const milestone = ACHIEVEMENTS.find(({ id }) => id === 'ach_depth_10')!;
+  assert.equal(store.getAchievementTarget(milestone), 29);
+  assert.equal(store.takeGeniusInvitation(), true);
+  assert.equal(store.takeGeniusInvitation(), false);
+  assert.equal(store.getProfile().geniusEnabled, false);
+  store.setGenius(true);
+  assert.equal(store.getProfile().difficulty, 25);
+  assert.equal(store.getAchievementTarget(milestone), 29);
+  store.setDifficulty(60);
+  assert.equal(store.getAchievementTarget(milestone), 26);
+  store.setDifficulty(130);
+  assert.equal(store.getAchievementTarget(milestone), 16);
+  store.setGenius(false);
+  assert.equal(store.getAchievementTarget(milestone), 29);
 });
 test('rhythm shifts beat durations, patterns and accent positions on phrase boundaries', () => {
   assert.notEqual(beatLength(0, PHRASE_BEATS - 1), beatLength(0, PHRASE_BEATS));

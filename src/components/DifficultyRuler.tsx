@@ -25,8 +25,8 @@ const TIER_SNAPS: ReadonlyArray<{ tier: 1 | 2 | 3 | 4 | 5 | 6 | 7; label: string
   { tier: 3, label: '进阶', snap: 52 },
   { tier: 4, label: '极难', snap: 75 },
   { tier: 5, label: '地狱', snap: 94 },
-  { tier: 6, label: 'LV.6', snap: 110 },
-  { tier: 7, label: 'LV.7', snap: 132 },
+  { tier: 6, label: '裂序', snap: 110 },
+  { tier: 7, label: '瞬域', snap: 132 },
 ];
 const EXPANDED_IDLE_MS = 3200;
 const NARROW_IDLE_MS = 3200;

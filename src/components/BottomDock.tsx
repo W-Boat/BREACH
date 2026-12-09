@@ -4,6 +4,7 @@ import type { EngineHudSnapshot, MenuLayout, ProgressiveUnlockState } from '../g
 
 export type DrawerType =
   | 'menu'
+  | 'modes'
   | 'profile'
   | 'about'
   | 'share'
@@ -15,6 +16,7 @@ export type DrawerType =
   | 'leaderboard'
   | 'special'
   | 'special-invite'
+  | 'genius-invite'
   | 'revive-offer'
   | 'special-intro'
   | 'missions'

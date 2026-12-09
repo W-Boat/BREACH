@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Info } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { COLLAPSE_ALERT_LEAD, COLLAPSE_MAX_LEAD, DISTORTION_LABELS, HEAT_BONUS_MULTIPLIER, HEAT_BONUS_THRESHOLD } from '../game/engine/SpecialRules';
 import { SHARED_TOWER_DEPTH } from '../game/services/SharedTower';
@@ -14,6 +14,7 @@ import { DifficultyRuler, type RulerVisualState } from './DifficultyRuler';
 
 interface TopHudProps {
   hud: EngineHudSnapshot;
+  detailedStatusIds: ReadonlySet<string>;
   profile: PlayerProfile;
   unlockState: ProgressiveUnlockState;
   modalOpen: boolean;
@@ -22,6 +23,8 @@ interface TopHudProps {
   onChangeDifficulty: (level: number) => void;
   onOpenStages: () => void;
   onOpenSpecial: () => void;
+  onOpenAbout: () => void;
+  rulerRequest: number;
 }
 
 type ReadyPopup = 'mode' | RulerVisualState;
@@ -38,6 +41,7 @@ const MODE_BAR_IDLE_MS = 3800;
  */
 export function TopHud({
   hud,
+  detailedStatusIds,
   profile,
   unlockState,
   modalOpen,
@@ -46,6 +50,8 @@ export function TopHud({
   onChangeDifficulty,
   onOpenStages,
   onOpenSpecial,
+  onOpenAbout,
+  rulerRequest,
 }: TopHudProps) {
   const [readyPopup, setReadyPopup] = useState<ReadyPopup>('hidden');
   const [modeBarTimerKey, setModeBarTimerKey] = useState(0);
@@ -54,6 +60,7 @@ export function TopHud({
   const buffPeekTimerRef = useRef<number | null>(null);
   const wasReadyRef = useRef(false);
   const nextPopupRef = useRef<AutomaticPopup | null>(null);
+  const displayedRulerRequest = useRef(0);
 
   const today = getTodayInfo();
   const isTutorial = hud.tutorialStep !== 'OFF';
@@ -69,7 +76,7 @@ export function TopHud({
 
   const isReady = !hud.hasStartedAction && hud.phase === 'PLAYING' && !isTutorial;
   const canSwitchModes = isReady && !modalOpen;
-  const canChangeDifficulty = unlockState.difficultyRulerUnlocked && !isSpecialMode(hud.mode);
+  const canChangeDifficulty = (unlockState.difficultyRulerUnlocked || profile.geniusEnabled) && !isSpecialMode(hud.mode);
   const modeBarOpen = canSwitchModes && readyPopup === 'mode';
   const rulerOpen = canSwitchModes && canChangeDifficulty && (readyPopup === 'narrow' || readyPopup === 'expanded');
 
@@ -107,6 +114,12 @@ export function TopHud({
     }
     setReadyPopup(popup);
   }, [isReady, modalOpen, canChangeDifficulty]);
+
+  useEffect(() => {
+    if (!canSwitchModes || !canChangeDifficulty || rulerRequest === displayedRulerRequest.current) return;
+    displayedRulerRequest.current = rulerRequest;
+    setReadyPopup('expanded');
+  }, [canSwitchModes, canChangeDifficulty, rulerRequest]);
 
   useEffect(() => {
     if (!modeBarOpen) return;
@@ -229,15 +242,6 @@ export function TopHud({
         surge: hud.combo > 10,
       });
     }
-    if (!hud.isOverdrive && hud.slowMoTimer > 0) {
-      mergedBuffChips.push({
-        id: 'slowmo',
-        label: clampChipText(`子弹${hud.slowMoTimer.toFixed(1)}s`, 5.0),
-        fullLabel: `子弹时间 · 剩余 ${hud.slowMoTimer.toFixed(2)}s`,
-        detail: '全场塔层旋转大幅减速，便于精准卡位',
-        emphasis: true,
-      });
-    }
     if (showOverdriveMeter) {
       const pct = Math.min(100, Math.round(hud.overdriveCharge * 100));
       mergedBuffChips.push({
@@ -246,14 +250,6 @@ export function TopHud({
         fullLabel: `狂热充能 · ${pct}%`,
         detail: '充满后自动爆发狂热穿透',
         progressPct: pct,
-      });
-    }
-    if (hud.lastStandReady) {
-      mergedBuffChips.push({
-        id: 'last-stand',
-        label: '绝境待命',
-        fullLabel: '绝境反击 · 已就绪',
-        detail: '本局首次触碰斜纹免死弹起并触发 1.2s 狂热',
       });
     }
     if (showTutorialGoalChase) {
@@ -283,35 +279,26 @@ export function TopHud({
     }
   }
 
-  for (const id of activePerksNewestFirst) {
-    const perk = RUN_PERKS.find((p) => p.id === id);
-    if (perk) {
-      mergedBuffChips.push({
-        id: `perk-${id}`,
-        label: clampChipText(perk.name, 4.2),
-        fullLabel: perk.name,
-        detail: perk.desc,
-      });
-    }
-  }
-
   const fixedPerkOnlyChips: FixedBuffChip[] = [];
   for (const id of activePerksNewestFirst) {
+    if (detailedStatusIds.has(id)) continue;
+    if (id === 'last_stand' && !hud.lastStandReady) continue;
     const perk = RUN_PERKS.find((p) => p.id === id);
     if (perk) {
       fixedPerkOnlyChips.push({
         id: `perk-${id}`,
         label: clampChipText(perk.name, 4.2),
-        fullLabel: perk.name,
+        fullLabel: `${perk.name} · ${id === 'last_stand' ? '1 次' : '本局'}`,
         detail: perk.desc,
       });
     }
   }
 
   const displayedFixedChips =
-    hudBuffLayout === 'merged' ? mergedBuffChips : fixedPerkOnlyChips;
-  const visibleFixedChips = displayedFixedChips.slice(0, 3);
-  const overflowFixedCount = Math.max(0, displayedFixedChips.length - 3);
+    hudBuffLayout === 'merged' ? [...mergedBuffChips, ...fixedPerkOnlyChips] : fixedPerkOnlyChips;
+  const visibleLimit = hudBuffLayout === 'merged' ? 2 : 3;
+  const visibleFixedChips = displayedFixedChips.slice(0, visibleLimit);
+  const overflowFixedCount = Math.max(0, displayedFixedChips.length - visibleLimit);
   const showBuffPeek = buffPeekOpen && overflowFixedCount > 0;
 
   const handleBuffPeekDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -429,6 +416,11 @@ export function TopHud({
 
         {/* 右侧：试炼模式在窄屏只显示紧凑关卡进度卡（不与已通卡双挤），桌面端完整展示 */}
         <div className="flex shrink-0 items-start gap-2">
+          {canSwitchModes && <button type="button" aria-label="关于" title="关于"
+            className="arcade-key pointer-events-auto grid size-9 cursor-pointer place-items-center border-[var(--hairline)] bg-[var(--surface)]"
+            onClick={onOpenAbout}>
+            <Info size={17} aria-hidden="true" />
+          </button>}
           {hud.mode === 'stage' && (
             <button
               type="button"
@@ -535,14 +527,14 @@ export function TopHud({
 
       {/* 固定单行 Buff 栏（独立占满顶栏宽度；单条严格控字数与宽度，末尾 +N 圆形气泡 shrink-0 永远完整展示且支持长按展开完整列表） */}
       {visibleFixedChips.length > 0 && (
-        <div className="relative mt-1.5 flex w-full max-w-[960px] flex-col items-start px-0.5">
+        <div aria-label="顶部强化状态" className="relative mt-1.5 flex w-full max-w-[960px] flex-col items-start px-0.5">
           <div className="flex w-full items-center justify-start gap-1">
             <div className="flex min-w-0 items-center gap-1 overflow-hidden">
               {visibleFixedChips.map((chip) => (
                 <span
                   key={chip.pulseKey ?? chip.id}
                   title={chip.fullLabel}
-                  className={`inline-flex min-w-0 max-w-[90px] shrink items-center gap-1 overflow-hidden rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap shadow-[0_3px_10px_rgba(10,10,10,0.06)] backdrop-blur-sm sm:max-w-[132px] ${
+                  className={`inline-flex min-w-0 max-w-[90px] shrink items-center gap-1 overflow-hidden rounded-lg border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap sm:max-w-[132px] ${
                     chip.emphasis
                       ? 'border-[var(--border)] bg-[var(--inv-bg)] text-[var(--inv-fg)]'
                       : 'border-[var(--hairline)] bg-[var(--surface)]/92 text-[var(--fg)]'
@@ -576,7 +568,8 @@ export function TopHud({
                 onPointerUp={handleBuffPeekEnd}
                 onPointerCancel={handleBuffPeekEnd}
                 onLostPointerCapture={handleBuffPeekEnd}
-                onClick={(e) => e.stopPropagation()}
+                aria-expanded={showBuffPeek}
+                onClick={(e) => { e.stopPropagation(); if (e.detail === 0) setBuffPeekOpen(open => !open); }}
                 onContextMenu={(e) => e.preventDefault()}
                 className={`pointer-events-auto font-mono-num inline-flex h-[22px] min-w-[26px] shrink-0 touch-none items-center justify-center rounded-full border border-[var(--border)] px-1.5 text-[10px] leading-none font-black shadow-[0_3px_10px_rgba(10,10,10,0.14)] transition-transform select-none cursor-pointer ${
                   showBuffPeek
@@ -732,19 +725,6 @@ export function TopHud({
                   style={{ width: `${Math.min(100, Math.round(hud.overdriveCharge * 100))}%` }}
                 />
               </div>
-            </div>
-          )}
-
-          {!hud.isOverdrive && hud.slowMoTimer > 0 && (
-            <div className="animate-status-pop flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3.5 py-1 text-xs font-bold text-[var(--fg)] shadow-[0_6px_18px_rgba(10,10,10,0.08)]">
-              <span>子弹时间</span>
-              <span className="font-mono-num">{hud.slowMoTimer.toFixed(2)}s</span>
-            </div>
-          )}
-
-          {hud.lastStandReady && (
-            <div className="animate-status-pop rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-3 py-1 text-xs font-bold text-[var(--fg)]">
-              绝境待命
             </div>
           )}
 

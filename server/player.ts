@@ -5,8 +5,9 @@ import { DAILY_CLEAR_DEPTH, getRankTitle, isSpecialMode } from '../src/game/conf
 import { GENIUS_MAX, GENIUS_MIN } from '../src/game/engine/TowerMechanics';
 import { getTodayInfo } from '../src/game/prng';
 import { drawUnowned, PACK_COST } from '../src/game/services/EquipmentPacks';
-import { GAMEPLAY_RULESET, type EquipmentOpenReceipt } from '../src/game/services/GameplayContract';
+import { GAMEPLAY_RULESET, GENIUS_MECHANIC_FLAGS, type CloudGameplaySettings, type EquipmentOpenReceipt } from '../src/game/services/GameplayContract';
 import { authenticatedPlayer, getPlayerToken, hash, numberIn, readText, readFlag, transact, validIdentifier } from './database';
+import { trackGameActivity } from './activity';
 
 const rankedModes = ['daily', 'endless', 'blitz', 'stage'];
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -17,7 +18,14 @@ const localCollection = (value: unknown) => new Set(
 export function createPlayerRouter(db: DatabaseSync) {
   const router = Router();
   const clock = () => Date.now();
+  router.use(trackGameActivity(db));
   router.get('/health', (_req, res) => res.json({ status: 'ok', ruleset: GAMEPLAY_RULESET }));
+  router.get('/gameplay/settings', (_req, res) => {
+    res.json({
+      packAnimations: readFlag(db, 'pack-animations'),
+      disabledMechanics: GENIUS_MECHANIC_FLAGS.filter(id => !readFlag(db, `mechanic-${id}`)),
+    } satisfies CloudGameplaySettings);
+  });
   router.post('/profile/sync', (req, res) => {
     const token = getPlayerToken(req);
     const id = req.body?.playerId;

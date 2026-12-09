@@ -113,7 +113,7 @@ export function TutorialOverlay({
         {step === 'FEVER' && (
           <>
             <h2 id="tutorial-step-title" className={TITLE}>{hud.isOverdrive ? '狂热开启，穿过斜纹' : '按住连破，充满狂热'}</h2>
-            <p className="text-base font-bold">{hud.isOverdrive ? '斜纹和铁甲都能穿，基础层分由 10 升到 18。' : '充满自动触发。右上角显示还能贯穿几层、剩多少时间。'}</p>
+            <p className="text-base font-bold">{hud.isOverdrive ? '继续按住，穿过斜纹和铁甲。' : '充满自动触发。右上角显示还能贯穿几层、剩多少时间。'}</p>
             {!hud.isOverdrive && <progress className="h-2 w-24 accent-[var(--fg)]" aria-label="狂热充能" value={hud.overdriveCharge} max={1} />}
           </>
         )}

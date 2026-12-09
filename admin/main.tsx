@@ -1,9 +1,10 @@
 import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
 import {
   Admin, BooleanField, BooleanInput, Create, DataTable, DateField, DeleteWithConfirmButton, Edit,
-  List, NumberField, NumberInput, ReferenceField, Resource, SaveButton, SearchInput,
+  Form, List, Login, NumberField, NumberInput, PasswordInput, ReferenceField, Resource, SaveButton, SearchInput,
   SelectField, SelectInput, SimpleForm, TextInput, Toolbar, fetchUtils, maxLength, maxValue,
-  minValue, required, type AuthProvider,
+  minValue, required, useLogin, useNotify, type AuthProvider,
 } from 'react-admin';
 import simpleRestProvider from 'ra-data-simple-rest';
 import polyglot from 'ra-i18n-polyglot';
@@ -13,14 +14,52 @@ const base = '/api/admin';
 const data = simpleRestProvider(base);
 const session = (options?: RequestInit) => fetchUtils.fetchJson(base + '/session', options);
 const auth: AuthProvider = {
-  login: async ({ username, password }) => {
-    await session({ method: 'POST', body: JSON.stringify({ username, password }) });
+  login: async ({ username, password, newPassword }) => {
+    await session({ method: 'POST', body: JSON.stringify({ username, password, newPassword }) });
   },
   logout: async () => { await session({ method: 'DELETE' }).catch(() => undefined); },
   checkAuth: async () => { await session(); },
   checkError: async ({ status }) => { if (status === 401) throw Error('请重新登录'); },
   getIdentity: async () => (await session()).json,
 };
+
+function OperatorLogin() {
+  const login = useLogin();
+  const notify = useNotify();
+  const [changingPassword, setChangingPassword] = useState(false);
+  return (
+    <Login>
+      <Form onSubmit={async (values: Record<string, unknown>) => {
+        const { username, password, newPassword, repeatPassword } = values;
+        if (changingPassword && newPassword !== repeatPassword) {
+          notify('两次输入的新密码不一致', { type: 'warning' });
+          return;
+        }
+        try {
+          await login({ username, password, newPassword: changingPassword ? newPassword : undefined });
+        } catch (error) {
+          const response = error as { body?: { code?: string }; message?: string };
+          if (response.body?.code === 'password_change_required') setChangingPassword(true);
+          else notify(response.message ?? '登录失败', { type: 'error' });
+        }
+      }}>
+        <div style={{ padding: '0 1rem 1rem', display: 'grid', gap: '.65rem' }}>
+          {changingPassword && <h2 style={{ fontSize: '1.1rem', margin: 0 }}>首次登录请更换密码</h2>}
+          <TextInput source="username" label="账号" autoComplete="username" validate={required()} fullWidth />
+          <PasswordInput source="password" label={changingPassword ? '初始密码' : '密码'}
+            autoComplete="current-password" validate={required()} fullWidth />
+          {changingPassword && <>
+            <PasswordInput source="newPassword" label="新密码" autoComplete="new-password"
+              helperText="至少 16 个字符" validate={required()} fullWidth />
+            <PasswordInput source="repeatPassword" label="确认新密码" autoComplete="new-password"
+              validate={required()} fullWidth />
+          </>}
+          <SaveButton label={changingPassword ? '更换密码并登录' : '登录'} icon={null} />
+        </div>
+      </Form>
+    </Login>
+  );
+}
 
 const i18n = polyglot(() => ({
   ...english,
@@ -56,7 +95,7 @@ const messageFields = [
 ];
 
 createRoot(document.getElementById('root')!).render(
-  <Admin title="破层运营后台" authProvider={auth} dataProvider={data} i18nProvider={i18n} requireAuth>
+  <Admin title="破层运营后台" authProvider={auth} dataProvider={data} i18nProvider={i18n} loginPage={OperatorLogin} requireAuth>
     <Resource name="overview" options={{ label: '运营概览' }} list={() =>
       <List pagination={false} actions={false}>
         <DataTable bulkActionButtons={false} rowClick={false}>

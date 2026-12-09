@@ -14,6 +14,7 @@ import { renderSkinPreviewCanvas } from '../game/engine/CanvasRenderer';
 import { cropSquareImage } from '../game/services/ImageUpload';
 import type { CustomThemeConfig, PlayerProfile, SkinItem } from '../game/types';
 import { DrawerShell } from './DrawerShell';
+import { ARCADE_CONTROL, ARCADE_PRIMARY, ArcadeSegments } from './ArcadeControls';
 
 interface SkinsDrawerProps {
   profile: PlayerProfile;
@@ -90,7 +91,7 @@ export function SkinsDrawer({
           <button
             type="button"
             onClick={onOpenThemes}
-            className="shrink-0 cursor-pointer rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] whitespace-nowrap"
+            className={`${ARCADE_CONTROL} shrink-0 whitespace-nowrap`}
           >
             前往主题
           </button>
@@ -111,46 +112,8 @@ export function SkinsDrawer({
         </div>
       )}
 
-      {/* 四栏圆角分段切换（丝滑滑动指示胶囊） */}
-      {(() => {
-        const tabs = [
-          { id: 'orb', label: '球体' },
-          { id: 'fx', label: '特效' },
-          { id: 'tower', label: '纹理' },
-          { id: 'custom', label: '贴图' },
-        ] as const;
-        const activeIdx = Math.max(
-          0,
-          tabs.findIndex((t) => t.id === tab)
-        );
-        return (
-          <div className="relative mb-5 grid grid-cols-4 rounded-2xl bg-[var(--surface-subtle)] p-1">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[var(--inv-bg)] shadow-[0_2px_10px_rgba(0,0,0,0.18)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                width: 'calc((100% - 8px) / 4)',
-                transform: `translateX(${activeIdx * 100}%)`,
-              }}
-            />
-            {tabs.map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`relative z-10 h-9 rounded-xl text-xs font-bold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
-                    active ? 'text-[var(--inv-fg)]' : 'text-[var(--muted)] hover:text-[var(--fg)]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-        );
-      })()}
+      <div className="mb-5"><ArcadeSegments label="外观分类" value={tab} onChange={setTab}
+        options={[[ 'orb', '球体' ], [ 'fx', '特效' ], [ 'tower', '纹理' ], [ 'custom', '贴图' ]]} /></div>
 
       {tab === 'custom' ? (
         softMode ? (
@@ -170,7 +133,7 @@ export function SkinsDrawer({
             <button
               type="button"
               onClick={onOpenThemes}
-              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--inv-bg)] px-4 text-xs font-bold text-[var(--inv-fg)] transition-opacity hover:opacity-90"
+              className={`${ARCADE_PRIMARY} mt-4`}
             >
               前往主题
             </button>
@@ -206,7 +169,7 @@ export function SkinsDrawer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--inv-bg)] px-4 text-xs font-bold text-[var(--inv-fg)] transition-colors hover:opacity-90 cursor-pointer"
+                className={ARCADE_PRIMARY}
               >
                 <Upload className="h-3.5 w-3.5" />
                 {loadout.customOrbImage ? '更换图片' : '上传球体图片'}
@@ -218,7 +181,7 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       onClick={() => onBuyOrEquip('custom_image')}
-                      className="h-10 rounded-xl border border-[var(--fg)] bg-[var(--surface)] px-3.5 text-xs font-bold text-[var(--fg)] hover:bg-[var(--surface-subtle)] cursor-pointer"
+                      className={ARCADE_CONTROL}
                     >
                       使用此图片
                     </button>
@@ -226,7 +189,7 @@ export function SkinsDrawer({
                   <button
                     type="button"
                     onClick={() => onUploadOrbImage(null)}
-                    className="inline-flex h-10 items-center gap-1 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--muted)] hover:border-[var(--fg)] hover:text-[var(--fg)] cursor-pointer"
+                    className={ARCADE_CONTROL}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     清除
@@ -297,7 +260,7 @@ export function SkinsDrawer({
 
                 <div className="mt-3.5">
                   {lockedBySoftMode ? (
-                    <div className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--hairline)] bg-[var(--surface-subtle)] px-2 text-center text-[11px] font-semibold text-[var(--muted)]">
+                    <div data-inactive className={`${ARCADE_CONTROL} w-full text-center`}>
                       <Lock className="h-3 w-3 shrink-0" />
                       <span>柔和模式已锁定高刺激特效</span>
                     </div>
@@ -305,7 +268,7 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       disabled
-                      className="h-9 w-full rounded-xl bg-[var(--inv-bg)] text-xs font-bold text-[var(--inv-fg)]"
+                      className={`${ARCADE_PRIMARY} w-full`}
                     >
                       已装备
                     </button>
@@ -313,14 +276,14 @@ export function SkinsDrawer({
                     <button
                       type="button"
                       onClick={() => onBuyOrEquip(item.id)}
-                      className="h-9 w-full rounded-xl border border-[var(--fg)] bg-[var(--surface)] text-xs font-bold text-[var(--fg)] transition-colors hover:bg-[var(--inv-bg)] hover:text-[var(--inv-fg)] cursor-pointer"
+                      className={`${ARCADE_CONTROL} w-full`}
                     >
                       立即装备
                     </button>
                   ) : item.id === 'naiwa' ? (
-                    <button type="button" onClick={() => onBuyOrEquip(item.id)} className="arcade-key min-h-11 w-full">免费装备</button>
+                    <button type="button" onClick={() => onBuyOrEquip(item.id)} className={`${ARCADE_CONTROL} w-full`}>免费装备</button>
                   ) : (
-                    <span className="grid min-h-11 place-items-center text-sm font-bold">卡池获得</span>
+                    <span data-inactive className={`${ARCADE_CONTROL} w-full`}>卡池获得</span>
                   )}
                 </div>
               </div>
@@ -332,16 +295,18 @@ export function SkinsDrawer({
   );
 }
 
-function SkinPreview({
+export function SkinPreview({
   category,
   skinId,
   theme,
   customImage = null,
+  className = 'aspect-[11/7] h-auto w-[76px] shrink-0 rounded-xl border border-[var(--hairline)] sm:w-[88px]',
 }: {
   category: 'orb' | 'fx' | 'tower';
   skinId: string;
   theme: CustomThemeConfig;
   customImage?: string | null;
+  className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
 
@@ -354,7 +319,7 @@ function SkinPreview({
   return (
     <canvas
       ref={ref}
-      className="aspect-[11/7] h-auto w-[76px] shrink-0 rounded-xl border border-[var(--hairline)] sm:w-[88px]"
+      className={className}
       aria-hidden="true"
     />
   );

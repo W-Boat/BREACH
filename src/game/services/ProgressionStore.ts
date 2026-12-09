@@ -21,7 +21,7 @@ import type { GameShareConfig, ShareUnlockQuote } from './GameShare';
 import { recordRankedResult } from './RankedResults';
 import { DEFAULT_KEYS, isGameplayKey } from '../controls';
 import { drawUnowned, OWNABLE_CARDS, PACK_THEMES } from './EquipmentPacks';
-import { clampDifficulty, GENIUS_MIN, GENIUS_RUNS } from '../engine/TowerMechanics';
+import { clampDifficulty, GENIUS_RUNS, GENIUS_TUTORIAL_REVISION } from '../engine/TowerMechanics';
 import { parseBlitzTrace } from './BlitzGhost';
 import { getTodayInfo, getYesterdayIso } from '../prng';
 import type {
@@ -57,8 +57,8 @@ function createInitialProfile(): PlayerProfile {
     avatarImage: null,
     crystals: 60,
     tutorialDone: false,
-    geniusEnabled: false, geniusUnlocked: false, geniusNormalRuns: 0, geniusTutorialDone: false,
-    normalDifficulty: 25, geniusDifficulty: GENIUS_MIN,
+    geniusEnabled: false, geniusUnlocked: false, geniusNormalRuns: 0, geniusTutorialDone: false, geniusInviteSeen: false,
+    normalDifficulty: 25, geniusDifficulty: 25,
     tutorialGoalScore: 0,
     hapticMode: 'strong',
     difficulty: 25,
@@ -67,7 +67,6 @@ function createInitialProfile(): PlayerProfile {
     perkClaimMode: 'manual',
     hudBuffLayout: 'merged',
     gameplayKeys: [...DEFAULT_KEYS],
-    achievementMode: 'standard',
     towerEventsEnabled: true,
     seenTowerEvents: [],
     promptForRevive: true,
@@ -175,7 +174,7 @@ export class ProgressionStore {
         (parsed.geniusUnlocked === undefined && historicRuns > 0);
       const geniusEnabled = geniusUnlocked && parsed.geniusEnabled === true;
       const normalDifficulty = clampDifficulty(Number(parsed.normalDifficulty ?? parsed.difficulty) || 0);
-      const geniusDifficulty = clampDifficulty(Number(parsed.geniusDifficulty ?? GENIUS_MIN), true);
+      const geniusDifficulty = clampDifficulty(Number(parsed.geniusDifficulty ?? parsed.difficulty ?? 25), true);
       const storedTheme = parsed.equipped?.theme;
       const usesOldDefault =
         storedTheme?.id === 'mono_classic' &&
@@ -187,6 +186,8 @@ export class ProgressionStore {
         ...fallback,
         ...parsed,
         geniusNormalRuns, geniusUnlocked, geniusEnabled, geniusDifficulty,
+        geniusTutorialDone: parsed.geniusTutorialDone === true && parsed.geniusTutorialRevision === GENIUS_TUTORIAL_REVISION,
+        geniusInviteSeen: parsed.geniusInviteSeen === true || geniusEnabled,
         normalDifficulty: parsed.difficulty === undefined && parsed.normalDifficulty === undefined ? 25 : normalDifficulty,
         avatarImage: typeof parsed.avatarImage === 'string' ? parsed.avatarImage : null,
         tutorialGoalScore:
@@ -209,7 +210,6 @@ export class ProgressionStore {
         gameplayKeys: Array.isArray(parsed.gameplayKeys) && parsed.gameplayKeys.length === DEFAULT_KEYS.length &&
           new Set(parsed.gameplayKeys).size === DEFAULT_KEYS.length && parsed.gameplayKeys.every(isGameplayKey)
           ? parsed.gameplayKeys : [...DEFAULT_KEYS],
-        achievementMode: parsed.achievementMode === 'cheat' ? 'cheat' : 'standard',
         towerEventsEnabled: parsed.towerEventsEnabled !== false,
         seenTowerEvents: Array.isArray(parsed.seenTowerEvents)
           ? [...new Set(parsed.seenTowerEvents.filter((id) => typeof id === 'string' && Object.hasOwn(TOWER_EVENTS, id)))]
@@ -340,11 +340,6 @@ export class ProgressionStore {
     this.save();
   }
 
-  public setAchievementMode(mode: PlayerProfile['achievementMode']): void {
-    this.profile.achievementMode = mode;
-    this.save();
-  }
-
   public setTowerEventsEnabled(enabled: boolean): void {
     if (this.profile.towerEventsEnabled === enabled) return;
     this.profile.towerEventsEnabled = enabled;
@@ -381,10 +376,10 @@ export class ProgressionStore {
   public resetSettings(): void {
     const defaults = createInitialProfile();
     const { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
-      gameplayKeys, achievementMode, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme } = defaults;
+      gameplayKeys, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme } = defaults;
     if (this.profile.difficulty !== difficulty) this.profile.trialCleared = 0;
     Object.assign(this.profile, { hapticMode, difficulty, towerLength, towerWidth, perkClaimMode, hudBuffLayout, menuLayout,
-      gameplayKeys, achievementMode, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme });
+      gameplayKeys, towerEventsEnabled, promptForRevive, performanceMode, autoNightTheme });
     this.save();
   }
 
@@ -402,6 +397,13 @@ export class ProgressionStore {
     const invite = this.profile.specialInvite;
     if (invite.shown || invite.completedRuns < 4) return false;
     invite.shown = true;
+    this.save();
+    return true;
+  }
+
+  public takeGeniusInvitation(): boolean {
+    if (!this.profile.geniusUnlocked || this.profile.geniusEnabled || this.profile.geniusInviteSeen) return false;
+    this.profile.geniusInviteSeen = true;
     this.save();
     return true;
   }
@@ -461,13 +463,19 @@ export class ProgressionStore {
     if (enabled && !this.profile.geniusUnlocked) return false;
     if (this.profile.geniusEnabled === enabled) return true;
     this.profile.geniusEnabled = enabled;
-    this.profile.difficulty = enabled ? this.profile.geniusDifficulty ?? GENIUS_MIN : this.profile.normalDifficulty ?? 25;
+    if (enabled) {
+      this.profile.geniusInviteSeen = true;
+      this.profile.geniusDifficulty = this.profile.difficulty;
+    } else {
+      this.profile.difficulty = this.profile.normalDifficulty ?? 25;
+    }
     this.save();
     return true;
   }
 
   public completeGeniusTraining(): void {
     this.profile.geniusTutorialDone = true;
+    this.profile.geniusTutorialRevision = GENIUS_TUTORIAL_REVISION;
     this.save();
   }
 
@@ -698,11 +706,12 @@ export class ProgressionStore {
   }
 
   public getAchievementTarget(def: AchievementDef): number {
-    if (this.profile.achievementMode === 'cheat') return def.target;
-    if (def.id === 'ach_perk_3') return 7;
+    const tier = getDifficultyProfile(this.profile.difficulty).tierIndex;
+    if (def.id === 'ach_perk_3') return [7, 7, 6, 6, 5, 4, 3][tier - 1];
     if (def.id === 'ach_daily_30') return 3;
     if (def.id === 'ach_tutorial_beat') return 1;
-    return def.target * 3;
+    const factor = [3, 2.85, 2.6, 2.35, 2.1, 1.75, 1.55][tier - 1];
+    return Math.ceil(def.target * factor);
   }
 
   private unlockAchievement(id: string): AchievementDef | undefined {
@@ -779,8 +788,7 @@ export class ProgressionStore {
       case 'ach_depth_250':
         return bestOverall;
       case 'ach_tutorial_beat':
-        return this.profile.achievementMode === 'cheat'
-          ? Number(s.beatTutorialGoal) : Number((s.bestTutorialGoalRatio ?? 0) >= 3);
+        return Number((s.bestTutorialGoalRatio ?? 0) >= 3);
       case 'ach_combo_12':
       case 'ach_combo_25':
         return s.bestCombo;
@@ -801,8 +809,7 @@ export class ProgressionStore {
       case 'ach_perk_3':
         return s.maxPerksInRun;
       case 'ach_daily_30':
-        return this.profile.achievementMode === 'cheat'
-          ? Math.max(s.bestDepthByMode.daily, s.dailyBestDepth) : s.dailyThirtyDays ?? 0;
+        return s.dailyThirtyDays ?? 0;
       case 'ach_daily_streak_3':
         return s.dailyStreak;
       case 'ach_blitz_60':

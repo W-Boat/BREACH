@@ -9,7 +9,7 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
       const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
       page.setDefaultTimeout(8000);
       await page.addInitScript(() => {
-        localStorage.breach_profile_v3 = JSON.stringify({ tutorialDone: true, stats: { totalRuns: 6 }, difficulty: 25 });
+        localStorage.breach_profile_v3 = JSON.stringify({ tutorialDone: true, stats: { totalRuns: 6 }, difficulty: 25, geniusInviteSeen: true, specialInvite: { shown: true } });
         localStorage.breach_muted = '1';
       });
       await page.goto(base);
@@ -37,6 +37,64 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
           engine.impactStun = 0;
           engine.update(1 / 120);
         }
+        function advance(seconds) {
+          for (let frame = 0; frame < Math.ceil(seconds * 120); frame++) engine.update(1 / 120);
+        }
+        function springApex() {
+          for (let frame = 0; frame < 180 && engine.springFlight === 'rising'; frame++) engine.update(1 / 120);
+          check(engine.springFlight === 'ready', 'reached the spring timing window');
+          check(engine.getSurfaceY() + engine.orbY - engine.camY < -14, 'spring launch exits the top of the screen');
+          check(engine.getHudSnapshot().statuses.some(status => status.id === 'spring' && status.lasting === '现在砸'),
+            'HUD marks the spring timing window');
+        }
+        engine.startSandbox({ ...cfg, fixture: 'spring' });
+        engine.slabs[1].segments = [{ start: 0, end: Math.PI * 2, type: 'hazard' }];
+        engine.slabs[2].segments = [{ start: 0, end: Math.PI * 2, type: 'armor', hp: 3 }];
+        engine.triggerOverdrive();
+        engine.overdriveTimer = .1;
+        hit();
+        engine.beginHold();
+        check(!engine.isHolding && engine.springFlight === 'rising', 'early press cannot spoil the spring launch');
+        springApex();
+        engine.beginHold();
+        engine.endHold();
+        advance(.3);
+        check(engine.phase === 'PLAYING' && engine.depth === 3, 'apex tap pierces two actual layers');
+        engine.startSandbox({ ...cfg, fixture: 'spring' });
+        hit();
+        springApex();
+        advance(.4);
+        check(!engine.springFlight && engine.depth === 1, 'missed apex does not break layers');
+        hit();
+        check(engine.depth === 2, 'missed apex returns to a normal tap');
+        engine.startSandbox({ ...cfg, fixture: 'spring' });
+        engine.slabs[2] = engine.generator.trainingSlab(2, 'shield');
+        hit();
+        springApex();
+        engine.beginHold();
+        engine.endHold();
+        advance(.3);
+        check(engine.depth === 2 && engine.slabs[2].shieldPickup === 'charge', 'spring pierce preserves shield pickups');
+
+        engine.startSandbox({ ...cfg, fixture: 'timedGate' });
+        check(engine.getHudSnapshot().statuses.some(status => status.id === 'timedGate' && status.seconds === 3), 'gate shows the full deadline');
+        hit();
+        check(engine.depth === 1 && engine.shieldSaves === 0, 'open gate works without a shield');
+        check(!engine.getHudSnapshot().statuses.some(status => status.id === 'timedGate'), 'gate clock clears after passage');
+        for (const shield of ['none', 'charge', 'timed']) {
+          engine.startSandbox({ ...cfg, fixture: 'timedGate' });
+          advance(3.1);
+          check(engine.gateRemaining === 0 && engine.phase === 'PLAYING', 'deadline closes without killing an idle player');
+          engine.shatterExtraLayers(2, true);
+          check(engine.depth === 0, 'extra-layer effects do not bypass a closed gate');
+          engine.invulnTimer = 1;
+          if (shield === 'charge') engine.shieldCharges = 2;
+          if (shield === 'timed') engine.timedShieldRemaining = 2;
+          hit();
+          if (shield === 'none') check(engine.phase === 'GAMEOVER' && engine.depth === 0, 'closed gate blocks even ordinary immunity');
+          else check(engine.depth === 1 && engine.phase === 'PLAYING' && engine.shieldSaves === 1 &&
+            engine.shieldCharges === (shield === 'charge' ? 1 : 0) && engine.timedShieldRemaining === 0, shield + ': strong passage spends one shield');
+        }
         if (innerWidth > 320) {
           for (const [id, seconds] of [['conveyor', 2.4], ['slow', 4], ['invert', 3.5], ['tilt', 3.2], ['ricochet', 3.8], ['stasis', 2.8], ['surge', 3.3]]) {
             engine.startSandbox({ ...cfg, fixture: id });
@@ -60,6 +118,96 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
           engine.invulnTimer = 0;
           hit();
           check(engine.phase === 'GAMEOVER', 'spikes cause fatal collision without shield');
+
+          for (const [fixture, changed] of [['spikeBloom', 'spikes'], ['swap', 'safe']]) {
+            engine.startSandbox({ ...cfg, fixture });
+            hit();
+            check(engine.getHudSnapshot().statuses.some(status => status.id === fixture && status.seconds > 0),
+              fixture + ' starts from an actual impact');
+            const raw = engine.slabs[engine.activeIndex];
+            const danger = raw.segments.findIndex(segment => segment.type === 'hazard');
+            check(danger >= 0 && engine.impactSlab(raw).segments[danger].type === changed, fixture + ' transforms later layers');
+          }
+          engine.startSandbox({ ...cfg, fixture: 'blink' });
+          hit();
+          check(engine.getHudSnapshot().statuses.some(status => status.id === 'blink' && status.seconds > 0),
+            'blink starts from an actual impact');
+          const beforeBlink = engine.activeIndex;
+          engine.orbY = -150;
+          engine.blinkToNearbyLayer();
+          check(engine.activeIndex >= beforeBlink && engine.activeIndex <= beforeBlink + 1 &&
+            Math.abs(engine.orbY - (engine.slabs[engine.activeIndex].index * 26 - 14)) < .03, 'blink predicts a nearby real landing');
+          const landed = engine.activeIndex;
+          engine.blinkToNearbyLayer();
+          check(engine.activeIndex === landed, 'one teleport per descent');
+
+          engine.startSandbox({ ...cfg, fixture: 'echo' });
+          hit(false);
+          check(engine.echoShadow?.index === 1 && !engine.isHolding, 'echo starts on the next ring and interrupts the activation hold');
+          check(engine.getHudSnapshot().statuses.some(status => status.id === 'echo' && status.seconds > 0), 'echo countdown');
+          engine.endHold();
+          hit();
+          check(engine.phase === 'GAMEOVER' && engine.depth === 1, 'striking the active echo is lethal');
+          engine.startSandbox({ ...cfg, fixture: 'echo' });
+          hit();
+          advance(2.25);
+          check(!engine.echoShadow && !engine.getHudSnapshot().statuses.some(status => status.id === 'echo'), 'echo expires in both simulation and HUD');
+
+          engine.startGeniusTraining();
+          check(engine.getHudSnapshot().geniusDrill.count === 9, 'tutorial includes nine lessons');
+          for (const [index, id] of [[8, 'spikeBloom'], [12, 'swap'], [20, 'blink']]) {
+            check(engine.slabs[index].mechanic?.id === id && engine.slabs[index].segments[0].type === 'safe',
+              id + ' is a real lesson fixture');
+          }
+          engine.setPerkClaimMode('manual');
+          const lessons = ['choice', 'stasis', 'spikeBloom', 'swap', 'surge', 'blink', 'echo', 'spring', 'timedGate'];
+          for (let step = 0; step < lessons.length; step++) {
+            const id = lessons[step];
+            const start = step * 4;
+            check(engine.activeIndex === start && engine.getHudSnapshot().geniusDrill.id === id, id + ': reached lesson');
+            if (id === 'choice') {
+              for (let frame = 0; frame < 45 && engine.activeIndex === start; frame++) hit(false);
+              check(engine.activePerks.length === 1, 'training grants the selected perk');
+              engine.endHold();
+              for (let frame = 0; frame < 120; frame++) engine.update(1 / 120);
+            } else if (id === 'timedGate') {
+              check(engine.getHudSnapshot().statuses.some(status => status.id === id && status.seconds > 0), 'gate starts on arrival');
+              hit();
+            } else {
+              hit();
+              check(engine.getHudSnapshot().statuses.some(status => status.id === id && status.seconds > 0),
+                id + ': actual activation shows its remaining time');
+            }
+            check(engine.activeIndex === start + 1, id + ': broke the first slab');
+            if (id === 'swap') {
+              // The original safe side is now dangerous. Colliding there retries this lesson.
+              engine.slabs[engine.activeIndex].angle = -Math.PI * .62;
+              hit();
+              check(engine.activeIndex === start && engine.getHudSnapshot().geniusDrill.id === id, 'an actual collision restarts only this lesson');
+              hit();
+            }
+            if (id === 'echo') advance(.98);
+            if (id === 'spring') {
+              springApex();
+              engine.beginHold();
+              engine.endHold();
+              advance(.3);
+            } else hit();
+            check(engine.activeIndex === start + (id === 'blink' || id === 'spring' ? 3 : 2),
+              id + ': collision resolves on the expected layer');
+            if (engine.activeIndex === start + 2) hit();
+            hit(false);
+            if (id !== 'timedGate') {
+              check(engine.activeIndex === start + 4 && !engine.isHolding && engine.inputLockedUntilRelease,
+                id + ': an uninterrupted hold stops at the lesson boundary');
+              engine.beginHold();
+              check(!engine.isHolding, 'a fresh press requires a release');
+              engine.endHold();
+              check(!engine.inputLockedUntilRelease, 'release allows the next lesson');
+            }
+          }
+          check(!engine.getHudSnapshot().geniusDrill && engine.store.getProfile().geniusTutorialDone,
+            'all nine lessons return to the game and persist completion');
 
           engine.startSandbox({ ...cfg, fixture: 'choice' });
           engine.overdriveCharge = .99;
@@ -101,10 +249,40 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
           check(engine.slabs[0].segments[0].end !== begin, 'rhythm phrase regenerates actual geometry');
         }
         engine.startRun('endless');
-        engine.triggerFatalImpact();
+        engine.hasStartedAction = true;
+        engine.combo = 3;
+        engine.emitHud(true);
+        window.applyHudTestState = (state) => {
+          if (state === 'finish') engine.triggerFatalImpact();
+          else {
+            engine.shieldCharges = state === 'clear' ? 0 : 1;
+            engine.activePerks = state === 'perks' || state === 'full' ? ['overclock', 'last_stand'] : [];
+            engine.store.setHudBuffLayout(state === 'full' ? 'split' : 'merged');
+            engine.emitHud(true);
+          }
+          return engine.phase;
+        };
         return { phase: engine.phase };
       });
-      assert.equal(report.phase, 'GAMEOVER');
+      assert.equal(report.phase, 'PLAYING');
+      const legacyHud = page.getByLabel('顶部强化状态', { exact: true });
+      const rightHud = page.getByLabel('对局状态', { exact: true });
+      await legacyHud.getByText('连击×3', { exact: true }).waitFor();
+      await page.evaluate(() => window.applyHudTestState('shield'));
+      await rightHud.getByText('护盾', { exact: true }).waitFor();
+      await legacyHud.getByText('连击×3', { exact: true }).waitFor();
+      await page.evaluate(() => window.applyHudTestState('perks'));
+      await rightHud.getByText('挡一次撞击', { exact: true }).waitFor();
+      await legacyHud.getByTitle('连破更快进入超神 · 本局', { exact: true }).waitFor();
+      assert.equal(await legacyHud.getByTitle('挡一次撞击 · 1 次', { exact: true }).count(), 0);
+      await page.evaluate(() => window.applyHudTestState('full'));
+      await rightHud.getByText('连破更快进入超神', { exact: true }).waitFor();
+      await legacyHud.waitFor({ state: 'hidden' });
+      await page.getByText('×3', { exact: true }).waitFor();
+      await page.evaluate(() => window.applyHudTestState('clear'));
+      await rightHud.waitFor({ state: 'hidden' });
+      await legacyHud.waitFor();
+      assert.equal(await page.evaluate(() => window.applyHudTestState('finish')), 'GAMEOVER');
       await page.getByRole('button', { name: '再来一局' }).waitFor();
       const panel = page.getByRole('dialog').locator('main');
       const bounds = await panel.boundingBox();

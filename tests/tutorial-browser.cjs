@@ -25,8 +25,8 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
     await text('按住连破，充满狂热').waitFor();
     await p.keyboard.down('Space');
     await text('狂热开启，穿过斜纹').waitFor();
-    await p.keyboard.up('Space');
     await p.getByRole('button', { name: '卡顿，开启性能模式' }).waitFor();
+    await p.keyboard.up('Space');
     console.log('fresh tutorial: tap, hold, release at hazard, supply, twice-hit shield, fever, performance prompt');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode=1; });

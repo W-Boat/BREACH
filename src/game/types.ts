@@ -1,4 +1,4 @@
-import type { EquipmentBackend, EquipmentWallet, GameAnnouncement, GameplayRunMetadata } from './services/GameplayContract';
+import type { CloudGameplaySettings, EquipmentBackend, EquipmentWallet, GameAnnouncement, GameplayRunMetadata } from './services/GameplayContract';
 import type { GeniusDrill, MechanicTile, StatusDuration } from './engine/TowerMechanics';
 import type { TowerEventId } from './engine/TowerEvents';
 
@@ -58,10 +58,13 @@ export interface SlabSegment {
   type: SegmentType;
   hp?: number;
   color?: ResonanceColor;
+  mechanic?: true;
+  echo?: true;
 }
 
 export interface Slab {
   index: number;
+  echoAngle?: number;
   core?: 'head' | 'body';
   angle: number;
   baseSpeed: number;
@@ -288,6 +291,8 @@ export interface PlayerProfile {
   geniusUnlocked?: boolean;
   geniusNormalRuns?: number;
   geniusTutorialDone?: boolean;
+  geniusTutorialRevision?: number;
+  geniusInviteSeen?: boolean;
   normalDifficulty?: number;
   geniusDifficulty?: number;
   tutorialGoalScore: number;
@@ -298,7 +303,6 @@ export interface PlayerProfile {
   perkClaimMode: PerkClaimMode;
   hudBuffLayout: HudBuffLayout;
   gameplayKeys: string[];
-  achievementMode: 'standard' | 'cheat';
   towerEventsEnabled: boolean;
   seenTowerEvents: TowerEventId[];
   promptForRevive: boolean;
@@ -457,6 +461,7 @@ export interface BackendAdapter {
   fetchLeaderboard(mode: GameMode, profile: PlayerProfile, difficulty?: number): Promise<LeaderboardEntry[]>;
   fetchDailyClearRate?(date: string, target: number): Promise<number | null>;
   fetchAnnouncements?(signal?: AbortSignal): Promise<GameAnnouncement[]>;
+  fetchGameplaySettings?(signal: AbortSignal): Promise<CloudGameplaySettings>;
   fetchEquipmentWallet?(profile: PlayerProfile): Promise<EquipmentWallet>;
   openEquipmentPack?: EquipmentBackend['openEquipmentPack'];
   submitRunScore(run: RunRecord, profile: PlayerProfile): Promise<{ accepted: boolean }>;

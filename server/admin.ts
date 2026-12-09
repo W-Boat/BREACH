@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { audit, createOperatorSession, endOperatorSession, hasOperatorSession, matchesPassword, numberIn, readText, transact, validIdentifier } from './database';
+import {
+  audit, checkOperatorPassword, createOperatorSession, endOperatorSession, getOperatorPassword, hasOperatorSession,
+  initializeOperatorPassword, matchesPassword, numberIn, readText, transact, validIdentifier,
+} from './database';
+import { DAY_MS } from './activity';
 
 type Row = Record<string, SQLInputValue>;
 const resources = {
@@ -69,16 +73,32 @@ export function createAdminRouter(db: DatabaseSync, secret: string | undefined) 
   const router = Router();
   const failures = new Map<string, { attempts: number; reset: number }>();
   router.post('/session', (req, res) => {
-    if (!secret || secret.length < 16) { res.status(503).json({ message: '管理账号尚未配置' }); return; }
+    const stored = getOperatorPassword(db);
+    if (!stored && (!secret || secret.length < 16)) { res.status(503).json({ message: '管理账号尚未配置' }); return; }
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
     const now = Date.now();
     for (const [key, attempt] of failures) if (attempt.reset <= now) failures.delete(key);
     const rate = failures.get(ip) ?? { attempts: 0, reset: now + 300_000 };
     if (rate.attempts >= 8) { res.status(429).json({ message: '请稍后再试' }); return; }
-    if (req.body?.username !== 'admin' || !matchesPassword(req.body?.password, secret)) {
+    const { username, password, newPassword } = req.body ?? {};
+    if (username !== 'admin' || !(stored ? checkOperatorPassword(password, stored) : matchesPassword(password, secret))) {
       rate.attempts++;
       failures.set(ip, rate);
       res.status(401).json({ message: '账号或密码错误' }); return;
+    }
+    if (!stored) {
+      if (newPassword === undefined) {
+        res.status(409).json({ code: 'password_change_required', message: '首次登录请更换密码' });
+        return;
+      }
+      if (typeof newPassword !== 'string' || newPassword.trim().length < 16 || newPassword.length > 512 || newPassword === password) {
+        res.status(422).json({ message: '新密码须至少 16 个字符，并与初始密码不同' });
+        return;
+      }
+      if (!initializeOperatorPassword(db, newPassword)) {
+        res.status(409).json({ message: '初始密码已更新，请用新密码登录' });
+        return;
+      }
     }
     failures.delete(ip);
     createOperatorSession(db, req, res);
@@ -86,21 +106,28 @@ export function createAdminRouter(db: DatabaseSync, secret: string | undefined) 
     res.json({ id: 'admin', fullName: '破层运营' });
   });
   router.use((req, res, next) => {
-    if (!hasOperatorSession(db, req)) { res.status(401).json({ message: '请登录' }); return; }
+    if (!getOperatorPassword(db) || !hasOperatorSession(db, req)) { res.status(401).json({ message: '请登录' }); return; }
     next();
   });
   router.get('/session', (_req, res) => res.json({ id: 'admin', fullName: '破层运营' }));
   router.delete('/session', (req, res) => { endOperatorSession(db, req, res); res.sendStatus(204); });
 
   router.get('/overview', (_req, res) => {
+    const now = Date.now();
     const labels = [
       ['players', '玩家总数', 'SELECT COUNT(*) AS value FROM players'],
-      ['active', '近 24 小时活跃玩家', 'SELECT COUNT(*) AS value FROM players WHERE last_seen >= unixepoch()*1000 - 86400000'],
+      ['new', '近 24 小时新增玩家', 'SELECT COUNT(*) AS value FROM players WHERE created >= ?', now - DAY_MS],
+      ['active', '近 24 小时活跃玩家', 'SELECT COUNT(*) AS value FROM players WHERE last_seen >= ?', now - DAY_MS],
+      ['active-week', '近 7 天活跃玩家', 'SELECT COUNT(*) AS value FROM players WHERE last_seen >= ?', now - 7 * DAY_MS],
+      ['ips', '近 24 小时独立活跃 IP', 'SELECT COUNT(*) AS value FROM activity_ips WHERE last_seen >= ?', now - DAY_MS],
+      ['ips-week', '近 7 天独立活跃 IP', 'SELECT COUNT(*) AS value FROM activity_ips WHERE last_seen >= ?', now - 7 * DAY_MS],
       ['scores', '对局记录', 'SELECT COUNT(*) AS value FROM scores'],
       ['purchases', '已开卡包', 'SELECT COUNT(*) AS value FROM packs'],
       ['inventory', '卡池发放件数', 'SELECT COUNT(*) AS value FROM inventory'],
-    ];
-    const rows = labels.map(([id, label, sql]) => ({ id, label, value: db.prepare(sql).get()?.value }));
+    ] as const;
+    const rows = labels.map(([id, label, sql, cutoff]) => ({
+      id, label, value: db.prepare(sql).get(...(cutoff === undefined ? [] : [cutoff]))?.value,
+    }));
     res.set('Content-Range', `overview 0-${rows.length - 1}/${rows.length}`).json(rows);
   });
   router.param('resource', (_req, res, next, key) => {

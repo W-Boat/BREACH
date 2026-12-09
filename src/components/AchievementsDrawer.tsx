@@ -193,7 +193,7 @@ export function AchievementsDrawer({
           const target = store.getAchievementTarget(ach);
           const current = Math.min(target, store.getAchievementProgress(ach));
           const pct = Math.min(100, Math.round((current / target) * 100));
-          const standard = !unlocked && profile.achievementMode === 'standard';
+          const standard = !unlocked;
           const dailyDays = standard && ach.id === 'ach_daily_30';
           const description = dailyDays ? '在 3 个不同日期的今日同图里单局破 30 层'
             : standard && ach.id === 'ach_tutorial_beat' ? '单局得分达到上手引导目标的 3 倍'

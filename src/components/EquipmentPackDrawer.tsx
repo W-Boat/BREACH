@@ -1,18 +1,22 @@
-import { useEffect, useState } from 'react';
-import { Box, ChevronRight, PackageOpen, SwatchBook } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Gem } from 'lucide-react';
 import { OWNABLE_CARDS, PACK_COST, type RewardCard } from '../game/services/EquipmentPacks';
 import { GAMEPLAY_RULESET, type EquipmentOpenRequest, type EquipmentWallet } from '../game/services/GameplayContract';
 import type { ProgressionStore } from '../game/services/ProgressionStore';
-import type { BackendAdapter, PlayerProfile } from '../game/types';
+import type { BackendAdapter, CustomThemeConfig, PlayerProfile } from '../game/types';
+import { ARCADE_CONTROL, ARCADE_PRIMARY } from './ArcadeControls';
+import { EquipmentPackPresentation, PackArt, type PackTreatment } from './EquipmentPackPresentation';
 import './equipment-packs.css';
 
-export function EquipmentPackDrawer({ profile, store, backend }: {
+export function EquipmentPackDrawer({ profile, store, backend, theme, onReveal, animationsEnabled }: {
   profile: PlayerProfile; store: ProgressionStore; backend: BackendAdapter;
+  theme: CustomThemeConfig;
+  onReveal: (treatment: PackTreatment) => void;
+  animationsEnabled: boolean;
 }) {
-  const [opening, setOpening] = useState(false);
-  const [cards, setCards] = useState<RewardCard[]>([]);
-  const [revealed, setRevealed] = useState(0);
+  const [result, setResult] = useState<{ cards: RewardCard[]; animate: boolean }>();
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
   const [message, setMessage] = useState('');
   const [online, setOnline] = useState(false);
   const [wallet, setWallet] = useState<EquipmentWallet>();
@@ -74,56 +78,51 @@ export function EquipmentPackDrawer({ profile, store, backend }: {
   };
 
   const apply = async (count: 1 | 5) => {
-    if (pending || opening) return;
+    if (!canOpen(count) || pendingRef.current) return;
+    pendingRef.current = true;
     setPending(true);
     setMessage('');
     try {
-      const result = await (online ? openOnline(count) : store.openEquipmentPack(count));
-      if (!result) { setMessage('当前余额或卡池余量不足'); return; }
-      setCards(result);
-      setRevealed(0);
-      setOpening(!profile.performanceMode && !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const cards = await (online ? openOnline(count) : store.openEquipmentPack(count));
+      if (!cards?.length) { setMessage('当前余额或卡池余量不足'); return; }
+      const animate = animationsEnabled && !profile.performanceMode && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setResult({ cards, animate });
     } catch (error) {
       setMessage(online && error instanceof Error ? error.message : '卡包未开启，请重试');
-    } finally { setPending(false); }
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
   };
-  const canOpen = (count: 1 | 5) => !pending && !opening && (online && waitingFor !== undefined
+  const canOpen = (count: 1 | 5) => !pending && !result && (online && waitingFor !== undefined
     ? waitingFor === count : (!online || wallet?.enabled) && available.length >= count && balance >= unitCost * count);
 
-  return <section className="space-y-3" aria-label="碎晶卡池">
-    <header className="flex flex-wrap items-center justify-between gap-2"><strong>{online ? '联机卡池' : '碎晶卡池'}</strong>
-      <span className="font-mono-num text-sm font-bold">{balance} {online ? '联机碎晶' : '碎晶'}</span></header>
+  return <section className="pack-drawer" aria-label="碎晶卡池">
+    <header className="pack-drawer-header">
+      <h2 className="breach-serif">碎晶卡池</h2>
+      <span className="pack-wallet font-mono-num"><Gem size={15} aria-hidden="true" />{balance} {online ? '联机碎晶' : '碎晶'}</span>
+    </header>
     {canConnect && <div className="grid grid-cols-2 gap-2" role="group" aria-label="卡池来源">
       {[false, true].map(mode => <button key={String(mode)} type="button" aria-pressed={online === mode}
-        disabled={pending || opening} className="arcade-key min-h-9 aria-pressed:font-black" onClick={() => {
+        disabled={pending || !!result} className={ARCADE_CONTROL} onClick={() => {
           if (online === mode) return;
           setOnline(mode);
           setMessage('');
-          setCards([]);
         }}>{mode ? '联机' : '本地'}</button>)}
     </div>}
-    <div className="equipment-pack-scene" data-opening={opening} onAnimationEnd={event => {
-      if (event.animationName === 'equipment-eject') setOpening(false);
-    }}>
-      <div className="equipment-wrapper"><i /><Box size={39} aria-hidden="true" /><span>破层</span></div>
-      <div className="equipment-eject" aria-hidden="true"><SwatchBook size={40} /></div>
-    </div>
-    <div className="grid grid-cols-2 gap-2">
-      <button type="button" disabled={!canOpen(1)}
-        className="arcade-key min-h-11 px-2 font-black disabled:opacity-45" onClick={() => void apply(1)}>开启一张 · {unitCost}</button>
-      <button type="button" disabled={!canOpen(5)}
-        className="arcade-key min-h-11 px-2 font-black disabled:opacity-45" onClick={() => void apply(5)}>开启五张 · {unitCost * 5}</button>
-    </div>
-    {opening && <button type="button" className="arcade-key min-h-11 px-3" onClick={() => { setOpening(false); setRevealed(cards.length); }}>跳过动画</button>}
-    {!opening && cards.length > 0 && <div className="space-y-2" aria-live="polite">
-      {cards.slice(0, revealed).map(card => <div key={card.id} className="equipment-unsealed flex items-center gap-2 border-b border-[var(--hairline)] py-2 font-bold">
-        <PackageOpen size={17} /> {card.label} <span className="ml-auto text-xs">{card.kind === 'theme' ? '主题' : '外观'}</span>
-      </div>)}
-      {revealed < cards.length && <button type="button" className="arcade-key flex min-h-11 w-full items-center justify-between px-3 font-bold"
-        onClick={() => setRevealed(revealed + 1)}>翻开 {revealed + 1}/{cards.length}<ChevronRight size={16} /></button>}
-    </div>}
-    {message && <p role="status">{message}</p>}
-    {online && wallet && !wallet.enabled && <p role="status">联机卡池暂停开放</p>}
-    <p className="text-sm">剩余 {available.length} 件 · 每件未拥有奖励等概率</p>
+    {result ? <EquipmentPackPresentation {...result} theme={theme} onReveal={onReveal}
+      onDone={() => setResult(undefined)} /> : <>
+      <div className="pack-arena pack-idle"><PackArt /></div>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" disabled={!canOpen(1)}
+          className={`${ARCADE_CONTROL} disabled:opacity-45`} onClick={() => void apply(1)}>开启一张 · {unitCost}</button>
+        <button type="button" disabled={!canOpen(5)}
+          className={`${ARCADE_PRIMARY} disabled:opacity-45`} onClick={() => void apply(5)}>开启五张 · {unitCost * 5}</button>
+      </div>
+      {pending && <p role="status">正在开启卡包…</p>}
+      {message && <p role="status">{message}</p>}
+      {online && wallet && !wallet.enabled && <p role="status">联机卡池暂停开放</p>}
+      <p className="text-xs font-bold text-[var(--muted)]">剩余 {available.length} 件 · 未拥有奖励等概率</p>
+    </>}
   </section>;
 }

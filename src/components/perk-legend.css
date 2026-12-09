@@ -1,0 +1,185 @@
+.perk-legend {
+  position: fixed;
+  z-index: 20;
+  inset: auto .65rem max(.8rem, env(safe-area-inset-bottom));
+  width: min(28rem, calc(100% - 1.3rem));
+  margin-inline: auto;
+  padding: .38rem;
+  border: 1px solid var(--hairline);
+  border-radius: .9rem;
+  background: var(--surface);
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--fg) 17%, transparent);
+  color: var(--fg);
+  pointer-events: none;
+}
+
+.perk-legend-head {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  padding: 0 .2rem .35rem;
+  font-size: .75rem;
+  font-weight: 800;
+}
+
+.perk-legend-title, .perk-legend-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .27rem;
+}
+
+.perk-legend-title { font-weight: 900; }
+.perk-legend-step {
+  min-width: 0;
+  margin-inline-end: auto;
+  padding-inline-start: .45rem;
+  border-inline-start: 1px solid var(--hairline);
+  font-size: .6875rem;
+}
+
+.perk-legend-toggle {
+  justify-content: center;
+  min-height: 2.1rem;
+  padding-inline: .5rem;
+  border: 1px solid var(--hairline);
+  border-radius: .5rem;
+  background: var(--surface-subtle);
+  color: var(--fg);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.perk-legend-toggle:is(:hover, :focus-visible) {
+  border-color: currentColor;
+}
+
+.perk-legend-toggle:active { transform: translateY(1px); }
+.perk-legend-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .3rem;
+}
+
+.perk-legend-card {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: center;
+  gap: .25rem;
+  overflow: hidden;
+  padding: .38rem .4rem .45rem;
+  border: 1px solid var(--hairline);
+  border-radius: .59rem;
+  background: var(--surface-subtle);
+  color: var(--fg);
+  transition: color 120ms ease, background-color 120ms ease, transform 150ms ease;
+}
+
+.perk-legend-card[data-focused="true"] {
+  transform: translateY(-2px);
+  border-color: var(--inv-bg);
+  background: var(--inv-bg);
+  color: var(--inv-fg);
+}
+
+.perk-legend-number {
+  display: inline-grid;
+  width: 1.48rem;
+  height: 1.45rem;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: .31rem;
+  font-size: .75rem;
+  line-height: 1;
+  font-weight: 900;
+}
+
+.perk-legend-number[data-slot="1"],
+.perk-legend-number[data-slot="3"] > span {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.perk-legend-number[data-slot="2"] { box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent); }
+.perk-legend-number[data-slot="3"] {
+  background: repeating-linear-gradient(0deg, transparent 0 2px, color-mix(in srgb, currentColor 69%, transparent) 2px 3px);
+}
+
+.perk-legend-number[data-slot="3"] > span {
+  display: grid;
+  width: .94rem;
+  height: .94rem;
+  place-items: center;
+  border-radius: 50%;
+  font-size: .64rem;
+}
+
+[data-focused="true"] .perk-legend-number[data-slot="1"],
+[data-focused="true"] .perk-legend-number[data-slot="3"] > span {
+  background: var(--inv-fg);
+  color: var(--inv-bg);
+}
+
+.perk-legend-name {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: clamp(.625rem, 3vw, .79rem);
+  font-weight: 900;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.perk-legend-rare {
+  grid-column: -2;
+  width: .37rem;
+  height: .37rem;
+  margin-inline-end: .17rem;
+  transform: rotate(45deg);
+  background: currentColor;
+}
+
+.perk-legend-desc {
+  grid-column: 1 / -1;
+  font-size: .625rem;
+  line-height: 1.35;
+  opacity: .83;
+}
+
+.perk-legend-meter {
+  position: absolute;
+  inset: auto .35rem .16rem;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.perk-legend-meter > span {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: currentColor;
+}
+
+@media (min-width: 900px) {
+  .perk-legend {
+    inset: 50% max(1rem, env(safe-area-inset-right)) auto auto;
+    width: 13rem;
+    margin: 0;
+    transform: translateY(-50%);
+  }
+  .perk-legend[data-full="true"] { width: 15rem; }
+  .perk-legend-cards { grid-template-columns: 1fr; }
+  .perk-legend-card { grid-template-columns: auto minmax(0, 1fr) auto; padding: .44rem .53rem; }
+  .perk-legend-name { grid-area: 1 / 2; font-size: .8125rem; }
+  .perk-legend-rare { grid-area: 1 / 3; }
+  .perk-legend-desc { grid-column: 2 / -1; }
+  .perk-legend-card[data-focused="true"] { transform: translateX(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perk-legend-card { transition: none; }
+}

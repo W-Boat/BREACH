@@ -1,7 +1,7 @@
 import type { PerkId } from '../types';
 
 export const GENIUS_RUNS = 5;
-export const GENIUS_MIN = 40;
+export const GENIUS_MIN = 0;
 export const GENIUS_MAX = 140;
 export const LEVEL_SIX = 101;
 export const LEVEL_SEVEN = 121;
@@ -19,6 +19,12 @@ export const TOWER_MECHANICS = {
   ricochet: { name: '横冲直撞', mark: '↔', seconds: 3.8, minimumTier: 1, cue: '球左右来回冲撞，等它对准缺口再砸' },
   stasis: { name: '停住塔环', mark: '⊥', seconds: 2.8, minimumTier: 6, cue: '塔环冻结，球仍可正常下砸' },
   surge: { name: '超频摆动', mark: '»', seconds: 3.3, minimumTier: 7, cue: '塔环提速并向相反方向旋转' },
+  spikeBloom: { name: '全变成刺', mark: '▲', seconds: 4.5, minimumTier: 6, cue: '砸中三角块，红斜纹全部长刺。等安全块转到球下再砸。' },
+  swap: { name: '出人意料', mark: '⇄', seconds: 4, minimumTier: 6, cue: '砸中换位块，安全区与红斜纹互换。认准换位后的安全块。' },
+  blink: { name: '秒速瞬移', mark: '↯', seconds: 4.2, minimumTier: 7, cue: '砸中闪电块后，每次下砸都会瞬移。轻点观察下一层的落点。' },
+  echo: { name: '回声落点', mark: '◌', seconds: 2.2, minimumTier: 6, cue: '砸中圆环标记。上一击会在下一层留下红色影子，等它转开再砸。' },
+  spring: { name: '弹射板', mark: '⇈', seconds: 0, minimumTier: 7, cue: '砸中双箭头会弹出屏幕。等顶部准星收紧，再按一下穿透两层。' },
+  timedGate: { name: '定时门', mark: '◷', seconds: 3, minimumTier: 7, cue: '轮到定时门时开始倒计时。超时封死，得消耗一面护盾才能强穿。' },
 } as const;
 export type TowerMechanic = keyof typeof TOWER_MECHANICS;
 export const MECHANIC_IDS = Object.keys(TOWER_MECHANICS) as TowerMechanic[];
@@ -28,7 +34,25 @@ export const STRUCTURE_FIXTURES = {
   breathing: { name: '伸缩斜纹', mark: '⌁', cue: '斜纹会收缩和扩张' },
 } as const;
 export type StructureFixture = keyof typeof STRUCTURE_FIXTURES;
-export interface MechanicTile { id: TowerMechanic; direction: -1 | 1 }
+export const MECHANIC_PLACEMENTS = [
+  ['center', '居中'], ['random', '随机落位'], ['moving', '左右游移'],
+  ['breathing', '宽度伸缩'], ['mixed', '混合刷新'],
+] as const;
+export type MechanicPlacement = (typeof MECHANIC_PLACEMENTS)[number][0];
+export interface MechanicGeometry {
+  placement: MechanicPlacement;
+  widthScale: number;
+}
+export interface MechanicBand {
+  segment: number;
+  center: number;
+  width: number;
+  drift: number;
+  pulse: number;
+  speed: number;
+  phase: number;
+}
+export interface MechanicTile { id: TowerMechanic; direction: -1 | 1; band?: MechanicBand }
 export interface ActiveMechanic extends MechanicTile { remaining: number; duration: number }
 export interface StatusDuration {
   id: string;
@@ -44,6 +68,10 @@ export interface StatusDuration {
 
 export const STANDARD_SUPPLIES: readonly PerkId[] = ['last_stand', 'overclock', 'armor_breaker', 'flow_surge'];
 export const supplyDepth = (tier: number) => [40, 36, 30, 26, 22][tier - 1] ?? 30;
+export const supplyInterval = (tier: number) => [68, 62, 58, 52, 46][tier - 1] ?? 46;
 export const shieldDepth = (tier: number) => supplyDepth(tier) + 14;
-export const GENIUS_DRILLS = ['choice', 'stasis', 'surge'] as const;
+export const GENIUS_DRILLS = ['choice', 'stasis', 'spikeBloom', 'swap', 'surge', 'blink', 'echo', 'spring', 'timedGate'] as const;
+export const GENIUS_DRILL_LAYERS = 4;
+export const GENIUS_TUTORIAL_REVISION = 3;
+export const SPRING_APEX_WINDOW = .32;
 export type GeniusDrill = (typeof GENIUS_DRILLS)[number];

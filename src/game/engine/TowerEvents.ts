@@ -30,10 +30,25 @@ export function chooseTowerEvent(seed: number, depth: number, allowed = POOL): T
 
 export const TRIAL_SAFE_EVENTS: TowerEventId[] = ['silence', 'thursday', 'overtime', 'dayoff', 'sleepy', 'fragile', 'drift', 'gravity', 'reminder'];
 
-export function eventSlab(slab: Slab, event: TowerEventId | undefined, elapsed: number): Slab {
-  if (event !== 'quantum' || Math.floor(elapsed / 0.6) % 2 === 0 ||
-    slab.segments.some(({ type }) => type.startsWith('perk_'))) return slab;
-  return { ...slab, segments: slab.segments.map((segment) => segment.type === 'hazard'
-    ? { ...segment, type: 'safe' }
-    : segment.type === 'safe' ? { ...segment, type: 'hazard' } : segment) };
+export type HazardShift = 'spikeBloom' | 'swap';
+const shiftedSegments = new WeakMap<Slab['segments'], Partial<Record<HazardShift, Slab['segments']>>>();
+
+export function eventSlab(slab: Slab, event: TowerEventId | undefined, elapsed: number, shift?: HazardShift, echoAngle?: number): Slab {
+  if (echoAngle !== undefined) slab = { ...slab, echoAngle };
+  const effect = shift ?? (event === 'quantum' && Math.floor(elapsed / .6) % 2 === 1 ? 'swap' : undefined);
+  if (!effect || slab.segments.some(({ type }) => type.startsWith('perk_'))) return slab;
+  // Keep the bright reward trays and scripted fight/teaching layers readable.
+  if (shift && (slab.shieldPickup || slab.supplyPerk || slab.core || (effect === 'swap' &&
+    !slab.segments.some(segment => segment.type === 'hazard')))) return slab;
+  const previous = shiftedSegments.get(slab.segments) ?? {};
+  const segments = previous[effect] ?? slab.segments.map((segment) => {
+    if (segment.type === 'hazard') return { ...segment, type: effect === 'swap' ? 'safe' as const : 'spikes' as const };
+    if (effect === 'swap' && segment.type === 'safe') return { ...segment, type: 'hazard' as const };
+    return segment;
+  });
+  if (!previous[effect]) {
+    previous[effect] = segments;
+    shiftedSegments.set(slab.segments, previous);
+  }
+  return { ...slab, segments };
 }

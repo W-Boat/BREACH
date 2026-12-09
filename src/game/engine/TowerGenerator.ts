@@ -1,5 +1,6 @@
-import { clampDifficulty, MECHANIC_IDS, TOWER_MECHANICS, shieldDepth, STANDARD_SUPPLIES, supplyDepth, type GeniusDrill, type StructureFixture, type TowerMechanic } from './TowerMechanics';
-import { isSpecialMode, getDifficultyProfile, getStageConfig, PERK_TRIGGER_DEPTHS, RUN_PERKS, TWO_PI } from '../config';
+import { clampDifficulty, MECHANIC_IDS, TOWER_MECHANICS, shieldDepth, STANDARD_SUPPLIES, supplyDepth, supplyInterval,
+  type GeniusDrill, type MechanicBand, type MechanicGeometry, type StructureFixture, type TowerMechanic } from './TowerMechanics';
+import { isSpecialMode, getTowerDifficulty, getStageConfig, RUN_PERKS, TWO_PI } from '../config';
 import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
 import { createPRNG, hashString, normalizeAngle } from '../prng';
 import type { GameMode, RotationMod, Slab, SlabSegment, SpecialMode } from '../types';
@@ -50,9 +51,13 @@ export class TowerGenerator {
   private readonly mechanicsRng: () => number;
   private previousMechanic?: TowerMechanic;
   private nextMechanic = 7;
+  private readonly baseProfile: ReturnType<typeof getTowerDifficulty>;
+  private readonly dailyCliff = getTowerDifficulty(76, false, true);
+  private readonly perkDepths: number[];
+  private readonly perkInterval: number;
 
   constructor(
-    seed: number,
+    private readonly seed: number,
     mode: GameMode,
     stageNumber = 1,
     isTutorial = false,
@@ -60,6 +65,8 @@ export class TowerGenerator {
     assisted = false,
     private readonly genius = false,
     private readonly mechanicSpacing = 1,
+    private readonly mechanicGeometry: MechanicGeometry = { placement: 'mixed', widthScale: 1 },
+    private readonly disabledMechanics: readonly TowerMechanic[] = [],
   ) {
     this.rng = createPRNG(seed);
     this.mechanicsRng = createPRNG(hashString('mechanics:' + seed));
@@ -67,6 +74,11 @@ export class TowerGenerator {
     this.stageNumber = stageNumber;
     this.isTutorial = isTutorial;
     this.difficulty = mode === 'daily' ? 25 : clampDifficulty(difficulty, genius);
+    this.baseProfile = getTowerDifficulty(this.difficulty, genius, mode === 'daily');
+    const tier = this.baseProfile.tierIndex;
+    const intervalScale = [1.18, 1.11, 1.05, 1, .94, .86, .77][tier - 1];
+    this.perkDepths = [12, 28, 47, 70, 97, 128, 162].map(depth => Math.round(depth * intervalScale));
+    this.perkInterval = Math.round(37 * intervalScale);
     this.assisted = assisted;
     this.prevSafeMid = this.rng() * TWO_PI;
     this.runwayDrift = (this.rng() < 0.5 ? -1 : 1) * (0.7 + this.rng() * 0.5);
@@ -100,7 +112,7 @@ export class TowerGenerator {
   private placeMechanic(slab: Slab): void {
     if (this.isTutorial || this.mode === 'daily' || isSpecialMode(this.mode) || this.mechanicSpacing <= 0 || slab.index < this.nextMechanic) return;
     if (slab.supplyPerk || slab.shieldPickup || slab.core || slab.segments.some(part => part.type !== 'safe' && part.type !== 'hazard')) return;
-    const tier = getDifficultyProfile(this.difficulty).tierIndex;
+    const tier = this.baseProfile.tierIndex;
     const supplyAt = supplyDepth(tier);
     const shieldAt = shieldDepth(tier);
     const level = slab.index + 1;
@@ -108,26 +120,55 @@ export class TowerGenerator {
       const offset = ((level - first) % interval + interval) % interval;
       return level >= first - 3 && Math.min(offset, interval - offset) <= 3;
     };
-    if (near(shieldAt, 68) || (!this.genius && near(supplyAt, 58)) ||
-      (this.genius && (PERK_TRIGGER_DEPTHS.some(index => Math.abs(index - slab.index) <= 3) ||
-        (slab.index > 171 && (slab.index % 42 <= 3 || slab.index % 42 >= 39))))) return;
-    const pool = MECHANIC_IDS.filter(id => id !== this.previousMechanic && tier >= TOWER_MECHANICS[id].minimumTier);
+    if (near(shieldAt, 68) || (!this.genius && near(supplyAt, supplyInterval(tier))) ||
+      (this.genius && this.isScheduledPerk(slab.index, 3))) return;
+    const pool = MECHANIC_IDS.filter(id => id !== this.previousMechanic && !this.disabledMechanics.includes(id) &&
+      tier >= TOWER_MECHANICS[id].minimumTier);
     if (tier >= 6) pool.push(...pool.filter(id => TOWER_MECHANICS[id].minimumTier > 1));
     const random = this.mechanicsRng;
     const id = pool[Math.floor(random() * pool.length)];
-    if (!slab.segments.some(part => part.type === 'safe')) return;
-    if (id === 'spikes') {
-      const hazard = slab.segments.find(part => part.type === 'hazard');
-      if (!hazard) return;
-      hazard.type = 'spikes';
-    } else {
-      slab.mechanic = { id, direction: random() < .5 ? -1 : 1 };
+    if (id === 'spikes' && !slab.segments.some(part => part.type === 'hazard')) return;
+    const band = this.makeMechanicBand(slab, id, this.mechanicGeometry);
+    if (!band) return;
+    const direction = id !== 'spikes' && random() < .5 ? -1 : 1;
+    slab.mechanic = { id, direction, band: id === 'timedGate' ? undefined : band };
+    if (id === 'timedGate') {
+      // The deadline is the challenge. Every approach angle is open until the gate closes.
+      slab.segments = [{ start: 0, end: TWO_PI, type: 'safe' }];
+      slab.breatheAmp = 0;
     }
     this.previousMechanic = id;
     this.nextMechanic = slab.index + Math.max(5, Math.round((9 + random() * 8) / this.mechanicSpacing));
   }
 
-  public trainingSlab(index: number, lesson: GeniusDrill | TowerMechanic | StructureFixture | 'shield' | 'supply' | 'armor' | 'star' | 'gate' | 'gear'): Slab {
+  private makeMechanicBand(slab: Slab, id: TowerMechanic, geometry: MechanicGeometry): MechanicBand | undefined {
+    let segment = -1;
+    let available = .78;
+    slab.segments.forEach((part, index) => {
+      if (part.type === 'safe' && part.end - part.start > available) {
+        segment = index;
+        available = part.end - part.start;
+      }
+    });
+    if (segment < 0) return;
+    const random = createPRNG(hashString(`mechanic-band:${this.seed}:${slab.index}:${id}`));
+    const mix = Math.floor(random() * 5);
+    const placement = geometry.placement;
+    const mixed = placement === 'mixed';
+    const moving = placement === 'moving' || (mixed && (mix === 2 || mix === 4));
+    const breathing = placement === 'breathing' || (mixed && (mix === 3 || mix === 4));
+    const centered = placement === 'center' || (mixed && mix === 0);
+    const size = id === 'spikes' ? .13 + random() * .09 : .22 + random() * .14;
+    const width = Math.max(.08, Math.min(.54, size * geometry.widthScale));
+    const pulse = breathing ? .28 + random() * .13 : 0;
+    const room = .46 - width * (1 + pulse) / 2;
+    const drift = moving ? room * (.46 + random() * .27) : 0;
+    const center = centered ? .5 : .5 + (random() * 2 - 1) * (room - drift);
+    return { segment, center, width, drift, pulse, speed: 1.45 + random() * 1.25, phase: random() * TWO_PI };
+  }
+
+  public trainingSlab(index: number, lesson: GeniusDrill | TowerMechanic | StructureFixture | 'shield' | 'supply' | 'armor' | 'star' | 'gate' | 'gear',
+    geometry?: MechanicGeometry): Slab {
     if (lesson === 'choice') return this.buildPerkSlab(index, 0);
     const slab = this.makeSafeSlab(index);
     if (lesson === 'shield') slab.shieldPickup = 'charge';
@@ -141,8 +182,16 @@ export class TowerGenerator {
     } else if (lesson === 'armor' || lesson === 'star' || lesson === 'gate' || lesson === 'gear') {
       slab.segments[0].type = lesson;
       if (lesson === 'armor') slab.segments[0].hp = 2;
-    } else if (lesson === 'spikes') slab.segments = [{ start: 0, end: Math.PI * 1.5, type: 'safe' }, { start: Math.PI * 1.5, end: TWO_PI, type: 'spikes' }];
-    else slab.mechanic = { id: lesson, direction: 1 };
+    } else if (geometry && lesson !== 'timedGate') {
+      const visibleArc = Math.PI * 1.025;
+      slab.segments = [{ start: 0, end: visibleArc, type: 'safe' }, { start: visibleArc, end: TWO_PI, type: 'safe' }];
+      const band = this.makeMechanicBand(slab, lesson, geometry);
+      slab.mechanic = { id: lesson, direction: 1, band };
+      slab.angle = normalizeAngle(-visibleArc / 2);
+      slab.baseSpeed = slab.currentVel = 0;
+    } else if (lesson === 'spikes') {
+      slab.segments = [{ start: 0, end: Math.PI * 1.5, type: 'safe' }, { start: Math.PI * 1.5, end: TWO_PI, type: 'spikes' }];
+    } else slab.mechanic = { id: lesson, direction: 1 };
     return slab;
   }
 
@@ -151,8 +200,16 @@ export class TowerGenerator {
       modPhase: 0, breatheAmp: 0, breatheSpeed: 0, segments: [{ start: 0, end: TWO_PI, type: 'safe' }] };
   }
 
-  private get layoutDifficulty(): number {
-    return this.mode === 'daily' && this.nextIndex > 15 ? 76 : this.difficulty;
+  private isScheduledPerk(index: number, padding = 0): boolean {
+    if (this.perkDepths.some(depth => Math.abs(depth - index) <= padding)) return true;
+    const sinceLast = index - this.perkDepths[this.perkDepths.length - 1];
+    if (sinceLast <= 0) return false;
+    const offset = sinceLast % this.perkInterval;
+    return offset <= padding || offset >= this.perkInterval - padding;
+  }
+
+  private get layoutProfile(): ReturnType<typeof getTowerDifficulty> {
+    return this.mode === 'daily' && this.nextIndex > 15 ? this.dailyCliff : this.baseProfile;
   }
 
   private generateSlab(): Slab {
@@ -165,7 +222,7 @@ export class TowerGenerator {
       return this.buildSpecialSlab(i, this.mode);
     }
 
-    const tier = getDifficultyProfile(this.difficulty).tierIndex;
+    const tier = this.baseProfile.tierIndex;
     const shieldInterval = shieldDepth(tier);
     if (i + 1 >= shieldInterval && (i + 1 - shieldInterval) % 68 === 0) {
       const speed = this.runwaySpeedScale * Math.sign(this.runwayDrift);
@@ -178,15 +235,16 @@ export class TowerGenerator {
     }
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
-    if (this.mode !== 'daily' && this.genius && (PERK_TRIGGER_DEPTHS.includes(i) || (i > 168 && i % 42 === 0))) {
+    if (this.mode !== 'daily' && this.genius && this.isScheduledPerk(i)) {
       return this.buildPerkSlab(i, this.rng() * TWO_PI);
     }
     const supply = i + 1 - supplyDepth(tier);
-    if (this.mode !== 'daily' && !this.genius && supply >= 0 && supply % 58 === 0) {
-      return { ...this.makeSafeSlab(i), supplyPerk: STANDARD_SUPPLIES[(supply / 58) % STANDARD_SUPPLIES.length] };
+    const interval = supplyInterval(tier);
+    if (this.mode !== 'daily' && !this.genius && supply >= 0 && supply % interval === 0) {
+      return { ...this.makeSafeSlab(i), supplyPerk: STANDARD_SUPPLIES[(supply / interval) % STANDARD_SUPPLIES.length] };
     }
 
-    const diff = getDifficultyProfile(this.layoutDifficulty);
+    const diff = this.layoutProfile;
     const baseRunway = this.mode === 'stage'
       ? Math.min(diff.easyRunwayLayers, 6)
       : diff.easyRunwayLayers;
@@ -309,7 +367,7 @@ export class TowerGenerator {
 
   private pickNextSetPiece(depth: number): void {
     const r = this.rng;
-    const diff = getDifficultyProfile(this.layoutDifficulty);
+    const diff = this.layoutProfile;
     const tier = diff.tierIndex;
 
     if (this.setPieceQueue.length === 0) {
@@ -435,7 +493,7 @@ export class TowerGenerator {
 
   private buildSetPieceSlab(i: number): Slab {
     const r = this.rng;
-    const diff = getDifficultyProfile(this.layoutDifficulty);
+    const diff = this.layoutProfile;
     const tier = diff.tierIndex;
     const tierHaz = Math.max(
       0.13,
@@ -737,25 +795,73 @@ export function computeSlabVelocity(
   return vel * slowFactor;
 }
 
+const mechanicFrames = new WeakMap<Slab, { band: MechanicBand; time: number; source: SlabSegment[]; result: SlabSegment[] }>();
+
+function echoSegments(segments: SlabSegment[], center: number): SlabSegment[] {
+  const width = .8;
+  const start = normalizeAngle(center - width / 2);
+  const end = normalizeAngle(start + width);
+  return segments.flatMap(segment => {
+    if (segment.type !== 'safe' && segment.type !== 'hazard') return [segment];
+    const cuts = [Math.min(start, end), Math.max(start, end)].filter(angle => angle > segment.start && angle < segment.end);
+    const boundaries = [segment.start, ...cuts, segment.end];
+    return boundaries.slice(1).map((right, index): SlabSegment => {
+      const left = boundaries[index];
+      return normalizeAngle((left + right) / 2 - start) < width
+        ? { start: left, end: right, type: 'hazard', echo: true }
+        : { ...segment, start: left, end: right };
+    });
+  });
+}
+
 export function getEffectiveSegments(slab: Slab, elapsed: number): SlabSegment[] {
-  if (slab.breatheAmp <= 0) return slab.segments;
+  if (slab.echoAngle !== undefined) {
+    return echoSegments(slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments, slab.echoAngle);
+  }
+  const tile = slab.mechanic;
+  const band = tile?.band;
+  if (!tile || !band) return slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments;
+  const time = slab.breatheAmp > 0 || band.drift || band.pulse ? elapsed : 0;
+  const cached = mechanicFrames.get(slab);
+  if (cached?.time === time && cached.band === band && cached.source === slab.segments) return cached.result;
+  const segments = slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments;
+  const source = segments[band.segment];
+  if (!source || source.type !== 'safe') return segments;
+  const phase = elapsed * band.speed + band.phase;
+  const center = band.center + band.drift * Math.sin(phase);
+  const halfWidth = band.width * (1 + band.pulse * Math.sin(phase + Math.PI / 2)) / 2;
+  const span = source.end - source.start;
+  const start = source.start + span * (center - halfWidth);
+  const end = source.start + span * (center + halfWidth);
+  const result: SlabSegment[] = [
+    ...segments.slice(0, band.segment),
+    { ...source, end: start },
+    { ...source, start, end, type: tile.id === 'spikes' ? 'spikes' : 'safe', mechanic: true },
+    { ...source, start: end },
+    ...segments.slice(band.segment + 1),
+  ];
+  mechanicFrames.set(slab, { band, time, source: slab.segments, result });
+  return result;
+}
+
+function getBreathingSegments(slab: Slab, elapsed: number): SlabSegment[] {
 
   const delta = Math.sin(elapsed * slab.breatheSpeed + slab.modPhase) * slab.breatheAmp;
   const out: SlabSegment[] = slab.segments.map((s) => ({ ...s }));
 
   for (let i = 0; i < out.length; i++) {
-    if (out[i].type === 'hazard') {
+    if (out[i].type === 'hazard' || out[i].type === 'spikes') {
       const prev = out[(i - 1 + out.length) % out.length];
       const next = out[(i + 1) % out.length];
       const expand = Math.max(-0.18, Math.min(0.24, delta));
       const newStart = out[i].start - expand * 0.5;
       const newEnd = out[i].end + expand * 0.5;
 
-      if (i > 0 && prev.type !== 'hazard' && newStart > prev.start + 0.28) {
+      if (i > 0 && prev.type !== 'hazard' && prev.type !== 'spikes' && newStart > prev.start + 0.28) {
         out[i].start = newStart;
         prev.end = newStart;
       }
-      if (i < out.length - 1 && next.type !== 'hazard' && newEnd < next.end - 0.28) {
+      if (i < out.length - 1 && next.type !== 'hazard' && next.type !== 'spikes' && newEnd < next.end - 0.28) {
         out[i].end = newEnd;
         next.start = newEnd;
       }
@@ -769,8 +875,11 @@ export function getSegmentAt(
   worldAngle: number,
   elapsed: number
 ): SlabSegment {
-  const segs = getEffectiveSegments(slab, elapsed);
-  const local = normalizeAngle(worldAngle - slab.angle);
+  return findSegment(getEffectiveSegments(slab, elapsed), worldAngle - slab.angle);
+}
+
+function findSegment(segs: SlabSegment[], angle: number): SlabSegment {
+  const local = normalizeAngle(angle);
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     if (local >= seg.start && local < seg.end) {
@@ -786,11 +895,13 @@ export function resolveImpactSegment(
   forgiveness = 0.032,
   impactAngle = 0
 ): SlabSegment {
-  const center = getSegmentAt(slab, impactAngle, elapsed);
-  if (center.type !== 'hazard' || forgiveness <= 0) return center;
-  const right = getSegmentAt(slab, impactAngle + forgiveness, elapsed);
+  const segments = getEffectiveSegments(slab, elapsed);
+  const local = impactAngle - slab.angle;
+  const center = findSegment(segments, local);
+  if (center.type !== 'hazard' || center.echo || forgiveness <= 0) return center;
+  const right = findSegment(segments, local + forgiveness);
   if (right.type !== 'hazard' && right.type !== 'spikes') return right;
-  const left = getSegmentAt(slab, impactAngle - forgiveness, elapsed);
+  const left = findSegment(segments, local - forgiveness);
   if (left.type !== 'hazard' && left.type !== 'spikes') return left;
   return center;
 }

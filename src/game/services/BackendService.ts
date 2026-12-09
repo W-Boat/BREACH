@@ -1,4 +1,4 @@
-import type { EquipmentBackend, EquipmentOpenReceipt, EquipmentOpenRequest, EquipmentWallet, GameAnnouncement } from './GameplayContract';
+import { GENIUS_MECHANIC_FLAGS, type CloudGameplaySettings, type EquipmentBackend, type EquipmentOpenReceipt, type EquipmentOpenRequest, type EquipmentWallet, type GameAnnouncement } from './GameplayContract';
 import { getDifficultyProfile, getRankTitle } from '../config';
 import { createPRNG, getTodayInfo, hashString } from '../prng';
 import type {
@@ -187,6 +187,14 @@ export class RemoteBackendAdapter implements BackendAdapter, EquipmentBackend {
     const response = await fetch(`${this.apiBase}/announcements`, { signal });
     if (!response.ok) throw Error('公告暂不可用');
     return response.json();
+  }
+
+  public async fetchGameplaySettings(signal: AbortSignal): Promise<CloudGameplaySettings> {
+    const response = await fetch(`${this.apiBase}/gameplay/settings`, { signal });
+    if (!response.ok) throw Error('运营设置暂不可用');
+    const { packAnimations, disabledMechanics } = await response.json() as Partial<CloudGameplaySettings>;
+    if (typeof packAnimations !== 'boolean' || !Array.isArray(disabledMechanics)) throw Error('运营设置无效');
+    return { packAnimations, disabledMechanics: GENIUS_MECHANIC_FLAGS.filter(id => disabledMechanics.includes(id)) };
   }
 
   public async fetchEquipmentWallet(profile: PlayerProfile): Promise<EquipmentWallet> {

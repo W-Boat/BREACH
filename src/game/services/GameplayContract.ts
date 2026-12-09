@@ -1,5 +1,12 @@
 export const GAMEPLAY_RULESET = '2.5.0-mechanics.1' as const;
 
+export const GENIUS_MECHANIC_FLAGS = ['echo', 'spring', 'timedGate'] as const;
+export type GeniusMechanicFlag = (typeof GENIUS_MECHANIC_FLAGS)[number];
+export interface CloudGameplaySettings {
+  packAnimations: boolean;
+  disabledMechanics: GeniusMechanicFlag[];
+}
+
 export interface GameplayRunMetadata {
   ruleset: typeof GAMEPLAY_RULESET;
   intensity: 'standard' | 'genius';

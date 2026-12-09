@@ -36,7 +36,13 @@ const listening = new Promise((resolve, reject) => {
     await admin.getByLabel(/账号/).fill('admin');
     await admin.getByLabel(/密码/).fill(password);
     await admin.getByRole('button', { name: '登录', exact: true }).click();
+    await admin.getByRole('heading', { name: '首次登录请更换密码' }).waitFor();
+    const replacement = randomBytes(20).toString('hex');
+    await admin.getByLabel(/^新密码/).fill(replacement);
+    await admin.getByLabel(/^确认新密码/).fill(replacement);
+    await admin.getByRole('button', { name: '更换密码并登录', exact: true }).click();
     await admin.getByText('近 24 小时活跃玩家', { exact: true }).waitFor();
+    await admin.getByText('近 24 小时独立活跃 IP', { exact: true }).waitFor();
 
     const game = await context.newPage();
     game.setDefaultTimeout(10_000);
@@ -74,12 +80,21 @@ const listening = new Promise((resolve, reject) => {
     await admin.getByRole('button', { name: '保存', exact: true }).click();
     await admin.getByRole('cell', { name: '联机验收', exact: true }).waitFor();
 
-    await game.getByRole('dialog', { name: '游戏菜单' }).getByRole('button', { name: '主题', exact: true }).click();
-    await game.getByRole('button', { name: '碎晶卡池', exact: true }).click();
+    await admin.getByRole('menuitem', { name: '服务设置', exact: true }).click();
+    await admin.getByRole('cell', { name: '卡池开包与翻牌演出', exact: true }).click();
+    await admin.getByText('开放', { exact: true }).click();
+    await admin.getByRole('button', { name: '保存', exact: true }).click();
+    await admin.getByRole('cell', { name: '卡池开包与翻牌演出', exact: true }).waitFor();
+    const liveSettings = game.waitForResponse(res => res.url().endsWith('/api/gameplay/settings'));
+    await game.evaluate(() => window.dispatchEvent(new Event('focus')));
+    assert.equal((await (await liveSettings).json()).packAnimations, false);
+    await game.emulateMedia({ reducedMotion: 'no-preference' });
+    await game.getByRole('dialog', { name: '游戏菜单' }).getByRole('button', { name: '碎晶卡池', exact: true }).click();
     await game.getByRole('button', { name: '联机', exact: true }).click();
     await game.getByText('75 联机碎晶', { exact: true }).waitFor();
     await game.getByRole('button', { name: '开启一张 · 25' }).click();
     await game.getByRole('button', { name: '翻开 1/1' }).click();
+    assert.equal(await game.getByRole('region', { name: '抽卡牌堆' }).getAttribute('data-animate'), 'false');
     await game.getByText('50 联机碎晶', { exact: true }).waitFor();
     const saved = await game.evaluate(() => JSON.parse(localStorage.breach_profile_v3));
     assert.equal(saved.crystals, 180);

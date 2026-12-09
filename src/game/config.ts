@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { createPRNG, hashString } from './prng';
 
-export const APP_VERSION = 'v2.5.0';
+export const APP_VERSION = '3.0.0 Beta';
 export const TWO_PI = Math.PI * 2;
 export const HALF_PI = Math.PI / 2;
 
@@ -128,8 +128,8 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
     const climb = (value - 100) / 40;
     return {
       ...base, value, tierIndex: expert ? 7 : 6, tierCode: expert ? 'LV.7' : 'LV.6',
-      tierLabel: expert ? '天才极限' : '天才进阶', shortLabel: expert ? '极限' : '天才',
-      feelDesc: expert ? '反向超频 · 高压机关' : '塔环冻结 · 时间机关',
+      tierLabel: expert ? '瞬域' : '裂序', shortLabel: expert ? '瞬域' : '裂序',
+      feelDesc: expert ? '秒速瞬移 · 反向超频' : '斜纹长刺 · 区域换位',
       speedMult: base.speedMult + climb * .65, scoreMult: base.scoreMult + climb * 2,
       overdriveComboReq: base.overdriveComboReq + (expert ? 3 : 1), edgeForgiveness: 0,
     };
@@ -242,6 +242,21 @@ export function getDifficultyProfile(raw: number): DifficultyProfile {
     overdriveCooldown: 3.2,
     rewardMult: 2.4,
     scoreMult: Number((4 + p * 2.5).toFixed(2)),
+  };
+}
+
+export function getTowerDifficulty(raw: number, genius: boolean, daily = false): DifficultyProfile {
+  const profile = getDifficultyProfile(raw);
+  if (daily || profile.tierIndex < 4) return profile;
+  const climb = (profile.value - 65) / 75;
+  const extended = genius && profile.value > 100;
+  return {
+    ...profile,
+    easyRunwayLayers: extended ? 7 : 9,
+    speedMult: 1.52 + climb * .83 + (extended ? .16 : 0),
+    hazardDelta: .12 + climb * .175 + (extended ? .03 : 0),
+    edgeForgiveness: extended ? .027 - climb * .012 : .04 - climb * .015,
+    gravityMult: extended ? 1.13 + climb * .11 : 1.09 + climb * .085,
   };
 }
 
@@ -568,8 +583,6 @@ export function getThemeLoadout(profile: PlayerProfile): EquippedLoadout {
   }
   return loadout;
 }
-
-export const PERK_TRIGGER_DEPTHS = [12, 28, 48, 72, 100, 132, 168];
 
 export const RUN_PERKS: RunPerkDef[] = [
   {

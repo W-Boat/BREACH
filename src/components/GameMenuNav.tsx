@@ -1,9 +1,10 @@
-import { Award, BarChart3, Info, Layers, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
+import { Award, BarChart3, Info, Layers, Layers3, Palette, SlidersHorizontal, SwatchBook, Trophy } from 'lucide-react';
 import type { ProgressiveUnlockState } from '../game/types';
 
 export const GAME_MENU_ITEMS = [
   { id: 'themes', label: '主题', icon: SwatchBook, tint: '#62B898' },
   { id: 'skins', label: '外观', icon: Palette, tint: '#A889D1' },
+  { id: 'packs', label: '碎晶卡池', icon: Layers3, tint: '#C9A368' },
   { id: 'settings', label: '设置', icon: SlidersHorizontal, tint: '#729BD5' },
   { id: 'missions', label: '悬赏', icon: Layers, tint: '#DB9652' },
   { id: 'achievements', label: '成就', icon: Award, tint: '#DD7C9E' },
@@ -36,8 +37,9 @@ interface ClassicMenuRailProps {
 }
 
 export function ClassicMenuRail({ unlockState, counts, active, onSelect }: ClassicMenuRailProps) {
-  const order: GameMenuItemId[] = ['missions', 'themes', 'skins', 'achievements', 'stats', 'leaderboard', 'settings', 'about'];
-  const menuItems = getGameMenuItems(unlockState).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const order: GameMenuItemId[] = ['missions', 'themes', 'skins', 'packs', 'achievements', 'stats', 'leaderboard', 'settings'];
+  const menuItems = getGameMenuItems(unlockState).filter(item => item.id !== 'about')
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   return (
     <nav aria-label="经典导航" className="grid gap-0.5"

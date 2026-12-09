@@ -1,6 +1,6 @@
 import { TOWER_MECHANICS } from './TowerMechanics';
 import { DEFAULT_THEME, HALF_PI, RUN_PERKS, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
-import { eventSlab, type TowerEventId } from './TowerEvents';
+import { eventSlab, type HazardShift, type TowerEventId } from './TowerEvents';
 import type {
   CorePhase,
   CustomThemeConfig,
@@ -88,6 +88,10 @@ export interface RenderState {
   ghostDepth?: number;
   ghostLabel?: string;
   towerEventId?: TowerEventId;
+  hazardShift?: HazardShift;
+  echoShadow?: { index: number; angle: number };
+  gateProgress?: number;
+  springFlight?: 'rising' | 'ready' | 'diving';
   collapseFront?: number;
   hitstopProgress?: number;
   compactRendering?: boolean;
@@ -134,6 +138,16 @@ export interface RenderState {
 
 export const DEFAULT_TOWER_LENGTH = 65;
 export const DEFAULT_TOWER_WIDTH = 50;
+
+interface SlabRenderDetails {
+  corePhase: CorePhase | null;
+  hideArmor: boolean;
+  showArmorCount: boolean;
+  needle: boolean;
+  armorLabel?: string;
+  distant?: boolean;
+  hatchQuality: 'full' | 'cached' | 'compact';
+}
 
 /**
  * 圆柱塔横向宽度计算：
@@ -199,17 +213,27 @@ function getCachedOrbImage(dataUrl: string | null): HTMLImageElement | null {
  */
 export class CanvasRenderer {
   private readonly motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private paletteTheme?: CustomThemeConfig;
+  private paletteMode = -1;
+  private palette = resolveThemePalette(DEFAULT_THEME);
 
   public render(ctx: CanvasRenderingContext2D, s: RenderState): void {
     const { vw, vh } = s;
     const isSoft = Boolean(s.softMode);
-    const palette = resolveThemePalette(s.loadout.theme, s.isOverdrive, isSoft);
+    const special = isSpecialMode(s.mode);
+    const paletteMode = Number(s.isOverdrive && !isSoft) + (special ? 2 : 0);
+    if (this.paletteTheme !== s.loadout.theme || this.paletteMode !== paletteMode) {
+      this.paletteTheme = s.loadout.theme;
+      this.paletteMode = paletteMode;
+      this.palette = resolveThemePalette(s.loadout.theme, s.isOverdrive, isSoft);
+      if (special) {
+        this.palette.hazard = '#BA3E3E';
+        this.palette.hazardBg = '#F8D6D4';
+      }
+    }
+    const palette = this.palette;
     const bgColor = palette.bg;
     const fgColor = palette.fg;
-    if (isSpecialMode(s.mode)) {
-      palette.hazard = '#BA3E3E';
-      palette.hazardBg = '#F8D6D4';
-    }
     const hazardColor = palette.hazard;
 
     ctx.save();
@@ -424,16 +448,27 @@ export class CanvasRenderer {
     const maxVisible = Math.ceil((vh - surfaceY + 80) / PHYSICS.SLAB_PITCH) + 3;
     const endIdx = Math.min(s.slabs.length - 1, s.activeIndex + maxVisible);
 
+    const fadeStart = s.compactRendering ? 10 : 14;
+    const slabRendering: SlabRenderDetails = {
+      corePhase: null,
+      hideArmor: s.hideArmor,
+      armorLabel: s.towerEventId === 'silence' ? '?' : s.towerEventId === 'thursday' ? 'V50' : undefined,
+      showArmorCount: s.towerEventId === 'fragile' || s.mode === 'freeze' || s.mode === 'distortion' || s.mode === 'sonar',
+      needle: s.mode === 'needle',
+      distant: false,
+      hatchQuality: s.compactRendering ? 'compact' : s.performanceMode ? 'cached' : 'full',
+    };
     for (let idx = endIdx; idx >= s.activeIndex; idx--) {
-      const source = eventSlab(s.slabs[idx], s.towerEventId, s.elapsed);
+      const original = s.slabs[idx];
+      if (original.core === 'body') continue;
+      const y = surfaceY + (original.index * PHYSICS.SLAB_PITCH - s.camY);
+      if (y > vh + 40 || y < -50) continue;
+      const echo = s.echoShadow?.index === idx ? s.echoShadow.angle : undefined;
+      const source = eventSlab(original, s.towerEventId, s.elapsed, s.hazardShift, echo);
       const slab: Slab = s.isOverdrive && source.segments[0]?.type === 'perk_1'
         ? { ...source, segments: [{ start: 0, end: TWO_PI, type: 'safe' }] } : source;
-      if (slab.core === 'body') continue;
-      const y = surfaceY + (slab.index * PHYSICS.SLAB_PITCH - s.camY);
-      if (y > vh + 40 || y < -50) continue;
 
       const depthOffset = idx - s.activeIndex;
-      const fadeStart = s.compactRendering ? 10 : 14;
       const alpha = depthOffset > fadeStart ? Math.max(0.16, 1 - (depthOffset - fadeStart) * 0.12) : 1;
       ctx.globalAlpha = alpha;
       if (idx > s.fogThrough) {
@@ -442,6 +477,8 @@ export class CanvasRenderer {
         ctx.fillRect(cx - halfW, y, halfW * 2, PHYSICS.SLAB_HEIGHT);
         continue;
       }
+      slabRendering.corePhase = idx === s.activeIndex ? s.corePhase : null;
+      slabRendering.distant = s.compactRendering === true && depthOffset >= 12;
       this.drawCylindricalSlab(
         ctx,
         slab,
@@ -452,16 +489,25 @@ export class CanvasRenderer {
         idx === s.activeIndex,
         s.loadout.tower,
         s.elapsed,
-        {
-          corePhase: idx === s.activeIndex ? s.corePhase : null,
-          hideArmor: s.hideArmor,
-          armorLabel: s.towerEventId === 'silence' ? '?' : s.towerEventId === 'thursday' ? 'V50' : undefined,
-          showArmorCount: s.towerEventId === 'fragile' || s.mode === 'freeze' || s.mode === 'distortion' || s.mode === 'sonar',
-          needle: s.mode === 'needle',
-          distant: s.compactRendering === true && depthOffset >= 12,
-          hatchQuality: s.compactRendering ? 'compact' : s.performanceMode ? 'cached' : 'full',
-        }
+        slabRendering
       );
+      if (idx === s.activeIndex && s.gateProgress !== undefined) {
+        const left = cx - halfW;
+        ctx.fillStyle = s.gateProgress ? fgColor : hazardColor;
+        if (s.gateProgress > 0) {
+          ctx.fillRect(left, y - 4, halfW * 2 * s.gateProgress, 3);
+        } else {
+          ctx.fillRect(left, y, halfW * 2, PHYSICS.SLAB_HEIGHT);
+          ctx.strokeStyle = bgColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - 5, y + 4);
+          ctx.lineTo(cx + 5, y + PHYSICS.SLAB_HEIGHT - 4);
+          ctx.moveTo(cx + 5, y + 4);
+          ctx.lineTo(cx - 5, y + PHYSICS.SLAB_HEIGHT - 4);
+          ctx.stroke();
+        }
+      }
     }
     ctx.globalAlpha = 1;
     if (s.collapseFront !== undefined) {
@@ -715,6 +761,29 @@ export class CanvasRenderer {
     // 7. 玩家球体 + 高点重砸脉冲环 + 狂热进度环 + 护盾环
     if (s.orbAlive) {
       const orbScreenY = surfaceY + (s.orbY - s.camY);
+
+      if (s.springFlight && orbScreenY < PHYSICS.ORB_RADIUS) {
+        const markerY = Math.min(58, vh * .18);
+        const spread = s.springFlight === 'ready' ? 8 + s.peakReady * 8 : 7;
+        ctx.save();
+        ctx.fillStyle = bgColor;
+        ctx.strokeStyle = fgColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(orbX, markerY, 20, 0, TWO_PI);
+        ctx.fill();
+        ctx.beginPath();
+        if (s.springFlight === 'ready') {
+          ctx.arc(orbX, markerY, spread, 0, TWO_PI);
+        } else {
+          const direction = s.springFlight === 'diving' ? -1 : 1;
+          ctx.moveTo(orbX - spread, markerY + 3 * direction);
+          ctx.lineTo(orbX, markerY - 4 * direction);
+          ctx.lineTo(orbX + spread, markerY + 3 * direction);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if ((s.loadout.orb === 'comet' || s.isOverdrive || s.isHolding) && s.orbTrail.length > 1) {
         for (let i = 0; i < s.orbTrail.length; i++) {
@@ -1028,15 +1097,7 @@ export class CanvasRenderer {
     isTopActive: boolean,
     towerStyle: TowerStyleId,
     elapsed: number,
-    details: {
-      corePhase: CorePhase | null;
-      hideArmor: boolean;
-      showArmorCount: boolean;
-      needle: boolean;
-      armorLabel?: string;
-      distant?: boolean;
-      hatchQuality: 'full' | 'cached' | 'compact';
-    }
+    details: SlabRenderDetails
   ): void {
     const h = PHYSICS.SLAB_HEIGHT + (slab.core === 'head' ? PHYSICS.SLAB_PITCH * 2 : 0);
     const { fg: fgColor, bg: bgColor, hazard: hazardColor, hazardBg } = palette;
@@ -1070,7 +1131,8 @@ export class CanvasRenderer {
 
         const segmentSafeColor = seg.color ? RESONANCE_COLORS[seg.color] : safeColor;
         if (details.distant) {
-          ctx.fillStyle = seg.type === 'hazard' ? hazardColor : seg.type === 'safe' ? segmentSafeColor : fgColor;
+          ctx.fillStyle = seg.type === 'hazard' || seg.type === 'spikes' ? hazardColor
+            : seg.mechanic ? fgColor : seg.type === 'safe' ? segmentSafeColor : fgColor;
           ctx.fillRect(x0, y, segW + 0.5, h);
           continue;
         }
@@ -1089,6 +1151,20 @@ export class CanvasRenderer {
             if (center >= c0 && center <= c1) {
               ctx.fillStyle = '#214538';
               ctx.fillRect(cx + halfW * Math.sin(center) - 2, y + 3, 4, h - 6);
+            }
+          }
+          if (seg.mechanic && slab.mechanic) {
+            const key = slab.mechanic.id;
+            const mark = key === 'conveyor' && slab.mechanic.direction < 0 ? '←' : TOWER_MECHANICS[key].mark;
+            ctx.fillStyle = fgColor;
+            ctx.fillRect(x0, y + 1, segW, h - 2);
+            const center = (s0 + s1) * .5;
+            if (center >= c0 && center <= c1 && segW >= 9) {
+              ctx.fillStyle = bgColor;
+              ctx.font = 'bold 13px system-ui, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(mark, cx + halfW * Math.sin(center), y + h / 2, segW - 2);
             }
           }
         } else if (seg.type === 'armor') {
@@ -1231,6 +1307,16 @@ export class CanvasRenderer {
             bgColor,
             isTopActive
           );
+        } else if (seg.echo) {
+          ctx.fillStyle = hazardColor;
+          ctx.fillRect(x0, y, segW + .5, h);
+          if (segW >= 8) {
+            ctx.strokeStyle = hazardBg;
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x0 + 2, y + 3, segW - 4, h - 6);
+            ctx.setLineDash([]);
+          }
         } else {
           drawHazardTexture(
             ctx,
@@ -1286,7 +1372,7 @@ export class CanvasRenderer {
     ctx.lineWidth = isTopActive ? 2 : 1.4;
     ctx.strokeRect(cx - halfW, y, halfW * 2, h);
 
-    if (slab.shieldPickup || slab.supplyPerk || slab.mechanic) {
+    if (slab.shieldPickup || slab.supplyPerk || (slab.mechanic && !slab.mechanic.band)) {
       const definition = slab.mechanic ? TOWER_MECHANICS[slab.mechanic.id] : undefined;
       const name = slab.supplyPerk ? RUN_PERKS.find(({ id }) => id === slab.supplyPerk)?.name
         : definition?.name;

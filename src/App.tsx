@@ -3,11 +3,12 @@ import { BottomDock, type DrawerType } from './components/BottomDock';
 import { ComboFeedbackLayer } from './components/ComboFeedbackLayer';
 import { GameOverModal } from './components/GameOverModal';
 import { PerkSideLegend } from './components/PerkSideLegend';
+import { GeniusLesson } from './components/GeniusLesson';
 import { SecondaryHub } from './components/SecondaryHub';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
-import { LEVEL_SIX, TOWER_MECHANICS } from './game/engine/TowerMechanics';
-import { DefenseHud } from './components/DefenseHud';
+import { LEVEL_SIX } from './game/engine/TowerMechanics';
+import { DefenseHud, getDetailedStatuses } from './components/DefenseHud';
 import { TowerEventBanner } from './components/TowerEventBanner';
 import { SoundEngine } from './game/audio/SoundEngine';
 import {
@@ -192,6 +193,7 @@ export default function App() {
   const activeKeysRef = useRef<Set<string>>(new Set());
   const modalReadyAtRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const offeredOnSettlement = useRef(false);
   const lastDiffTierRef = useRef<number>(
     getDifficultyProfile(services.store.getProfile().difficulty ?? 25).tierIndex
   );
@@ -204,11 +206,13 @@ export default function App() {
   const [hud, setHud] = useState<EngineHudSnapshot>(INITIAL_HUD);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerType>(null);
+  const [packAnimations, setPackAnimations] = useState(true);
   const [pendingShare, setPendingShare] = useState<GameShareConfig | null>(null);
   const [specialIntroMode, setSpecialIntroMode] = useState<SpecialMode | null>(null);
   const [missionsInitialTab, setMissionsInitialTab] = useState<'missions' | 'stages'>('missions');
   const [muted, setMuted] = useState<boolean>(() => services.sound.isMuted());
   const [toast, setToast] = useState<string | null>(null);
+  const [rulerRequest, setRulerRequest] = useState(0);
 
   const softModeRef = useRef<boolean>(profile.softMode === true);
   softModeRef.current = profile.softMode === true;
@@ -289,6 +293,31 @@ export default function App() {
   useEffect(() => {
     if (services.backend.isRemote) void services.backend.syncProfile(services.store.getProfile());
   }, [services]);
+
+  useEffect(() => {
+    const fetchSettings = services.backend.fetchGameplaySettings?.bind(services.backend);
+    if (!fetchSettings) return;
+    let request: AbortController | undefined;
+    const refresh = () => {
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      const timeout = window.setTimeout(() => current.abort(), 5000);
+      void fetchSettings(current.signal).then(settings => {
+        if (current.signal.aborted) return;
+        setPackAnimations(settings.packAnimations);
+        engineRef.current?.setDisabledMechanics(settings.disabledMechanics);
+      }).catch(() => undefined).finally(() => window.clearTimeout(timeout));
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    const interval = window.setInterval(() => { if (!document.hidden) refresh(); }, 60000);
+    return () => {
+      request?.abort();
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(interval);
+    };
+  }, [services.backend]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -413,8 +442,11 @@ export default function App() {
   }, [modalOpen]);
 
   useEffect(() => {
-    if (!summary || summary.isTutorialRun || activeDrawer !== null) return;
-    if (services.store.takeSpecialInvitation()) setActiveDrawer('special-invite');
+    if (!summary) { offeredOnSettlement.current = false; return; }
+    if (summary.isTutorialRun || activeDrawer !== null || offeredOnSettlement.current) return;
+    offeredOnSettlement.current = true;
+    if (services.store.takeGeniusInvitation()) setActiveDrawer('genius-invite');
+    else if (services.store.takeSpecialInvitation()) setActiveDrawer('special-invite');
   }, [activeDrawer, services.store, summary]);
 
   const handleRestart = useCallback(() => {
@@ -615,8 +647,9 @@ export default function App() {
     if (!services.store.setGenius(enabled)) return;
     setSummary(null);
     setActiveDrawer(null);
+    if (enabled) setRulerRequest((value) => value + 1);
     if (enabled && !before.geniusTutorialDone) engineRef.current?.startGeniusTraining();
-    else engineRef.current?.startRun(hud.mode);
+    else engineRef.current?.startRun(hud.mode, hud.stageNumber);
   };
   const handleReplayTutorial = useCallback(() => {
     setSummary(null);
@@ -742,9 +775,19 @@ export default function App() {
     [services.store, showToast]
   );
 
-  const claimable = services.store.getClaimableCount();
+  const claimable = useMemo(() => services.store.getClaimableCount(), [services.store, profile]);
   const claimableTotal = claimable.missions + claimable.achievements;
   const unlockState = useMemo(() => computeProgressiveUnlock(profile), [profile]);
+  const showPerkLegend = !modalOpen && hud.phase === 'PLAYING' && hud.tutorialStep === 'OFF' && hud.activePerkChoices.length > 0;
+  const statusHudVisible = !modalOpen && hud.phase === 'PLAYING' && (hud.statuses?.length ?? 0) > 0;
+  const compactStatusHud = profile.hudBuffLayout !== 'split';
+  const detailedStatusIds = new Set(statusHudVisible
+    ? getDetailedStatuses(hud.statuses ?? [], compactStatusHud).map(({ id }) => id) : []);
+  const geniusLesson = hud.geniusDrill && !modalOpen ? <GeniusLesson drill={hud.geniusDrill}
+    claimMode={profile.perkClaimMode || 'manual'} onSkip={() => {
+    services.store.completeGeniusTraining();
+    engineRef.current?.startRun('endless');
+  }} /> : null;
   const showReadyPrompt =
     !hud.hasStartedAction &&
     hud.tutorialStep === 'OFF' &&
@@ -794,14 +837,9 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
       />
 
-      <DefenseHud hud={hud} visible={!modalOpen && hud.phase === 'PLAYING'} />
-      {hud.geniusDrill && !modalOpen && <aside className="pointer-events-none fixed inset-x-3 bottom-5 z-40 mx-auto flex max-w-sm items-center gap-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3 font-bold">
-        <div><p>天才训练 {hud.geniusDrill.step}/{hud.geniusDrill.count}</p>
-          <p>{hud.geniusDrill.id === 'choice' ? '等编号转到球下，再按住选择强化' : TOWER_MECHANICS[hud.geniusDrill.id].cue}</p></div>
-        <button type="button" className="arcade-key pointer-events-auto min-h-11 shrink-0 px-2" onClick={() => {
-          services.store.completeGeniusTraining();
-          engineRef.current?.startRun('endless');
-        }}>跳过</button>
+      <DefenseHud hud={hud} visible={statusHudVisible} compact={compactStatusHud} />
+      {geniusLesson && !showPerkLegend && <aside className="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-30 mx-auto max-w-sm rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5">
+        {geniusLesson}
       </aside>}
 
       {/* 高连击（>10）屏幕边缘微震动与缩放节奏光效层 */}
@@ -816,6 +854,7 @@ export default function App() {
       {/* 顶部卡片化数值栏 + 点击切换模式条 + 渐进式解锁的剪辑风格难度滑杆 */}
       <TopHud
         hud={hud}
+        detailedStatusIds={detailedStatusIds}
         profile={profile}
         unlockState={unlockState}
         modalOpen={modalOpen}
@@ -823,6 +862,8 @@ export default function App() {
         onSelectMode={handleSelectMode}
         onChangeDifficulty={handleChangeDifficulty}
         onOpenSpecial={() => setActiveDrawer('special')}
+        onOpenAbout={() => setActiveDrawer('about')}
+        rulerRequest={rulerRequest}
         onOpenStages={() => {
           setMissionsInitialTab('stages');
           setActiveDrawer('missions');
@@ -841,21 +882,21 @@ export default function App() {
       />
 
       {/* 无尽模式非阻塞三等分强化侧边说明（支持局内即时切换 自动/手动 领取，全程绝不暂停） */}
-      {hud.phase === 'PLAYING' &&
-        hud.tutorialStep === 'OFF' &&
-        (hud.activePerkChoices?.length ?? 0) > 0 && (
+      {showPerkLegend && (
           <PerkSideLegend
             choices={hud.activePerkChoices}
             focusedIndex={hud.focusedPerkIndex}
             distance={hud.perkSlabDistance}
             chargeProgress={hud.perkChargeProgress}
             claimMode={profile.perkClaimMode || 'manual'}
+            full={profile.hudBuffLayout === 'split'}
+            training={geniusLesson}
             onToggleClaimMode={handleTogglePerkClaimMode}
           />
         )}
 
       {/* 局前提示与游戏菜单 */}
-      <BottomDock
+      {!hud.geniusDrill && !showPerkLegend && <BottomDock
         hud={hud}
         showReadyPrompt={showReadyPrompt}
         layout={profile.menuLayout}
@@ -865,7 +906,7 @@ export default function App() {
           setMissionsInitialTab('missions');
           setActiveDrawer(tab);
         }}
-      />
+      />}
 
       {hud.tutorialStep === 'OFF' && hud.towerEvent && (
         <aside aria-label="意外事件" aria-hidden={modalOpen} className={`pointer-events-none fixed inset-x-3 bottom-[max(74px,calc(env(safe-area-inset-bottom)+64px))] z-20 mx-auto max-w-[380px] ${modalOpen ? 'invisible' : ''}`}>
@@ -904,6 +945,13 @@ export default function App() {
       {activeDrawer !== null && (
         <SecondaryHub
           activeTab={activeDrawer}
+          packAnimations={packAnimations}
+          onPackReveal={(treatment) => {
+            services.sound.ensureContext();
+            if (treatment === 'stellar') services.sound.playNewBest();
+            else if (treatment === 'prism') services.sound.playStarHit();
+            else services.sound.playBounce();
+          }}
           unlockState={unlockState}
           onChangeTab={(tab) => setActiveDrawer(tab)}
           onSelectMode={handleSelectMode}
@@ -952,7 +1000,13 @@ export default function App() {
           osDarkMode={osDarkMode}
           onToggleAutoNightTheme={handleToggleAutoNightTheme}
           onReplayTutorial={handleReplayTutorial}
-          onChooseGenius={handleChooseGenius}
+          onChooseGenius={(enabled) => {
+            if (enabled && !profile.geniusEnabled) {
+              services.store.takeGeniusInvitation();
+              setActiveDrawer('genius-invite');
+            } else if (!enabled && profile.geniusEnabled) handleChooseGenius(false);
+          }}
+          onConfirmGenius={() => handleChooseGenius(true)}
           onReplayGenius={handleReplayGenius}
         />
       )}

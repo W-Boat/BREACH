@@ -1,5 +1,4 @@
 import {
-  Award,
   Gauge,
   HelpCircle,
   Keyboard,
@@ -9,6 +8,7 @@ import {
   Smartphone,
   Volume2,
   VolumeX,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
@@ -28,6 +28,7 @@ import { DrawerShell } from './DrawerShell';
 import { SettingsToggle } from './SettingsToggle';
 import { TowerSwatch } from './TowerSwatch';
 import { isGameplayKey, keyLabel } from '../game/controls';
+import { ArcadeSegments as SettingsSegments } from './ArcadeControls';
 
 interface SettingsDrawerProps {
   muted: boolean;
@@ -38,7 +39,6 @@ interface SettingsDrawerProps {
   hudBuffLayout: HudBuffLayout;
   menuLayout: MenuLayout;
   gameplayKeys: string[];
-  achievementMode: PlayerProfile['achievementMode'];
   towerEventsEnabled: boolean;
   onToggleTowerEvents: () => void;
   promptForRevive: boolean;
@@ -46,7 +46,6 @@ interface SettingsDrawerProps {
   performanceMode: boolean;
   onTogglePerformanceMode: () => void;
   onChangeKeys: (keys: string[]) => void;
-  onChangeAchievementMode: (mode: PlayerProfile['achievementMode']) => void;
   onResetSettings: () => void;
   embedded?: boolean;
   onToggleMute: () => void;
@@ -90,27 +89,14 @@ function SettingsSection({ title, icon, action, children }: {
   );
 }
 
-function SettingsSegments<T extends string>({ label, options, value, onChange }: {
-  label: string;
-  options: readonly Option<T>[];
-  value: T | null;
-  onChange: (option: T) => void;
-}) {
-  const selected = options.findIndex(([id]) => id === value);
+function SettingsActionRow({ label, icon, children }: { label: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <div role="group" aria-label={label} className="relative grid rounded-xl border border-[var(--hairline)] bg-[var(--surface-subtle)] p-1"
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
-      {selected >= 0 && (
-        <span aria-hidden="true"
-          className="pointer-events-none absolute inset-y-1 left-1 rounded-lg bg-[var(--inv-bg)] motion-safe:transition-transform motion-safe:duration-200"
-          style={{ width: `calc((100% - 8px) / ${options.length})`, transform: `translateX(${selected * 100}%)` }} />
-      )}
-      {options.map(([id, text]) => (
-        <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
-          className="relative z-10 min-h-9 cursor-pointer rounded-lg px-1 text-xs leading-tight font-bold text-[var(--fg)]/75 hover:text-[var(--fg)] focus-visible:z-20 focus-visible:outline-2 aria-pressed:text-[var(--inv-fg)]">
-          {text}
-        </button>
-      ))}
+    <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+      <span className="flex items-center gap-2 text-sm font-extrabold">
+        <span aria-hidden="true">{icon}</span>
+        {label}
+      </span>
+      {children}
     </div>
   );
 }
@@ -223,7 +209,6 @@ export function SettingsDrawer({
   hudBuffLayout,
   menuLayout,
   gameplayKeys,
-  achievementMode,
   towerEventsEnabled,
   onToggleTowerEvents,
   promptForRevive,
@@ -231,7 +216,6 @@ export function SettingsDrawer({
   performanceMode,
   onTogglePerformanceMode,
   onChangeKeys,
-  onChangeAchievementMode,
   onResetSettings,
   embedded = false,
   onToggleMute,
@@ -292,21 +276,18 @@ export function SettingsDrawer({
           <TowerSizeSlider label="横向塔宽" value={towerWidth} hint={getWidthLabel(towerWidth)} onChange={onChangeTowerWidth} />
         </SettingsSection>
 
-        <SettingsSection title="玩法强度" icon={<Zap size={16} />}>
-          {profile.geniusUnlocked ? <>
-            <SettingsSegments label="玩法强度" options={[[ 'normal', '普通' ], [ 'genius', '天才' ]]}
-              value={profile.geniusEnabled ? 'genius' : 'normal'} onChange={(value) => onChooseGenius(value === 'genius')} />
-            <button type="button" onClick={onReplayGenius} className={BUTTON}>重练天才模式</button>
-          </> : <p>天才模式 · {profile.geniusNormalRuns ?? 0}/5 局普通对局</p>}
-        </SettingsSection>
-        <a href="?debug=1" className="arcade-key inline-flex min-h-11 w-full items-center rounded-xl border border-[var(--hairline)] px-3 font-bold">调试工作台</a>
+        {profile.geniusUnlocked && <SettingsSection title="玩法强度" icon={<Zap size={16} />}>
+          <SettingsSegments label="玩法强度" options={[[ 'normal', '普通' ], [ 'genius', '天才' ]]}
+            value={profile.geniusEnabled ? 'genius' : 'normal'} onChange={(value) => onChooseGenius(value === 'genius')} />
+          <button type="button" onClick={onReplayGenius} className={BUTTON}>重练天才模式</button>
+        </SettingsSection>}
         {profile.geniusEnabled && <SettingsSection title="三选一强化领取" icon={<Zap size={16} />}>
           <SettingsSegments label="强化属性领取方式" options={[[ 'manual', '手动自选' ], [ 'auto', '自动领取' ]]}
             value={perkClaimMode} onChange={onChangePerkClaimMode} />
         </SettingsSection>}
 
-        <SettingsSection title="顶部 Buff 显示方式" icon={<LayoutGrid size={16} />}>
-          <SettingsSegments label="顶部 Buff 显示方式" options={[[ 'merged', '合并固定' ], [ 'split', '分离双栏' ]]}
+        <SettingsSection title="局内 HUD" icon={<LayoutGrid size={16} />}>
+          <SettingsSegments label="局内 HUD" options={[[ 'merged', '精简' ], [ 'split', '完整版' ]]}
             value={hudBuffLayout} onChange={onChangeHudBuffLayout} />
         </SettingsSection>
 
@@ -351,21 +332,11 @@ export function SettingsDrawer({
           </SettingsSection>
         )}
 
-        <SettingsSection title="成就触发" icon={<Award size={16} />}>
-          <SettingsSegments label="成就触发" options={[[ 'standard', '标准' ], [ 'cheat', '作弊模式' ]]}
-            value={achievementMode} onChange={onChangeAchievementMode} />
-        </SettingsSection>
-
-        <div className={CARD}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-sm font-extrabold"><HelpCircle size={16} aria-hidden="true" /> 上手引导</span>
+        <div className="divide-y divide-[var(--hairline)] rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] px-3">
+          <SettingsActionRow label="上手引导" icon={<HelpCircle size={16} />}>
             <button type="button" onClick={onReplayTutorial} className={BUTTON} aria-label="开始上手引导">开始</button>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2.5">
-            <span className="flex items-center gap-2 text-sm font-extrabold">
-              <RotateCcw size={16} aria-hidden="true" />
-              {confirmReset ? '恢复所有偏好设置？' : '恢复默认设置'}
-            </span>
+          </SettingsActionRow>
+          <SettingsActionRow label={confirmReset ? '恢复所有偏好设置？' : '恢复默认设置'} icon={<RotateCcw size={16} />}>
             <div className="flex gap-2">
               {confirmReset && <button type="button" onClick={() => setConfirmReset(false)} className={BUTTON}>取消</button>}
               <button type="button" onClick={() => {
@@ -375,7 +346,10 @@ export function SettingsDrawer({
                 {confirmReset ? '确认恢复' : '恢复默认'}
               </button>
             </div>
-          </div>
+          </SettingsActionRow>
+          <SettingsActionRow label="调试工作台" icon={<Wrench size={16} />}>
+            <a href="?debug=1" className={BUTTON} aria-label="打开调试工作台">打开</a>
+          </SettingsActionRow>
         </div>
 
         <div className="flex items-center justify-between gap-2 px-1 py-1 text-xs font-bold text-[var(--muted)]">

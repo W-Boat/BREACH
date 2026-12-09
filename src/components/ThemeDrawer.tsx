@@ -14,6 +14,7 @@ import {
 import { PACK_THEMES } from '../game/services/EquipmentPacks';
 import { TowerSwatch } from './TowerSwatch';
 import { SwitchIndicator } from './SwitchIndicator';
+import { ARCADE_CONTROL } from './ArcadeControls';
 import { renderSkinPreviewCanvas } from '../game/engine/CanvasRenderer';
 import type { CustomThemeConfig, PlayerProfile, ThemeSelection } from '../game/types';
 
@@ -53,7 +54,7 @@ export function ThemeDrawer({ profile, effectiveTheme, osDarkMode, onSelect, onT
           const colors = resolveThemePalette(palette);
           return (
             <button type="button" key={key} aria-pressed={selected} onClick={() => onSelect(selection)}
-              className="group cursor-pointer overflow-hidden rounded-2xl border border-[var(--hairline)] text-left hover:border-[var(--fg)]/45 aria-pressed:border-[var(--fg)] aria-pressed:ring-1 aria-pressed:ring-[var(--fg)]">
+              className={`${ARCADE_CONTROL} arcade-control-preview`}>
               <div className="flex h-[88px] flex-col items-center justify-end px-3 pb-2" style={{ backgroundColor: colors.bg }}>
                 <TowerSwatch palette={colors} className="max-w-36"
                   ball={key === 'naiwa' ? <canvas ref={frogPreview} className="h-10 w-[63px]" /> : undefined} />
@@ -67,9 +68,9 @@ export function ThemeDrawer({ profile, effectiveTheme, osDarkMode, onSelect, onT
         })}
       </div>
 
-      <button type="button" onClick={onOpenShare}
-        className="arcade-key inline-flex min-h-9 cursor-pointer items-center gap-1.5 border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-xs font-bold">
-        <Share2 size={15} aria-hidden="true" /> 分享配置
+      <button type="button" onClick={onOpenShare} aria-label="分享配置" title="分享配置"
+        className={`${ARCADE_CONTROL} arcade-control-icon`}>
+        <Share2 size={17} aria-hidden="true" />
       </button>
 
       <button
@@ -77,7 +78,7 @@ export function ThemeDrawer({ profile, effectiveTheme, osDarkMode, onSelect, onT
         role="switch"
         aria-checked={followSystem}
         onClick={() => onToggleAutoNightTheme(!followSystem)}
-        className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--hairline)] p-3 text-left text-xs font-semibold hover:border-[var(--fg)]/45 focus-visible:outline-2 focus-visible:outline-offset-2"
+        className={`${ARCADE_CONTROL} arcade-control-left w-full`}
       >
         <Moon className="h-4 w-4" aria-hidden="true" />
         <span className="flex-1">随系统切换夜间配色</span>
@@ -87,15 +88,14 @@ export function ThemeDrawer({ profile, effectiveTheme, osDarkMode, onSelect, onT
       <section className="rounded-xl border border-[var(--hairline)] px-3 py-3">
         <h3 className="text-sm font-bold">更多配色与自定义</h3>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {PACK_THEMES.map((preset) => (
-            <div key={preset.id} className="min-w-0">
-            <button type="button" aria-pressed={active === preset.id} disabled={!profile.purchasedThemeIds.includes(preset.id)} onClick={() => onSelect(preset)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--hairline)] p-2 text-left text-xs font-semibold hover:border-[var(--fg)]/45 aria-pressed:border-[var(--fg)]">
-              <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full" style={{ backgroundColor: resolveThemePalette(preset).slab }} />
-              <span>{preset.name}{!profile.purchasedThemeIds.includes(preset.id) && <small className="block text-[var(--muted)]">卡池获得</small>}</span>
-            </button>
-            </div>
-          ))}
+          {PACK_THEMES.map((preset) => {
+            const owned = profile.purchasedThemeIds.includes(preset.id);
+            return <button key={preset.id} type="button" aria-pressed={active === preset.id} disabled={!owned} onClick={() => onSelect(preset)}
+              className={`${ARCADE_CONTROL} arcade-control-left min-w-0`}>
+              <span aria-hidden="true" className="size-4 shrink-0 rounded-full" style={{ backgroundColor: resolveThemePalette(preset).slab }} />
+              <span>{preset.name}{!owned && <small className="block text-[var(--muted)]">卡池获得</small>}</span>
+            </button>;
+          })}
         </div>
         <div className="mt-4 border-t border-[var(--hairline)] pt-3">
           <TowerSwatch palette={customColors} className="mx-auto mb-3 max-w-36" />
