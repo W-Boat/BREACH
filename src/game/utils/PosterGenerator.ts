@@ -96,6 +96,8 @@ export async function exportPoster(summary: RunSummary, nickname: string, naiwa 
     const reverse = naiwa ? ink : paper;
     const sprite = naiwa ? getNaiwaSprite() : null;
     if (sprite && !sprite.complete) await sprite.decode().catch(() => undefined);
+    const titleFont = naiwa ? '900 36px "Breach Serif", serif' : '900 36px "Noto Sans SC", "Plus Jakarta Sans", sans-serif';
+    if (naiwa) await document.fonts.load(titleFont, title).catch(() => undefined);
 
     const today = getTodayInfo();
     const modeTitle = getModeLabel(summary);
@@ -115,7 +117,7 @@ export async function exportPoster(summary: RunSummary, nickname: string, naiwa 
     p.fillRect(36, 36, W - 72, 92);
 
     p.fillStyle = reverse;
-    p.font = '900 36px "Noto Sans SC", "Plus Jakarta Sans", sans-serif';
+    p.font = titleFont;
     p.textAlign = 'left';
     p.textBaseline = 'middle';
     p.fillText(title, 72, 84);
