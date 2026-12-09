@@ -4,23 +4,25 @@ import { isSpecialMode, DEFAULT_THEME, MODE_LIST, MINT_DARK_THEME, MONO_THEME, N
 import { SoundEngine } from '../game/audio/SoundEngine';
 import { GameEngine, type MechanicSandbox } from '../game/engine/GameEngine';
 import { TOWER_EVENTS, type TowerEventId } from '../game/engine/TowerEvents';
-import { MECHANIC_IDS, MECHANIC_PLACEMENTS, STRUCTURE_FIXTURES, TOWER_MECHANICS, type MechanicPlacement } from '../game/engine/TowerMechanics';
+import { MECHANIC_IDS, MECHANIC_PLACEMENTS, MECHANIC_TRIGGER, STRUCTURE_FIXTURES, TOWER_MECHANICS, type MechanicPlacement } from '../game/engine/TowerMechanics';
 import { LocalBackendAdapter } from '../game/services/BackendService';
 import { ProgressionStore } from '../game/services/ProgressionStore';
 import type { EngineHudSnapshot, GameMode, PlatformBridge } from '../game/types';
 import { DefenseHud } from './DefenseHud';
+import { MechanicIcon } from './MechanicIcon';
 import { ARCADE_CONTROL, ARCADE_PRIMARY, ArcadeSegments } from './ArcadeControls';
 import './mechanics-lab.css';
 
 const coreFixtures = [
   ...Object.entries(STRUCTURE_FIXTURES).map(([id, info]) => ({ id: id as keyof typeof STRUCTURE_FIXTURES, ...info })),
-  ...MECHANIC_IDS.map(id => ({ id, name: TOWER_MECHANICS[id].name, mark: TOWER_MECHANICS[id].mark, cue: TOWER_MECHANICS[id].cue })),
+  ...MECHANIC_IDS.map(id => ({ id, ...TOWER_MECHANICS[id],
+    cue: `${MECHANIC_TRIGGER[id] === 'breach' ? '本层为整层演示。实战中，局部红标须踩中，整层红线在破层时触发。' : ''}${TOWER_MECHANICS[id].cue}` })),
 ] as const;
 const supplyFixtures = [
-  { id: 'shield', name: '护盾', mark: '◈', cue: '第一击取盾，第二击破层。' },
-  { id: 'timedShield', name: '限时护盾', mark: '◷', cue: '第一击取盾，倒计时显示在 HUD。' },
-  { id: 'supply', name: '强化补给', mark: '✚', cue: '砸穿即领取已经标明的强化。' },
-  { id: 'choice', name: '三选一强化', mark: '123', cue: '选定编号，按住领取。' },
+  { id: 'shield', name: '护盾', mark: '◈', cue: '命中图标取盾，再砸破层。砸空白处可直接下行。' },
+  { id: 'timedShield', name: '限时护盾', mark: '◷', cue: '命中图标取盾，倒计时显示在 HUD。' },
+  { id: 'supply', name: '强化补给', mark: '✚', cue: '命中图标才能领取强化。' },
+  { id: 'choice', name: '三选一强化', mark: '123', cue: '按住编号领取，或瞄准空白区直接穿过。' },
   { id: 'fever', name: '超神', mark: 'ϟ', cue: '下一击充满超神。HUD 同时显示剩余秒数和可穿层数。' },
   { id: 'armor', name: '护甲', mark: '2', cue: '第一击破甲，第二击贯穿。' },
   { id: 'star', name: '星标', mark: '◆', cue: '命中后加分并减速。' },
@@ -166,9 +168,9 @@ const LabPanels = memo(function LabPanels({ mode, draft, setDraft, selection, ch
   theme: typeof DEFAULT_THEME; setTheme: (theme: typeof DEFAULT_THEME) => void; apply: () => void;
 }) {
   const geometry = draft.geometry ?? initialConfig.geometry;
-  const fixtureButtons = (items: typeof coreFixtures | typeof supplyFixtures) => items.map(({ id, name, mark }) =>
+  const fixtureButtons = (items: typeof coreFixtures | typeof supplyFixtures) => items.map(({ id, name }) =>
     <button key={id} type="button" className={choiceClass} aria-pressed={selection?.kind === 'fixture' && selection.id === id}
-      onClick={() => choose({ kind: 'fixture', id })}><span className="lab-mark" aria-hidden="true">{mark}</span>{name}</button>);
+      onClick={() => choose({ kind: 'fixture', id })}><span className="lab-mark"><MechanicIcon id={id} size={18} /></span>{name}</button>);
   return <>
     <section className="lab-catalog lab-panel" aria-label="机关目录" data-current={mode === 'catalog'}>
       <div className="lab-panel-title"><h2>机关目录</h2><button type="button" className={ARCADE_CONTROL} onClick={() => choose(null)}>自由预览</button></div>

@@ -1,5 +1,5 @@
 import type { CloudGameplaySettings, EquipmentBackend, EquipmentWallet, GameAnnouncement, GameplayRunMetadata } from './services/GameplayContract';
-import type { GeniusDrill, MechanicTile, StatusDuration } from './engine/TowerMechanics';
+import type { GeniusDrill, MechanicBand, MechanicTile, StatusDuration } from './engine/TowerMechanics';
 import type { TowerEventId } from './engine/TowerEvents';
 
 export type SpecialMode =
@@ -77,6 +77,7 @@ export interface Slab {
   waveTag?: string;
   perkChoices?: RunPerkDef[];
   supplyPerk?: PerkId;
+  pickupBand?: MechanicBand;
   mechanic?: MechanicTile;
   shieldPickup?: import('./engine/ShieldRules').ShieldPickup;
 }

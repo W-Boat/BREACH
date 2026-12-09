@@ -837,7 +837,7 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
       />
 
-      <DefenseHud hud={hud} visible={statusHudVisible} compact={compactStatusHud} />
+      <DefenseHud hud={hud} visible={statusHudVisible} compact={compactStatusHud} reduceMotion={profile.performanceMode} />
       {geniusLesson && !showPerkLegend && <aside className="pointer-events-none fixed inset-x-3 bottom-[max(14px,env(safe-area-inset-bottom))] z-30 mx-auto max-w-sm rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5">
         {geniusLesson}
       </aside>}

@@ -72,9 +72,10 @@
 }
 
 .lab-mark {
-  min-width: 1.4rem;
-  text-align: center;
-  font-family: var(--font-mono);
+  display: grid;
+  width: 1.4rem;
+  flex: none;
+  place-items: center;
 }
 
 .lab-field {

@@ -1,4 +1,4 @@
-import { clampDifficulty, MECHANIC_IDS, TOWER_MECHANICS, shieldDepth, STANDARD_SUPPLIES, supplyDepth, supplyInterval,
+import { clampDifficulty, isDebuffMechanic, MECHANIC_IDS, MECHANIC_TRIGGER, TOWER_MECHANICS, shieldDepth, STANDARD_SUPPLIES, supplyDepth, supplyInterval,
   type GeniusDrill, type MechanicBand, type MechanicGeometry, type StructureFixture, type TowerMechanic } from './TowerMechanics';
 import { isSpecialMode, getTowerDifficulty, getStageConfig, RUN_PERKS, TWO_PI } from '../config';
 import { BOSS_ARMOR, NEEDLE_SAFE_RATIO, getDistortionRule } from './SpecialRules';
@@ -51,6 +51,8 @@ export class TowerGenerator {
   private readonly mechanicsRng: () => number;
   private previousMechanic?: TowerMechanic;
   private nextMechanic = 7;
+  private nextDebuff: number;
+  private nextOtherMechanic = 7;
   private readonly baseProfile: ReturnType<typeof getTowerDifficulty>;
   private readonly dailyCliff = getTowerDifficulty(76, false, true);
   private readonly perkDepths: number[];
@@ -76,6 +78,7 @@ export class TowerGenerator {
     this.difficulty = mode === 'daily' ? 25 : clampDifficulty(difficulty, genius);
     this.baseProfile = getTowerDifficulty(this.difficulty, genius, mode === 'daily');
     const tier = this.baseProfile.tierIndex;
+    this.nextDebuff = [15, 12, 10, 9, 8, 7, 7][tier - 1];
     const intervalScale = [1.18, 1.11, 1.05, 1, .94, .86, .77][tier - 1];
     this.perkDepths = [12, 28, 47, 70, 97, 128, 162].map(depth => Math.round(depth * intervalScale));
     this.perkInterval = Math.round(37 * intervalScale);
@@ -122,26 +125,51 @@ export class TowerGenerator {
     };
     if (near(shieldAt, 68) || (!this.genius && near(supplyAt, supplyInterval(tier))) ||
       (this.genius && this.isScheduledPerk(slab.index, 3))) return;
-    const pool = MECHANIC_IDS.filter(id => id !== this.previousMechanic && !this.disabledMechanics.includes(id) &&
-      tier >= TOWER_MECHANICS[id].minimumTier);
+    const available = MECHANIC_IDS.filter(id => {
+      if (id === this.previousMechanic || this.disabledMechanics.includes(id) || tier < TOWER_MECHANICS[id].minimumTier) return false;
+      if (id === 'spikes' && !slab.segments.some(part => part.type === 'hazard')) return false;
+      return slab.index >= (isDebuffMechanic(id) ? this.nextDebuff : this.nextOtherMechanic);
+    });
+    if (!available.length) return;
+    // Serve whichever group has been waiting longer so the other group keeps its own cadence.
+    const debuffFirst = this.nextDebuff <= this.nextOtherMechanic;
+    const preferred = available.filter(id => isDebuffMechanic(id) === debuffFirst);
+    const pool = preferred.length ? preferred : available;
     if (tier >= 6) pool.push(...pool.filter(id => TOWER_MECHANICS[id].minimumTier > 1));
     const random = this.mechanicsRng;
     const id = pool[Math.floor(random() * pool.length)];
-    if (id === 'spikes' && !slab.segments.some(part => part.type === 'hazard')) return;
     const band = this.makeMechanicBand(slab, id, this.mechanicGeometry);
     if (!band) return;
     const direction = id !== 'spikes' && random() < .5 ? -1 : 1;
-    slab.mechanic = { id, direction, band: id === 'timedGate' ? undefined : band };
+    const trigger = MECHANIC_TRIGGER[id];
+    const usesBand = trigger === 'contact' || (trigger === 'target' && !this.autoCollectBenefits) ||
+      (trigger === 'breach' && this.usesLocalDebuff(slab.index));
+    slab.mechanic = { id, direction, band: usesBand ? band : undefined };
     if (id === 'timedGate') {
       // The deadline is the challenge. Every approach angle is open until the gate closes.
       slab.segments = [{ start: 0, end: TWO_PI, type: 'safe' }];
       slab.breatheAmp = 0;
     }
     this.previousMechanic = id;
-    this.nextMechanic = slab.index + Math.max(5, Math.round((9 + random() * 8) / this.mechanicSpacing));
+    const debuff = isDebuffMechanic(id);
+    const interval = debuff ? [39, 32, 26, 16, 11, 8, 5][tier - 1] + random() * 4 : 20 + random() * 7;
+    const next = slab.index + Math.max(5, Math.round(interval / this.mechanicSpacing));
+    if (debuff) this.nextDebuff = next;
+    else this.nextOtherMechanic = next;
+    const recovery = tier === 7 ? 4 : tier === 6 ? 5 : 6;
+    this.nextMechanic = slab.index + Math.max(4, Math.round(recovery / this.mechanicSpacing));
   }
 
-  private makeMechanicBand(slab: Slab, id: TowerMechanic, geometry: MechanicGeometry): MechanicBand | undefined {
+  private get autoCollectBenefits() {
+    return !this.genius && this.baseProfile.tierIndex === 1;
+  }
+
+  private usesLocalDebuff(index: number): boolean {
+    const wholeLayerChance = [.10, .16, .28, .58, .72, .85, .92][this.baseProfile.tierIndex - 1];
+    return createPRNG(hashString(`debuff-trigger:${this.seed}:${index}`))() >= wholeLayerChance;
+  }
+
+  private makeMechanicBand(slab: Slab, id: TowerMechanic | 'pickup', geometry: MechanicGeometry): MechanicBand | undefined {
     let segment = -1;
     let available = .78;
     slab.segments.forEach((part, index) => {
@@ -169,7 +197,7 @@ export class TowerGenerator {
 
   public trainingSlab(index: number, lesson: GeniusDrill | TowerMechanic | StructureFixture | 'shield' | 'supply' | 'armor' | 'star' | 'gate' | 'gear',
     geometry?: MechanicGeometry): Slab {
-    if (lesson === 'choice') return this.buildPerkSlab(index, 0);
+    if (lesson === 'choice') return this.buildPerkSlab(index, -TWO_PI * .13);
     const slab = this.makeSafeSlab(index);
     if (lesson === 'shield') slab.shieldPickup = 'charge';
     else if (lesson === 'supply') slab.supplyPerk = 'overclock';
@@ -182,16 +210,21 @@ export class TowerGenerator {
     } else if (lesson === 'armor' || lesson === 'star' || lesson === 'gate' || lesson === 'gear') {
       slab.segments[0].type = lesson;
       if (lesson === 'armor') slab.segments[0].hp = 2;
-    } else if (geometry && lesson !== 'timedGate') {
+    } else if (MECHANIC_TRIGGER[lesson] === 'target' || (geometry && MECHANIC_TRIGGER[lesson] === 'contact')) {
       const visibleArc = Math.PI * 1.025;
       slab.segments = [{ start: 0, end: visibleArc, type: 'safe' }, { start: visibleArc, end: TWO_PI, type: 'safe' }];
-      const band = this.makeMechanicBand(slab, lesson, geometry);
+      const band = this.makeMechanicBand(slab, lesson, geometry ?? { placement: 'center', widthScale: 1 });
       slab.mechanic = { id: lesson, direction: 1, band };
       slab.angle = normalizeAngle(-visibleArc / 2);
       slab.baseSpeed = slab.currentVel = 0;
     } else if (lesson === 'spikes') {
       slab.segments = [{ start: 0, end: Math.PI * 1.5, type: 'safe' }, { start: Math.PI * 1.5, end: TWO_PI, type: 'spikes' }];
     } else slab.mechanic = { id: lesson, direction: 1 };
+    if (geometry && (slab.shieldPickup || slab.supplyPerk)) {
+      slab.pickupBand = this.makeMechanicBand(slab, 'pickup', geometry);
+      slab.angle = Math.PI;
+      slab.baseSpeed = slab.currentVel = 0;
+    }
     return slab;
   }
 
@@ -226,12 +259,14 @@ export class TowerGenerator {
     const shieldInterval = shieldDepth(tier);
     if (i + 1 >= shieldInterval && (i + 1 - shieldInterval) % 68 === 0) {
       const speed = this.runwaySpeedScale * Math.sign(this.runwayDrift);
-      return {
-        index: i, angle: 0, baseSpeed: speed, currentVel: speed,
+      const slab: Slab = {
+        index: i, angle: Math.PI, baseSpeed: speed, currentVel: speed,
         modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0,
         shieldPickup: Math.floor((i + 1 - shieldInterval) / 68) % 2 === 0 ? 'charge' : 'timed',
         segments: [{ start: 0, end: TWO_PI, type: 'safe' }],
       };
+      if (!this.autoCollectBenefits) slab.pickupBand = this.makeMechanicBand(slab, 'pickup', this.mechanicGeometry);
+      return slab;
     }
 
     // 无尽模式强化里程碑层：直接生成三等分 1 / 2 / 3 独立样式强化层，不打断游戏进程！
@@ -241,7 +276,9 @@ export class TowerGenerator {
     const supply = i + 1 - supplyDepth(tier);
     const interval = supplyInterval(tier);
     if (this.mode !== 'daily' && !this.genius && supply >= 0 && supply % interval === 0) {
-      return { ...this.makeSafeSlab(i), supplyPerk: STANDARD_SUPPLIES[(supply / interval) % STANDARD_SUPPLIES.length] };
+      const slab = { ...this.makeSafeSlab(i), angle: Math.PI,
+        supplyPerk: STANDARD_SUPPLIES[(supply / interval) % STANDARD_SUPPLIES.length] };
+      return { ...slab, pickupBand: this.autoCollectBenefits ? undefined : this.makeMechanicBand(slab, 'pickup', this.mechanicGeometry) };
     }
 
     const diff = this.layoutProfile;
@@ -327,13 +364,14 @@ export class TowerGenerator {
   }
 
   private buildPerkSlab(index: number, angle: number): Slab {
-    const third = TWO_PI / 3;
+    const third = TWO_PI * .26;
     return {
       index, angle, baseSpeed: 0.82, currentVel: 0.82, modType: 'steady', modPhase: 0, breatheAmp: 0, breatheSpeed: 0,
       segments: [
         { start: 0, end: third, type: 'perk_1' },
         { start: third, end: third * 2, type: 'perk_2' },
-        { start: third * 2, end: TWO_PI, type: 'perk_3' },
+        { start: third * 2, end: third * 3, type: 'perk_3' },
+        { start: third * 3, end: TWO_PI, type: 'safe' },
       ],
       waveTag: '破层强化 · 长按刺破 1 / 2 / 3',
     };
@@ -815,12 +853,14 @@ function echoSegments(segments: SlabSegment[], center: number): SlabSegment[] {
 }
 
 export function getEffectiveSegments(slab: Slab, elapsed: number): SlabSegment[] {
-  if (slab.echoAngle !== undefined) {
-    return echoSegments(slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments, slab.echoAngle);
-  }
+  const segments = getSegmentsWithMechanicBand(slab, elapsed);
+  return slab.echoAngle === undefined ? segments : echoSegments(segments, slab.echoAngle);
+}
+
+function getSegmentsWithMechanicBand(slab: Slab, elapsed: number): SlabSegment[] {
   const tile = slab.mechanic;
-  const band = tile?.band;
-  if (!tile || !band) return slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments;
+  const band = tile?.band ?? slab.pickupBand;
+  if (!band) return slab.breatheAmp > 0 ? getBreathingSegments(slab, elapsed) : slab.segments;
   const time = slab.breatheAmp > 0 || band.drift || band.pulse ? elapsed : 0;
   const cached = mechanicFrames.get(slab);
   if (cached?.time === time && cached.band === band && cached.source === slab.segments) return cached.result;
@@ -836,7 +876,7 @@ export function getEffectiveSegments(slab: Slab, elapsed: number): SlabSegment[]
   const result: SlabSegment[] = [
     ...segments.slice(0, band.segment),
     { ...source, end: start },
-    { ...source, start, end, type: tile.id === 'spikes' ? 'spikes' : 'safe', mechanic: true },
+    { ...source, start, end, type: tile?.id === 'spikes' ? 'spikes' : 'safe', mechanic: true },
     { ...source, start: end },
     ...segments.slice(band.segment + 1),
   ];

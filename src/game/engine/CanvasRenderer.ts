@@ -1,4 +1,5 @@
-import { TOWER_MECHANICS } from './TowerMechanics';
+import { paintMechanicIcon } from './MechanicIcons';
+import { isDebuffMechanic } from './TowerMechanics';
 import { DEFAULT_THEME, HALF_PI, RUN_PERKS, isSpecialMode, PHYSICS, RESONANCE_COLORS, resolveThemePalette, TWO_PI } from '../config';
 import { eventSlab, type HazardShift, type TowerEventId } from './TowerEvents';
 import type {
@@ -500,12 +501,7 @@ export class CanvasRenderer {
           ctx.fillRect(left, y, halfW * 2, PHYSICS.SLAB_HEIGHT);
           ctx.strokeStyle = bgColor;
           ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(cx - 5, y + 4);
-          ctx.lineTo(cx + 5, y + PHYSICS.SLAB_HEIGHT - 4);
-          ctx.moveTo(cx + 5, y + 4);
-          ctx.lineTo(cx - 5, y + PHYSICS.SLAB_HEIGHT - 4);
-          ctx.stroke();
+          paintMechanicIcon(ctx, 'sealedGate', cx, y + PHYSICS.SLAB_HEIGHT / 2, 15, bgColor);
         }
       }
     }
@@ -1102,6 +1098,8 @@ export class CanvasRenderer {
     const h = PHYSICS.SLAB_HEIGHT + (slab.core === 'head' ? PHYSICS.SLAB_PITCH * 2 : 0);
     const { fg: fgColor, bg: bgColor, hazard: hazardColor, hazardBg } = palette;
     const safeColor = slab.index % 2 === 0 ? palette.slab : palette.slabAlt;
+    const debuff = slab.mechanic !== undefined && isDebuffMechanic(slab.mechanic.id);
+    const markerColor = debuff ? hazardColor : fgColor;
     const segments: SlabSegment[] = details.corePhase === 'counter'
       ? [{ start: 0, end: TWO_PI, type: 'hazard' }]
       : getEffectiveSegments(slab, elapsed);
@@ -1132,7 +1130,7 @@ export class CanvasRenderer {
         const segmentSafeColor = seg.color ? RESONANCE_COLORS[seg.color] : safeColor;
         if (details.distant) {
           ctx.fillStyle = seg.type === 'hazard' || seg.type === 'spikes' ? hazardColor
-            : seg.mechanic ? fgColor : seg.type === 'safe' ? segmentSafeColor : fgColor;
+            : seg.mechanic ? markerColor : seg.type === 'safe' ? segmentSafeColor : fgColor;
           ctx.fillRect(x0, y, segW + 0.5, h);
           continue;
         }
@@ -1153,18 +1151,14 @@ export class CanvasRenderer {
               ctx.fillRect(cx + halfW * Math.sin(center) - 2, y + 3, 4, h - 6);
             }
           }
-          if (seg.mechanic && slab.mechanic) {
-            const key = slab.mechanic.id;
-            const mark = key === 'conveyor' && slab.mechanic.direction < 0 ? '←' : TOWER_MECHANICS[key].mark;
-            ctx.fillStyle = fgColor;
+          if (seg.mechanic) {
+            const key = slab.mechanic?.id ?? (slab.shieldPickup === 'timed' ? 'timedShield' : slab.shieldPickup ? 'shield' : 'supply');
+            ctx.fillStyle = markerColor;
             ctx.fillRect(x0, y + 1, segW, h - 2);
             const center = (s0 + s1) * .5;
             if (center >= c0 && center <= c1 && segW >= 9) {
-              ctx.fillStyle = bgColor;
-              ctx.font = 'bold 13px system-ui, sans-serif';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(mark, cx + halfW * Math.sin(center), y + h / 2, segW - 2);
+              paintMechanicIcon(ctx, key, cx + halfW * Math.sin(center), y + h / 2,
+                Math.min(15, segW - 2), bgColor, key === 'conveyor' && slab.mechanic?.direction === -1);
             }
           }
         } else if (seg.type === 'armor') {
@@ -1372,21 +1366,28 @@ export class CanvasRenderer {
     ctx.lineWidth = isTopActive ? 2 : 1.4;
     ctx.strokeRect(cx - halfW, y, halfW * 2, h);
 
-    if (slab.shieldPickup || slab.supplyPerk || (slab.mechanic && !slab.mechanic.band)) {
-      const definition = slab.mechanic ? TOWER_MECHANICS[slab.mechanic.id] : undefined;
-      const name = slab.supplyPerk ? RUN_PERKS.find(({ id }) => id === slab.supplyPerk)?.name
-        : definition?.name;
+    const mandatory = debuff && !slab.mechanic?.band;
+    if (mandatory) {
+      ctx.fillStyle = hazardColor;
+      ctx.fillRect(cx - halfW, y + 1, halfW * 2, 2);
+    }
+    if ((!slab.pickupBand && (slab.shieldPickup || slab.supplyPerk)) || (slab.mechanic && !slab.mechanic.band)) {
+      const icon = slab.mechanic?.id ?? (slab.shieldPickup === 'timed' ? 'timedShield' : slab.shieldPickup ? 'shield' : 'supply');
+      const supplyName = isTopActive && slab.supplyPerk ? RUN_PERKS.find(({ id }) => id === slab.supplyPerk)?.name : undefined;
       ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `bold ${isTopActive && name ? 11 : 13}px system-ui, sans-serif`;
-      const mark = slab.mechanic?.id === 'conveyor' && slab.mechanic.direction < 0 ? '←' : definition?.mark ?? (slab.shieldPickup ? '◈' : '✚');
-      const text = name && isTopActive ? mark + ' ' + name : mark;
-      const width = Math.min(halfW * 1.9, ctx.measureText(text).width + 14);
-      ctx.fillStyle = fgColor;
-      ctx.fillRect(cx - width / 2, y + 1, width, h - 2);
-      ctx.fillStyle = bgColor;
-      ctx.fillText(text, cx, y + h / 2, width - 6);
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      const width = Math.min(halfW * 1.9, supplyName ? ctx.measureText(supplyName).width + 31 : 25);
+      const left = cx - width / 2;
+      ctx.fillStyle = markerColor;
+      ctx.fillRect(left, y + 1, width, h - 2);
+      paintMechanicIcon(ctx, icon, supplyName ? left + 12 : cx, y + h / 2, Math.min(15, width - 2), bgColor,
+        icon === 'conveyor' && slab.mechanic?.direction === -1);
+      if (supplyName) {
+        ctx.fillStyle = bgColor;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(supplyName, left + 23, y + h / 2, Math.max(1, width - 27));
+      }
       ctx.restore();
     }
     if (details.distant) return;

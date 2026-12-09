@@ -17,16 +17,25 @@ export const TOWER_MECHANICS = {
   invert: { name: '天地反转', mark: '↕', seconds: 3.5, minimumTier: 1, cue: '球来到塔下方，继续朝塔破层' },
   tilt: { name: '塔身倾斜', mark: '╱', seconds: 3.2, minimumTier: 1, cue: '塔向一侧倾斜，落点仍以准星为准' },
   ricochet: { name: '横冲直撞', mark: '↔', seconds: 3.8, minimumTier: 1, cue: '球左右来回冲撞，等它对准缺口再砸' },
-  stasis: { name: '停住塔环', mark: '⊥', seconds: 2.8, minimumTier: 6, cue: '塔环冻结，球仍可正常下砸' },
+  stasis: { name: '停住塔环', mark: '⊥', seconds: 2.8, minimumTier: 6, cue: '命中暂停标记，塔环冻结，球仍可正常下砸。' },
   surge: { name: '超频摆动', mark: '»', seconds: 3.3, minimumTier: 7, cue: '塔环提速并向相反方向旋转' },
-  spikeBloom: { name: '全变成刺', mark: '▲', seconds: 4.5, minimumTier: 6, cue: '砸中三角块，红斜纹全部长刺。等安全块转到球下再砸。' },
-  swap: { name: '出人意料', mark: '⇄', seconds: 4, minimumTier: 6, cue: '砸中换位块，安全区与红斜纹互换。认准换位后的安全块。' },
-  blink: { name: '秒速瞬移', mark: '↯', seconds: 4.2, minimumTier: 7, cue: '砸中闪电块后，每次下砸都会瞬移。轻点观察下一层的落点。' },
-  echo: { name: '回声落点', mark: '◌', seconds: 2.2, minimumTier: 6, cue: '砸中圆环标记。上一击会在下一层留下红色影子，等它转开再砸。' },
-  spring: { name: '弹射板', mark: '⇈', seconds: 0, minimumTier: 7, cue: '砸中双箭头会弹出屏幕。等顶部准星收紧，再按一下穿透两层。' },
+  spikeBloom: { name: '全变成刺', mark: '▲', seconds: 4.5, minimumTier: 6, cue: '破层后，红斜纹全部长刺。等安全块转到球下再砸。' },
+  swap: { name: '出人意料', mark: '⇄', seconds: 4, minimumTier: 6, cue: '破层后，安全区与红斜纹互换。认准换位后的安全块。' },
+  blink: { name: '秒速瞬移', mark: '↯', seconds: 4.2, minimumTier: 7, cue: '破层后，每次下砸都会瞬移。轻点观察下一层的落点。' },
+  echo: { name: '回声落点', mark: '◌', seconds: 2.2, minimumTier: 6, cue: '破层会在下一层留下红色影子，等它转开再砸。' },
+  spring: { name: '弹射板', mark: '⇈', seconds: 0, minimumTier: 7, cue: '砸中弹簧标记会弹出屏幕。等顶部准星收紧，再按一下穿透两层。' },
   timedGate: { name: '定时门', mark: '◷', seconds: 3, minimumTier: 7, cue: '轮到定时门时开始倒计时。超时封死，得消耗一面护盾才能强穿。' },
 } as const;
 export type TowerMechanic = keyof typeof TOWER_MECHANICS;
+export const MECHANIC_TRIGGER = {
+  conveyor: 'breach', spikes: 'contact', slow: 'target', invert: 'breach', tilt: 'breach',
+  ricochet: 'breach', stasis: 'target', surge: 'breach', spikeBloom: 'breach', swap: 'breach',
+  blink: 'breach', echo: 'breach', spring: 'target', timedGate: 'arrival',
+} as const satisfies Record<TowerMechanic, 'breach' | 'contact' | 'target' | 'arrival'>;
+
+export function isDebuffMechanic(id: TowerMechanic): boolean {
+  return MECHANIC_TRIGGER[id] === 'breach' || MECHANIC_TRIGGER[id] === 'arrival';
+}
 export const MECHANIC_IDS = Object.keys(TOWER_MECHANICS) as TowerMechanic[];
 export const STRUCTURE_FIXTURES = {
   offset: { name: '错位断层', mark: '◧', cue: '相邻缺口错开，逐层等转正' },
@@ -58,6 +67,7 @@ export interface StatusDuration {
   id: string;
   name: string;
   mark: string;
+  direction?: -1 | 1;
   seconds?: number;
   layers?: number;
   hits?: number;

@@ -18,6 +18,7 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
         const appSource = await fetch('/src/App.tsx').then(res => res.text());
         const module = appSource.match(/from ["']([^"']*\/GameEngine\.ts[^"']*)["']/)[1];
         const { GameEngine } = await import(module);
+        const { getEffectiveSegments } = await import('/src/game/engine/TowerGenerator.ts');
         let engine;
         const render = GameEngine.prototype.render;
         GameEngine.prototype.render = function () { engine = this; return render.call(this); };
@@ -96,6 +97,58 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
             engine.shieldCharges === (shield === 'charge' ? 1 : 0) && engine.timedShieldRemaining === 0, shield + ': strong passage spends one shield');
         }
         if (innerWidth > 320) {
+          const geometry = { placement: 'center', widthScale: 1 };
+          const aimOutsideMarker = () => { engine.slabs[0].angle = 0; };
+          engine.startSandbox({ ...cfg, fixture: 'conveyor', geometry });
+          aimOutsideMarker();
+          hit();
+          check(engine.depth === 1 && engine.activeMechanics.has('conveyor'), 'breach activates a negative mechanic away from its icon');
+          engine.startSandbox({ ...cfg, fixture: 'conveyor', geometry });
+          engine.shatterExtraLayers(1);
+          check(engine.depth === 1 && engine.activeMechanics.has('conveyor'), 'bonus shatter also activates negative mechanics');
+          engine.startSandbox({ ...cfg, difficulty: 52, geometry });
+          const debuffs = Array.from({ length: 900 }, () => engine.generator.nextSlab()).filter(slab => slab.mechanic?.id === 'conveyor');
+          const localDebuff = debuffs.find(slab => slab.mechanic.band);
+          check(localDebuff && debuffs.some(slab => !slab.mechanic.band), 'both debuff triggers generate at Lv.3');
+          for (const strikesMarker of [false, true]) {
+            engine.startSandbox({ ...cfg, difficulty: 52, geometry });
+            const slab = { ...localDebuff, index: 0, baseSpeed: 0, currentVel: 0, breatheAmp: 0 };
+            const target = getEffectiveSegments(slab, 0).find(segment => segment.type === 'safe' && !!segment.mechanic === strikesMarker);
+            slab.angle = engine.orbAngle - (target.start + target.end) / 2;
+            engine.slabs[0] = slab;
+            hit();
+            check(engine.depth === 1 && engine.activeMechanics.has('conveyor') === strikesMarker,
+              'local debuff triggers only on contact with the marked zone');
+          }
+          for (const fixture of ['slow', 'stasis', 'spring', 'shield', 'supply']) {
+            engine.startSandbox({ ...cfg, fixture, geometry });
+            aimOutsideMarker();
+            hit();
+            check(engine.depth === 1 && !engine.activeMechanics.has(fixture) && !engine.springFlight &&
+              !engine.shieldCharges && engine.activePerks.length === 0, fixture + ': missing the marker skips the benefit');
+          }
+          engine.startSandbox({ ...cfg, difficulty: 10 });
+          const easyLayers = Array.from({ length: 200 }, () => engine.generator.nextSlab());
+          for (const predicate of [slab => slab.mechanic?.id === 'slow', slab => slab.supplyPerk, slab => slab.shieldPickup]) {
+            engine.startSandbox({ ...cfg, difficulty: 10 });
+            const layer = easyLayers.find(predicate);
+            check(layer, 'generated an automatic benefit on Lv.1');
+            const safe = layer.segments.find(segment => segment.type === 'safe');
+            engine.slabs[0] = { ...layer, index: 0, angle: .25 - (safe.start + safe.end) * .5 };
+            hit();
+            check(layer.shieldPickup ? (engine.shieldCharges > 0 || engine.timedShieldRemaining > 0) && engine.depth === 0
+              : layer.supplyPerk ? engine.activePerks.includes(layer.supplyPerk)
+              : engine.activeMechanics.has('slow'), 'Lv.1 grants the benefit away from its icon');
+          }
+          engine.startSandbox({ ...cfg, fixture: 'shield', geometry });
+          hit();
+          check(engine.shieldCharges === 1 && engine.depth === 0, 'shield target still grants protection on the first strike');
+          hit();
+          check(engine.depth === 1, 'second strike breaks the shield layer');
+          engine.startSandbox({ ...cfg, fixture: 'choice', geometry });
+          aimOutsideMarker();
+          hit();
+          check(engine.depth === 1 && engine.activePerks.length === 0, 'blank sector skips the choice reward');
           for (const [id, seconds] of [['conveyor', 2.4], ['slow', 4], ['invert', 3.5], ['tilt', 3.2], ['ricochet', 3.8], ['stasis', 2.8], ['surge', 3.3]]) {
             engine.startSandbox({ ...cfg, fixture: id });
             hit();
@@ -272,6 +325,12 @@ const { chromium } = require(process.env.BREACH_PLAYWRIGHT ?? 'playwright-core')
       await rightHud.getByText('护盾', { exact: true }).waitFor();
       await legacyHud.getByText('连击×3', { exact: true }).waitFor();
       await page.evaluate(() => window.applyHudTestState('perks'));
+      await rightHud.getByText('挡一次撞击', { exact: true }).waitFor();
+      await rightHud.getByRole('button', { name: '护盾', exact: true }).waitFor();
+      assert.equal(await rightHud.getByText('护盾', { exact: true }).count(), 0);
+      assert.equal(await rightHud.locator('.skill-hud-detail').count(), 1);
+      await rightHud.getByRole('button', { name: '护盾', exact: true }).click();
+      await rightHud.getByText('护盾', { exact: true }).waitFor();
       await rightHud.getByText('挡一次撞击', { exact: true }).waitFor();
       await legacyHud.getByTitle('连破更快进入超神 · 本局', { exact: true }).waitFor();
       assert.equal(await legacyHud.getByTitle('挡一次撞击 · 1 次', { exact: true }).count(), 0);

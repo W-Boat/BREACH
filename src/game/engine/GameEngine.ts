@@ -1,4 +1,4 @@
-import { clampDifficulty, GENIUS_DRILLS, GENIUS_DRILL_LAYERS, GENIUS_MAX, LEVEL_SIX, SPRING_APEX_WINDOW, STRUCTURE_FIXTURES, TOWER_MECHANICS,
+import { clampDifficulty, GENIUS_DRILLS, GENIUS_DRILL_LAYERS, GENIUS_MAX, LEVEL_SIX, MECHANIC_TRIGGER, SPRING_APEX_WINDOW, STRUCTURE_FIXTURES, TOWER_MECHANICS,
   type ActiveMechanic, type MechanicGeometry, type MechanicTile, type StatusDuration, type StructureFixture, type TowerMechanic } from './TowerMechanics';
 import { GAMEPLAY_RULESET } from '../services/GameplayContract';
 import { SoundEngine } from '../audio/SoundEngine';
@@ -721,7 +721,10 @@ export class GameEngine {
       const fixture = sandbox.fixture;
       this.slabs[0] = this.generator.trainingSlab(0, fixture === 'timedShield' || fixture === 'fever' ? 'shield' : fixture, sandbox.geometry);
       if (fixture === 'timedShield') this.slabs[0].shieldPickup = 'timed';
-      if (fixture === 'fever') this.slabs[0].shieldPickup = undefined;
+      if (fixture === 'fever') {
+        this.slabs[0].shieldPickup = undefined;
+        this.slabs[0].pickupBand = undefined;
+      }
       if (fixture === 'offset' || fixture === 'scissors' || fixture === 'breathing') {
         for (let index = 1; index < 6; index++) this.slabs[index] = this.generator.trainingSlab(index, fixture);
       }
@@ -1227,8 +1230,8 @@ export class GameEngine {
 
   private getStatuses(): StatusDuration[] {
     const list: StatusDuration[] = [];
-    const add = (id: string, name: string, mark: string, seconds: number, total = seconds) => {
-      if (seconds > 0) list.push({ id, name, mark, seconds, fraction: seconds / total });
+    const add = (id: string, name: string, mark: string, seconds: number, total = seconds, direction?: -1 | 1) => {
+      if (seconds > 0) list.push({ id, name, mark, seconds, fraction: seconds / total, direction });
     };
     if (this.isOverdrive) list.push({ id: 'fever', name: '超神', mark: 'ϟ', seconds: this.overdriveTimer,
       layers: this.overdriveLayersRemaining, fraction: Math.min(this.overdriveLayersRemaining / this.overdriveLayerLimit, this.overdriveTimer / this.overdriveDuration) });
@@ -1248,7 +1251,7 @@ export class GameEngine {
     for (const [id, effect] of this.activeMechanics) {
       if (id === 'echo' && this.echoShadow?.index !== this.activeIndex) continue;
       const { name, mark } = TOWER_MECHANICS[id];
-      add(id, name, id === 'conveyor' && effect.direction < 0 ? '←' : mark, effect.remaining, effect.duration);
+      add(id, name, mark, effect.remaining, effect.duration, effect.direction);
     }
     add('timedShield', '限时护盾', '◈', this.timedShieldRemaining, TIMED_SHIELD_SECONDS);
     add('invulnerable', '伤害免疫', '◇', this.invulnTimer, 3);
@@ -1277,7 +1280,8 @@ export class GameEngine {
     if (this.mode === 'freeze' || this.trialRule === 'freeze') {
       list.push({ id: 'timeRate', name: '时停规则', mark: 'Ⅱ', lasting: this.isHolding ? '松手减速' : '按下恢复' });
     }
-    if (this.gearCount) list.push({ id: 'rotation', name: '齿轮旋向', mark: this.globalDir < 0 ? '↶' : '↷', lasting: '持续至再换向' });
+    if (this.gearCount) list.push({ id: 'rotation', name: '齿轮旋向', mark: this.globalDir < 0 ? '↶' : '↷',
+      direction: this.globalDir < 0 ? -1 : 1, lasting: '持续至再换向' });
     if (this.shieldCharges) list.push({ id: 'shield', name: '护盾', mark: '⬡', hits: this.shieldCharges });
     for (const id of this.activePerks) {
       const perk = RUN_PERKS.find(item => item.id === id);
@@ -1499,7 +1503,7 @@ export class GameEngine {
       if (!slab || slab.shieldPickup || slab.mechanic?.id === 'timedGate' ||
         (this.isPerkSlab(slab) && !this.deferChoice(slab) && !throughPerks) ||
         (!throughPerks && this.eventControlsBreach)) break;
-      this.claimSupply(slab);
+      if (!slab.pickupBand) this.claimSupply(slab);
       this.advanceDepth();
       this.lastBreachAt = this.elapsed;
       this.score += this.applyScoreMult(15);
@@ -1509,6 +1513,11 @@ export class GameEngine {
       this.ensureSlabsAhead();
       this.consumeOverdriveLayer();
       this.observeBlitzDepth();
+      const mechanic = slab.mechanic;
+      if (mechanic) {
+        const trigger = MECHANIC_TRIGGER[mechanic.id];
+        if ((trigger === 'breach' || trigger === 'target') && !mechanic.band) this.beginMechanic(mechanic);
+      }
       this.onEventLayerBroken(false);
       if (this.mode === 'daily' && this.depth >= DAILY_CLEAR_DEPTH) {
         this.finishRunAsGameOver();
@@ -1535,6 +1544,7 @@ export class GameEngine {
         this.triggerStageClear();
         break;
       }
+      if (this.echoShadow?.index === this.activeIndex) break;
     }
   }
 
@@ -1808,7 +1818,7 @@ export class GameEngine {
   }
 
   private smashActiveSlab(slab: Slab, hitType: SegmentType, isCrit: boolean, tap = false, armorHp?: number, hitMechanic = false): void {
-    this.claimSupply(slab);
+    if (!slab.pickupBand || hitMechanic) this.claimSupply(slab);
     const eventAtImpact = this.towerEvent?.id;
     let bonusCharge = 0;
     this.advanceDepth();
@@ -1896,7 +1906,7 @@ export class GameEngine {
       bonusCharge += 0.2;
     }
 
-    if (slab.waveTag) {
+    if (slab.waveTag && (!this.isPerkSlab(slab) || hitType.startsWith('perk_'))) {
       this.waveBanner = slab.waveTag;
       this.waveBannerTimer = 2.4;
     }
@@ -1969,7 +1979,12 @@ export class GameEngine {
     this.ensureSlabsAhead();
     this.consumeOverdriveLayer();
     this.observeBlitzDepth();
-    if (slab.mechanic && hitType === 'safe' && (hitMechanic || !slab.mechanic.band)) this.beginMechanic(slab.mechanic);
+    if (slab.mechanic) {
+      const trigger = MECHANIC_TRIGGER[slab.mechanic.id];
+      if ((trigger === 'breach' || trigger === 'target') && (!slab.mechanic.band || (hitType === 'safe' && hitMechanic))) {
+        this.beginMechanic(slab.mechanic);
+      }
+    }
     if (this.geniusTraining && this.activeIndex >= GENIUS_DRILLS.length * GENIUS_DRILL_LAYERS) {
       this.store.completeGeniusTraining();
       this.startRun('endless');
@@ -2580,6 +2595,7 @@ export class GameEngine {
   private openShieldPickup(slab: Slab): void {
     const pickup = slab.shieldPickup;
     slab.shieldPickup = undefined;
+    slab.pickupBand = undefined;
     const full = this.shieldCharges >= MAX_SHIELD_CHARGES;
     if (pickup === 'timed') this.timedShieldRemaining = TIMED_SHIELD_SECONDS;
     else if (!full) this.shieldCharges += 1;
@@ -3098,7 +3114,7 @@ export class GameEngine {
           isSpecialMode(this.mode) ? 0 : this.tutorialStep !== 'OFF' ? 0.05 : this.towerDifficulty.edgeForgiveness, this.orbAngle
         );
 
-        if (activeSlab.shieldPickup) {
+        if (activeSlab.shieldPickup && (!activeSlab.pickupBand || hitSeg.mechanic)) {
           this.openShieldPickup(activeSlab);
           return;
         }
@@ -3145,7 +3161,7 @@ export class GameEngine {
         }
 
         // 无尽模式三等分「强化层」：支持自动无感直穿领取 / 手动长按 0.22s 刺破 1/2/3 分区，全程绝不暂停游戏！
-        if (onPerkSlab) {
+        if (onPerkSlab && hitSeg.type !== 'safe') {
           this.orbY = surfaceWorldY - PHYSICS.ORB_RADIUS;
           const slotIdx =
             hitSeg.type === 'perk_1' ? 0 : hitSeg.type === 'perk_2' ? 1 : 2;

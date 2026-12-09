@@ -4,13 +4,13 @@ import { TowerGenerator, getEffectiveSegments, resolveImpactSegment } from '../s
 import { ACHIEVEMENTS, getDifficultyProfile, getTowerDifficulty, TWO_PI } from '../src/game/config';
 import { beatLength, getRhythmPhrase, PHRASE_BEATS } from '../src/game/engine/SpecialRules';
 import { eventSlab } from '../src/game/engine/TowerEvents';
-import { supplyInterval } from '../src/game/engine/TowerMechanics';
+import { isDebuffMechanic, MECHANIC_TRIGGER, supplyInterval } from '../src/game/engine/TowerMechanics';
 import { drawUnowned, OWNABLE_CARDS, PACK_COST } from '../src/game/services/EquipmentPacks';
 import { ProgressionStore } from '../src/game/services/ProgressionStore';
 import { LocalBackendAdapter } from '../src/game/services/BackendService';
 import type { PlatformBridge } from '../src/game/types';
 
-const generate = (difficulty: number, genius: boolean, seed = 297, mode: 'endless' | 'daily' = 'endless', count = 400) => {
+const generate = (difficulty: number, genius: boolean, seed = 297, mode: 'endless' | 'daily' | 'stage' | 'blitz' = 'endless', count = 400) => {
   const generator = new TowerGenerator(seed, mode, 1, false, difficulty, false, genius);
   return Array.from({ length: count }, () => generator.nextSlab());
 };
@@ -25,13 +25,39 @@ test('ordinary difficulty reserves a hazard-only opening and schedules the first
       assert.ok(!slabs.some(slab => slab.segments[0].type === 'perk_1'));
       let last = -100;
       for (const slab of slabs) if (slab.mechanic || slab.segments.some(part => part.type === 'spikes')) {
-        assert.ok(slab.index - last >= 9);
+        assert.ok(slab.index - last >= 6);
         last = slab.index;
         assert.ok(!slab.shieldPickup && !slab.supplyPerk);
         assert.ok(slab.segments.some(part => part.type === 'safe'));
       }
     }
   }
+});
+test('both debuff triggers spawn at every tier and higher tiers favor whole-layer debuffs', () => {
+  const levels = [10, 25, 52, 75, 95, 112, 135];
+  const sample = (difficulty: number, mode: 'endless' | 'blitz' | 'stage') => Array.from({ length: 24 }, (_, seed) =>
+    generate(difficulty, difficulty > 100, seed + 19, mode, 700)).flat();
+  for (const mode of ['endless', 'blitz', 'stage'] as const) {
+    const counts = levels.map(difficulty => {
+      const debuffs = sample(difficulty, mode).flatMap(slab => slab.mechanic && isDebuffMechanic(slab.mechanic.id) ? [slab.mechanic] : []);
+      const breach = debuffs.filter(tile => MECHANIC_TRIGGER[tile.id] === 'breach');
+      const local = breach.filter(tile => tile.band).length;
+      assert.ok(local > 0 && local < breach.length);
+      return { total: debuffs.length, wholeLayerShare: 1 - local / breach.length };
+    });
+    for (const [index, count] of counts.entries()) {
+      if (index === 0) continue;
+      assert.ok(count.total > counts[index - 1].total, mode + ': total debuffs by tier');
+      assert.ok(count.wholeLayerShare > counts[index - 1].wholeLayerShare, mode + ': whole-layer share by tier');
+    }
+  }
+  const samples = [sample(10, 'endless'), sample(25, 'endless')];
+  const countSlow = (slabs: typeof samples[number]) => slabs.filter(slab => slab.mechanic?.id === 'slow').length;
+  assert.ok(countSlow(samples[0]) > 0);
+  assert.ok(samples[0].filter(slab => slab.mechanic?.id === 'slow').every(slab => !slab.mechanic?.band));
+  assert.ok(samples[0].filter(slab => slab.shieldPickup || slab.supplyPerk).every(slab => !slab.pickupBand));
+  assert.ok(samples[1].filter(slab => slab.mechanic?.id === 'slow').every(slab => slab.mechanic?.band));
+  assert.ok(samples[1].filter(slab => slab.shieldPickup || slab.supplyPerk).every(slab => slab.pickupBand));
 });
 test('genius levels extend five tiers and gate the legacy and new time mechanics', () => {
   for (const [difficulty, level] of [[100, 5], [101, 6], [120, 6], [121, 7], [140, 7]]) {
@@ -62,6 +88,10 @@ test('echo paints and collides on both sides of the angular seam and never erase
   assert.equal(resolveImpactSegment(slab, 0, 0, .49).type, 'safe');
   const plain = { ...slab, segments: [{ start: 0, end: TWO_PI, type: 'safe' as const }] };
   assert.equal(resolveImpactSegment(eventSlab(plain, undefined, 0, undefined, .1), 0, 0, 6.1).echo, true);
+  const band = { segment: 0, center: .5, width: .15, drift: 0, pulse: 0, speed: 0, phase: 0 };
+  const marked = { ...plain, mechanic: { id: 'conveyor' as const, direction: 1 as const, band } };
+  assert.equal(resolveImpactSegment(eventSlab(marked, undefined, 0, undefined, .1), 0, 0, Math.PI).mechanic, true);
+  assert.equal(resolveImpactSegment(eventSlab(marked, undefined, 0, undefined, Math.PI), 0, 0, Math.PI).echo, true);
 });
 
 test('operator-disabled mechanics are excluded from newly generated towers', () => {

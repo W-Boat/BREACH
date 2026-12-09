@@ -1,48 +1,136 @@
+import {
+  AlarmClock, ArrowDownToLine, AudioLines, CircleAlert, CircleDashed, Hourglass, Layers, Radar,
+  RefreshCw, ShieldCheck, TimerReset, TrendingUp, Wind, type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { EngineHudSnapshot } from '../game/types';
 import type { StatusDuration } from '../game/engine/TowerMechanics';
+import { MECHANIC_ICON_PATHS, type MechanicIconId } from '../game/engine/MechanicIcons';
+import { MechanicIcon } from './MechanicIcon';
+import './defense-hud.css';
 
-const compactLabels: Record<string, string> = {
-  conveyor: '传送', slow: '慢放', invert: '反转', tilt: '倾斜', ricochet: '横冲', stasis: '停环', surge: '超频',
-  timedShield: '限时盾', invulnerable: '免伤', slowMotion: '子弹', feverCooldown: '冷却', collapseGrace: '脱险',
-  stun: '眩晕', cooling: '散热', sonar: '声呐', phrase: '换拍', comboBonus: '连击', mutatedRule: '法则',
-  echo: '回声', spring: '弹射',
+const INSPECT_MS = 2400;
+const statusIcons: Partial<Record<string, LucideIcon>> = {
+  feverCooldown: TimerReset, invulnerable: ShieldCheck, slowMotion: Hourglass, cooling: Wind, sonar: Radar,
+  collapseGrace: ArrowDownToLine, stun: CircleDashed, mutatedRule: RefreshCw, phrase: AudioLines,
+  comboBonus: TrendingUp, event: CircleAlert, timeRate: AlarmClock,
 };
+
+function SkillIcon({ status }: { status: StatusDuration }) {
+  const vector = isSealed(status) ? 'sealedGate' : status.id === 'rotation' ? 'gear' : status.id;
+  if (Object.hasOwn(MECHANIC_ICON_PATHS, vector)) {
+    return <MechanicIcon id={vector as MechanicIconId} size={19}
+      mirrored={(status.id === 'conveyor' || status.id === 'rotation') && status.direction === -1} />;
+  }
+  const Icon = statusIcons[status.id];
+  return Icon ? <Icon size={19} strokeWidth={1.85} /> : <MechanicIcon id="supply" size={19} />;
+}
 
 export function getDetailedStatuses(statuses: readonly StatusDuration[], compact: boolean) {
   return compact ? statuses.filter(status => !status.wholeRun) : statuses;
 }
 
-export function DefenseHud({ hud, visible, inPreview = false, compact = false }: {
-  hud: EngineHudSnapshot; visible: boolean; inPreview?: boolean; compact?: boolean;
+function isSealed(status: StatusDuration) {
+  return status.id === 'timedGate' && status.fraction === 0;
+}
+
+function statusKey(status: StatusDuration) {
+  if (isSealed(status)) return 'timedGate:sealed';
+  if (status.id === 'spring' && status.fraction !== undefined) return 'spring:ready';
+  return status.id;
+}
+
+function remainingValue(status: StatusDuration, precise = false) {
+  const { seconds, layers, hits, wholeRun } = status;
+  const time = seconds === undefined ? null : precise
+    ? `${(Math.ceil(Math.max(0, seconds) * 10) / 10).toFixed(1)} 秒`
+    : `${Math.ceil(Math.max(0, seconds))}s`;
+  const depth = layers === undefined ? null : `${layers} 层`;
+  const uses = hits === undefined ? null : `${hits} 次`;
+  return precise
+    ? [time, depth, uses, wholeRun ? '本局' : null, status.lasting].filter(Boolean).join(' · ')
+    : depth ?? time ?? uses ?? (wholeRun ? '本局' : isSealed(status) ? '封门' : '');
+}
+
+export function DefenseHud({ hud, visible, inPreview = false, compact = false, reduceMotion = false }: {
+  hud: EngineHudSnapshot;
+  visible: boolean;
+  inPreview?: boolean;
+  compact?: boolean;
+  reduceMotion?: boolean;
 }) {
-  if (!visible || !hud.statuses?.length) return null;
-  const permanent = compact ? hud.statuses.filter(status => status.wholeRun) : [];
-  const statuses = getDetailedStatuses(hud.statuses, compact);
+  const [order, setOrder] = useState<string[]>([]);
+  const [inspected, setInspected] = useState<{ key: string; latest?: string }>();
+  const allStatuses = hud.statuses ?? [];
+  const permanent = compact ? allStatuses.filter(status => status.wholeRun) : [];
+  const statuses = getDetailedStatuses(allStatuses, compact);
+  const byKey = new Map(statuses.map(status => [statusKey(status), status]));
+  const signature = [...byKey.keys()].join(',');
+
+  useLayoutEffect(() => {
+    const incoming = signature ? signature.split(',') : [];
+    const active = new Set(incoming);
+    setOrder(previous => [
+      ...previous.filter(key => active.has(key)),
+      ...incoming.filter(key => !previous.includes(key)).reverse(),
+    ]);
+  }, [signature]);
+
+  useEffect(() => {
+    if (!inspected) return;
+    const timer = window.setTimeout(() => setInspected(undefined), INSPECT_MS);
+    return () => window.clearTimeout(timer);
+  }, [inspected]);
+
+  if (!visible || !allStatuses.length) return null;
+  const ready = order.filter(key => byKey.has(key));
+  const latest = ready.at(-1);
+  const focusKey = inspected?.latest === latest && inspected && byKey.has(inspected.key) ? inspected.key : latest;
+  const focused = focusKey ? byKey.get(focusKey) : undefined;
+  const detail = focused && remainingValue(focused, true);
+
   return (
-    <div aria-label="对局状态" className={`pointer-events-none z-40 flex flex-wrap justify-end gap-1 ${inPreview
-      ? 'absolute right-2 top-2' : 'fixed right-[max(10px,env(safe-area-inset-right))] top-[max(58px,calc(env(safe-area-inset-top)_+_48px))]'}
-      ${compact ? 'max-w-[45vw] sm:max-w-48' : 'max-w-[calc(100%-24px)] sm:max-w-[28rem]'}`}>
-      {statuses.map(({ id, name, mark, seconds, layers, hits, wholeRun, lasting, fraction }) => {
-        const parts = [layers !== undefined ? `${layers} 层` : null,
-          seconds !== undefined ? `${(Math.ceil(seconds * 10) / 10).toFixed(1)} 秒` : null,
-          hits !== undefined ? `${hits} 次` : null, wholeRun ? '本局' : null, lasting].filter(Boolean);
-        const value = parts.join(' · ');
-        const sealed = id === 'timedGate' && fraction === 0;
-        return <div key={id} role={fraction === undefined ? undefined : 'progressbar'} aria-label={name} title={name}
-          aria-valuetext={value || undefined} aria-valuenow={fraction === undefined ? undefined : Math.round(Math.max(0, Math.min(1, fraction)) * 100)}
-          className={`relative isolate flex min-h-6 items-center gap-1 overflow-hidden rounded-md border bg-[var(--surface)] px-1.5 text-[10px] shadow-sm ${sealed
-            ? 'border-[var(--hazard)] font-black text-[var(--hazard)]'
-            : id === 'fever' ? 'border-[var(--fg)] font-black text-[var(--fg)]' : 'border-[var(--hairline)] font-bold text-[var(--fg)]'}`}>
-          {fraction !== undefined && <span aria-hidden="true" className="absolute inset-0 -z-10 origin-left bg-current opacity-15"
-            style={{ transform: `scaleX(${Math.max(0, Math.min(1, fraction))})` }} />}
-          <span aria-hidden="true">{mark}</span><span>{compact ? compactLabels[id] ?? name : name}</span>
-          {value && <span className="font-mono-num whitespace-nowrap">{value}</span>}
-        </div>;
-      })}
-      {permanent.length > 0 && <span title={permanent.map(status => status.name).join('、')}
-        className="flex min-h-6 items-center rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-1.5 text-[10px] font-bold">
-        <span aria-hidden="true">✚&nbsp;</span>{permanent.length} 项 · 本局
-      </span>}
-    </div>
+    <section aria-label="对局状态" className="skill-hud" data-preview={inPreview} data-compact={compact}
+      data-special={!inPreview && !!hud.special} data-reduce-motion={reduceMotion}>
+      <div className="skill-hud-rail">
+        {permanent.length > 0 && (
+          <div className="skill-hud-slot skill-hud-summary" title={permanent.map(status => status.name).join('、')}
+            aria-label={`本局强化 ${permanent.length} 项`}>
+            <span aria-hidden="true" className="skill-hud-mark"><Layers size={17} strokeWidth={1.85} /></span>
+            <span className="skill-hud-count font-mono-num">{permanent.length} 项</span>
+          </div>
+        )}
+        {ready.map(key => {
+          const status = byKey.get(key)!;
+          const value = remainingValue(status, true);
+          const fraction = status.fraction === undefined ? undefined : Math.max(0, Math.min(1, status.fraction));
+          return (
+            <div key={status.id} className="skill-hud-slot" data-selected={key === focusKey} data-sealed={isSealed(status)}
+              data-urgent={status.id === 'fever' || status.id === 'timedGate'} data-newest={key === latest}>
+              <button type="button" className="skill-hud-skill" aria-label={status.name} aria-pressed={key === focusKey}
+                aria-description={value || undefined} onPointerDown={event => event.preventDefault()}
+                title={value ? `${status.name} · ${value}` : status.name}
+                onClick={() => setInspected(key === latest ? undefined : { key, latest })}>
+                <span aria-hidden="true" className="skill-hud-mark"><SkillIcon status={status} /></span>
+                <span aria-hidden="true" className="skill-hud-count font-mono-num">{remainingValue(status)}</span>
+              </button>
+              {fraction !== undefined && <span className="skill-hud-meter" role="progressbar" aria-label={status.name}
+                aria-valuetext={value || undefined} aria-valuenow={Math.round(fraction * 100)}>
+                <span style={{ transform: `scaleX(${fraction})` }} />
+              </span>}
+            </div>
+          );
+        })}
+      </div>
+      {focused && (
+        <div className="skill-hud-detail" key={focusKey} data-sealed={isSealed(focused)}>
+          <span aria-hidden="true" className="skill-hud-detail-icon"><SkillIcon status={focused} /></span>
+          <div className="skill-hud-details">
+            <strong className="skill-hud-name">{focused.name}</strong>
+            {detail && <span className="skill-hud-duration font-mono-num">{detail}</span>}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
