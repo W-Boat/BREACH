@@ -8,7 +8,46 @@ import { isDebuffMechanic, MECHANIC_TRIGGER, supplyInterval } from '../src/game/
 import { drawUnowned, OWNABLE_CARDS, PACK_COST } from '../src/game/services/EquipmentPacks';
 import { ProgressionStore } from '../src/game/services/ProgressionStore';
 import { LocalBackendAdapter } from '../src/game/services/BackendService';
+import { getHapticCapabilityInfo, WebPlatformBridge } from '../src/game/services/PlatformBridge';
 import type { PlatformBridge } from '../src/game/types';
+
+test('WeChat haptics take priority when available and fall back to the browser on failure', (t) => {
+  const restore = (key: 'wx' | 'navigator', value: unknown) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, key, before);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  };
+  const web: Array<number | number[]> = [];
+  const native: string[] = [];
+  let fail: (() => void) | undefined;
+  restore('navigator', { userAgent: '', vibrate: (pattern: number | number[]) => { web.push(pattern); return true; } });
+  restore('wx', { vibrateShort: ({ type, fail: callback }: { type: string; fail: () => void }) => {
+    native.push(type);
+    fail = callback;
+  } });
+
+  const bridge = new WebPlatformBridge();
+  assert.equal(getHapticCapabilityInfo().hasWeChatHaptics, true);
+  bridge.vibrate('burst');
+  assert.deepEqual(native, ['heavy']);
+  assert.deepEqual(web, []);
+  fail?.();
+  fail?.();
+  assert.deepEqual(web, [[48, 18, 56]]);
+
+  const muted = new WebPlatformBridge();
+  muted.setHapticMode('off');
+  muted.vibrate('heavy');
+  assert.deepEqual(native, ['heavy']);
+
+  Object.defineProperty(globalThis, 'wx', { value: { openLocation() {} } });
+  assert.equal(getHapticCapabilityInfo().hasWeChatHaptics, false);
+  new WebPlatformBridge().vibrate('medium');
+  assert.deepEqual(web, [[48, 18, 56], 42]);
+});
 
 const generate = (difficulty: number, genius: boolean, seed = 297, mode: 'endless' | 'daily' | 'stage' | 'blitz' = 'endless', count = 400) => {
   const generator = new TowerGenerator(seed, mode, 1, false, difficulty, false, genius);

@@ -303,8 +303,9 @@ export function SettingsDrawer({
           )}>
           <SettingsSegments label="触感震动强度" options={[[ 'off', '关闭' ], [ 'normal', '标准' ], [ 'strong', '强震动' ]]}
             value={hapticMode} onChange={onChangeHaptic} />
-          {haptic.isInIframe && <p className="text-xs text-[var(--muted)]">内嵌预览可能拦截震动。</p>}
-          {!haptic.isInIframe && haptic.isIOS && !haptic.hasVibrateApi &&
+          {haptic.hasWeChatHaptics && <p className="text-xs text-[var(--muted)]">已检测到微信震动接口。</p>}
+          {!haptic.hasWeChatHaptics && haptic.isInIframe && <p className="text-xs text-[var(--muted)]">内嵌预览可能拦截震动。</p>}
+          {!haptic.hasWeChatHaptics && !haptic.isInIframe && haptic.isIOS && !haptic.hasVibrateApi &&
             <p className="text-xs text-[var(--muted)]">iOS 触感需在系统设置中开启。</p>}
         </SettingsSection>
 

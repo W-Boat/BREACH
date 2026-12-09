@@ -1,7 +1,18 @@
 import type { HapticMode, PlatformBridge } from '../types';
 
+type HapticStyle = Parameters<PlatformBridge['vibrate']>[0];
+type WeChatHaptics = {
+  vibrateShort(options: { type: 'light' | 'medium' | 'heavy'; fail: () => void }): void;
+};
+
+function getWeChatHaptics(): WeChatHaptics | undefined {
+  const { wx } = globalThis as typeof globalThis & { wx?: Partial<WeChatHaptics> };
+  return typeof wx?.vibrateShort === 'function' ? wx as WeChatHaptics : undefined;
+}
+
 export interface HapticCapabilityInfo {
   hasVibrateApi: boolean;
+  hasWeChatHaptics: boolean;
   isIOS: boolean;
   isInIframe: boolean;
 }
@@ -21,14 +32,14 @@ export function getHapticCapabilityInfo(): HapticCapabilityInfo {
   } catch {
     isInIframe = true;
   }
-  return { hasVibrateApi, isIOS, isInIframe };
+  return { hasVibrateApi, hasWeChatHaptics: !!getWeChatHaptics(), isIOS, isInIframe };
 }
 
 /**
  * 浏览器端平台桥接实现：
  * - Android / 标准浏览器：使用电机可清晰感知的脉冲时长驱动 navigator.vibrate，并防高频互相打断
  * - iOS 17.4+ Safari / WebKit：在无 navigator.vibrate 时自动降级至原生 <input type="checkbox" switch> 触发 Taptic Engine
- * - 迁移至微信 / 抖音小游戏时，仅需实现同名接口替换此处（wx.vibrateShort / wx.vibrateLong）
+ * - 微信宿主提供原生震动接口时，优先使用 wx.vibrateShort
  */
 export class WebPlatformBridge implements PlatformBridge {
   private hapticMode: HapticMode = 'strong';
@@ -118,7 +129,7 @@ export class WebPlatformBridge implements PlatformBridge {
     }
   }
 
-  public vibrate(style: 'light' | 'medium' | 'heavy' | 'burst'): void {
+  public vibrate(style: HapticStyle): void {
     if (this.hapticMode === 'off') return;
 
     const priority =
@@ -131,6 +142,26 @@ export class WebPlatformBridge implements PlatformBridge {
     this.lastVibrateAt = now;
     this.lastStylePriority = priority;
 
+    const wechat = getWeChatHaptics();
+    if (wechat) {
+      const type = style === 'burst' || style === 'heavy' ? (this.hapticMode === 'strong' ? 'heavy' : 'medium') : style;
+      let fellBack = false;
+      const fallback = () => {
+        if (fellBack || this.hapticMode === 'off' || this.lastVibrateAt !== now) return;
+        fellBack = true;
+        this.vibrateOnWeb(style);
+      };
+      try {
+        wechat.vibrateShort({ type, fail: fallback });
+      } catch {
+        fallback();
+      }
+      return;
+    }
+    this.vibrateOnWeb(style);
+  }
+
+  private vibrateOnWeb(style: HapticStyle): void {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         let pattern: number | number[];
